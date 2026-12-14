@@ -643,63 +643,27 @@ internal fun StudioFloatingToolPanelBody(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (project.depthTypography.enabled) {
-                    EditsCustomSectionContainer(modifier = Modifier.fillMaxWidth()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Hero / Depth Headline",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                EditsCustomActionPill(
-                                    text = "Turn Off",
-                                    leadingIcon = AppIcons.Close,
-                                    onClick = {
-                                        onUpdateProjectDepthTypography(
-                                            project.depthTypography.copy(enabled = false)
-                                        )
-                                    },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "template_depth_title_turn_off"
-                                )
-                            }
-                            OutlinedTextField(
-                                value = project.depthTypography.headline,
-                                onValueChange = { nextHeadline ->
-                                    onUpdateProjectDepthTypography(
-                                        project.depthTypography.copy(headline = nextHeadline)
-                                    )
-                                },
-                                label = { Text("Hero Title Text") },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("template_depth_headline_input")
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                DepthRevealAnimation.entries.forEach { anim ->
-                                    EditsCustomActionPill(
-                                        text = anim.label,
-                                        selected = project.depthTypography.revealAnimation == anim,
-                                        onClick = {
-                                            onUpdateProjectDepthTypography(
-                                                project.depthTypography.copy(revealAnimation = anim)
-                                            )
-                                        },
-                                        hapticsEnabled = hapticsEnabled
-                                    )
-                                }
-                            }
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Depth Text: ${project.depthTypography.headline.ifBlank { "Active" }.take(22)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        EditsCustomActionPill(
+                            text = "Customize Depth →",
+                            leadingIcon = EditorIcons.Layers,
+                            selected = true,
+                            onClick = { onSwitchTool(StudioToolOption.DEPTH_TEXT) },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "text_panel_open_depth_text"
+                        )
                     }
                 }
 
@@ -808,29 +772,16 @@ internal fun StudioFloatingToolPanelBody(
 
                 if (project.depthTypography.enabled) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        Text(
-                            text = "Depth:",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        EditsCustomActionPill(
+                            text = "Depth Text Motion →",
+                            leadingIcon = EditorIcons.Layers,
+                            onClick = { onSwitchTool(StudioToolOption.DEPTH_TEXT) },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "motion_panel_open_depth_text"
                         )
-                        DepthRevealAnimation.entries.forEach { anim ->
-                            EditsCustomActionPill(
-                                text = anim.label,
-                                selected = project.depthTypography.revealAnimation == anim,
-                                onClick = {
-                                    onUpdateProjectDepthTypography(
-                                        project.depthTypography.copy(revealAnimation = anim)
-                                    )
-                                },
-                                hapticsEnabled = hapticsEnabled
-                            )
-                        }
                     }
                 }
 
@@ -1673,16 +1624,23 @@ internal fun StudioFloatingToolPanelBody(
             )
         }
 
+        StudioToolOption.DEPTH_TEXT -> {
+            StudioDepthTypographyPanel(
+                depthTypography = project.depthTypography,
+                projectDurationUs = project.durationUs,
+                hapticsEnabled = hapticsEnabled,
+                onUpdateDepthTypography = onUpdateProjectDepthTypography,
+                onAiStyleDepthTypography = onAiStyleDepthTypography,
+                onSaveAsCustomTemplate = onSaveAsCustomTemplate
+            )
+        }
+
         StudioToolOption.CUTOUTS -> {
             StudioCutoutsPanel(
                 clip = effectiveVisualClip,
                 hapticsEnabled = hapticsEnabled,
                 onUpdateCutout = onUpdateClipCutout,
-                depthTypography = project.depthTypography,
-                onUpdateDepthTypography = onUpdateProjectDepthTypography,
-                onAiStyleDepthTypography = onAiStyleDepthTypography,
-                projectDurationUs = project.durationUs,
-                onSaveAsCustomTemplate = onSaveAsCustomTemplate
+                onOpenDepthText = { onSwitchTool(StudioToolOption.DEPTH_TEXT) }
             )
         }
 

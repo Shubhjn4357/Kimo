@@ -534,12 +534,13 @@ fun StudioTextStylePanel(
             }
 
             TextCustomTab.MOTION -> {
+                val loopDurationMs = (1900f / style.motionSpeed.coerceIn(0.4f, 2.5f)).roundToInt().coerceIn(650, 4200)
                 val loop = rememberInfiniteTransition(label = "text_motion_preview")
                 val phase by loop.animateFloat(
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 1900, easing = LinearEasing),
+                        animation = tween(durationMillis = loopDurationMs, easing = LinearEasing),
                         repeatMode = RepeatMode.Restart
                     ),
                     label = "text_motion_phase"
@@ -558,6 +559,63 @@ fun StudioTextStylePanel(
                             phase = phase,
                             selected = style.motion == motion,
                             onClick = { onUpdateStyle(style.copy(motion = motion)) }
+                        )
+                    }
+                }
+
+                if (style.motion != TextOverlayMotion.NONE) {
+                    CompactSliderRow(
+                        label = "Speed",
+                        valueText = String.format(java.util.Locale.US, "%.1fx", style.motionSpeed),
+                        value = style.motionSpeed,
+                        range = 0.4f..2.5f,
+                        onChange = { onUpdateStyle(style.copy(motionSpeed = it)) },
+                        testTag = "text_motion_speed_slider"
+                    )
+                    CompactSliderRow(
+                        label = "Intensity",
+                        valueText = "${(style.motionIntensity * 100f).roundToInt()}%",
+                        value = style.motionIntensity,
+                        range = 0.3f..1.8f,
+                        onChange = { onUpdateStyle(style.copy(motionIntensity = it)) },
+                        testTag = "text_motion_intensity_slider"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Loop Motion",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            StudioExpressiveSwitch(
+                                checked = style.loopMotion,
+                                onCheckedChange = { onUpdateStyle(style.copy(loopMotion = it)) },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "text_motion_loop_switch"
+                            )
+                        }
+                        StudioBorderlessButton(
+                            text = "Reset",
+                            leadingIcon = AppIcons.Reset,
+                            onClick = {
+                                onUpdateStyle(
+                                    style.copy(
+                                        motion = TextOverlayMotion.NONE,
+                                        motionSpeed = 1.0f,
+                                        motionIntensity = 1.0f,
+                                        loopMotion = false
+                                    )
+                                )
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "text_motion_reset_button"
                         )
                     }
                 }
@@ -715,22 +773,35 @@ private fun LiveTextMotionTile(
 ) {
     val p = (phase * 1.45f).coerceIn(0f, 1f)
     val wave = sin(phase * 2.0 * PI).toFloat()
+    val amp = style.motionIntensity.coerceIn(0.3f, 1.8f)
 
     val scale = when (motion) {
-        TextOverlayMotion.POP_IN -> if (p < 0.55f) 0.5f + (p / 0.55f) * 0.62f else 1.12f - ((p - 0.55f) / 0.45f) * 0.12f
-        TextOverlayMotion.BOUNCE -> 1f + 0.16f * abs(wave)
-        TextOverlayMotion.ZOOM_BURST -> 1.45f - 0.45f * p
+        TextOverlayMotion.POP_IN -> if (p < 0.55f) 0.5f + (p / 0.55f) * (0.62f * amp).coerceAtMost(0.75f) else (1.12f * amp.coerceAtMost(1.25f)) - ((p - 0.55f) / 0.45f) * 0.12f
+        TextOverlayMotion.BOUNCE -> 1f + 0.14f * amp * abs(wave)
+        TextOverlayMotion.ZOOM_BURST -> (1f + 0.42f * amp) - (0.42f * amp) * p
         else -> 1f
     }
+    val tx = when (motion) {
+        TextOverlayMotion.SLIDE_LEFT -> (1f - p) * (-22f * amp)
+        else -> 0f
+    }
     val ty = when (motion) {
-        TextOverlayMotion.SLIDE_UP -> (1f - p) * 18f
-        TextOverlayMotion.WAVE -> wave * 5f
-        TextOverlayMotion.BOUNCE -> -abs(wave) * 7f
+        TextOverlayMotion.SLIDE_UP -> (1f - p) * (18f * amp)
+        TextOverlayMotion.WAVE -> wave * (5f * amp)
+        TextOverlayMotion.BOUNCE -> -abs(wave) * (7f * amp)
+        else -> 0f
+    }
+    val extraSpacing = when (motion) {
+        TextOverlayMotion.TRACKING_EXPAND -> (1f - p) * (4.5f * amp)
         else -> 0f
     }
     val alpha = when (motion) {
         TextOverlayMotion.FADE_GLOW -> (0.25f + 0.75f * abs(wave)).coerceIn(0.25f, 1f)
-        TextOverlayMotion.POP_IN, TextOverlayMotion.SLIDE_UP, TextOverlayMotion.ZOOM_BURST -> (p * 1.8f).coerceIn(0.15f, 1f)
+        TextOverlayMotion.POP_IN,
+        TextOverlayMotion.SLIDE_UP,
+        TextOverlayMotion.SLIDE_LEFT,
+        TextOverlayMotion.ZOOM_BURST,
+        TextOverlayMotion.TRACKING_EXPAND -> (p * 1.8f).coerceIn(0.15f, 1f)
         else -> 1f
     }
     val visibleText = if (motion == TextOverlayMotion.TYPEWRITER) {
@@ -771,6 +842,7 @@ private fun LiveTextMotionTile(
                         fontFamily = tileMotionFont,
                         fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Medium,
                         fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal,
+                        letterSpacing = extraSpacing.sp,
                         shadow = if (style.shadowEnabled || motion == TextOverlayMotion.FADE_GLOW) {
                             Shadow(
                                 color = Color(if (motion == TextOverlayMotion.FADE_GLOW) style.accentColorHex else style.shadowColorHex),
@@ -785,6 +857,7 @@ private fun LiveTextMotionTile(
                     modifier = Modifier.graphicsLayer {
                         scaleX = scale
                         scaleY = scale
+                        translationX = tx
                         translationY = ty
                         this.alpha = alpha
                     }

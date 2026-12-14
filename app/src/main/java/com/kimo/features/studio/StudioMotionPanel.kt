@@ -106,32 +106,24 @@ import kotlin.math.sin
 
 private enum class MotionStudioSection(val label: String) {
     PRESETS("Presets"),
-    PRO("Motion Pro")
+    TRANSITIONS("Transitions"),
+    KEYFRAMES("Keyframes")
 }
 
-private enum class MotionBrowserCategory(val label: String) {
-    ALL("All"),
-    PRESETS("Presets"),
-    KINETIC_TEXT("Kinetic Text"),
-    CAMERA_25D("2.5D Camera"),
-    UI_MOCKUPS("UI Mockups"),
-    DATA_AUDIO("Data & Audio"),
-    TRANSITIONS("Transitions")
-}
-
-private enum class MotionBrowserFilter(val label: String) {
-    ALL("All Items"),
-    APPLIED_ONLY("Applied Only"),
-    HIGH_INTENSITY("High Intensity"),
-    SUBTLE_CLEAN("Subtle & Clean")
+private enum class MotionRecipeFilterChip(val label: String, val category: MotionRecipeCategory?) {
+    ALL("All", null),
+    KINETIC("Kinetic", MotionRecipeCategory.KINETIC_TEXT),
+    CAMERA("Camera", MotionRecipeCategory.CAMERA_25D),
+    UI("UI", MotionRecipeCategory.UI_MOCKUPS),
+    AUDIO("Audio", MotionRecipeCategory.DATA_MATH_AUDIO)
 }
 
 private enum class LooksFilterMode(val label: String) {
-    ALL("All Looks"),
-    CAMERA_FX("Camera FX"),
-    APPLIED_ONLY("Applied Only"),
-    COLOR_TONE("Warm & Cool"),
-    MONO_AND_BLUR("Noir & Soft Blur")
+    ALL("All"),
+    CAMERA_FX("Cinema"),
+    COLOR_TONE("Color"),
+    MONO_AND_BLUR("Noir & Blur"),
+    APPLIED_ONLY("Active")
 }
 
 private data class KeyframePropertyChoice(
@@ -241,17 +233,23 @@ fun StudioMotionPanel(
         verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
     ) {
         if (showMotionSection) {
+            val motionTabs = remember(onUpdateClipTransitions) {
+                if (onUpdateClipTransitions != null) {
+                    MotionStudioSection.entries
+                } else {
+                    listOf(MotionStudioSection.PRESETS, MotionStudioSection.KEYFRAMES)
+                }
+            }
             var activeMotionTab by rememberSaveable(selectedClip.id) { mutableStateOf(MotionStudioSection.PRESETS) }
-            var activeCategory by rememberSaveable { mutableStateOf(MotionBrowserCategory.ALL) }
-            var activeFilter by rememberSaveable { mutableStateOf(MotionBrowserFilter.ALL) }
-            var showFilterMenu by remember { mutableStateOf(false) }
+            if (activeMotionTab !in motionTabs) activeMotionTab = MotionStudioSection.PRESETS
+            var activeRecipeChip by rememberSaveable { mutableStateOf(MotionRecipeFilterChip.ALL) }
 
             val activeRecipeSpec = remember(selectedClip.motionRecipeId) {
                 MotionRecipeCatalog.findById(selectedClip.motionRecipeId)
             }
 
             EditsUnderlineTabRow(
-                items = MotionStudioSection.entries,
+                items = motionTabs,
                 selectedItem = activeMotionTab,
                 labelProvider = { it.label },
                 onSelect = { activeMotionTab = it },
@@ -262,103 +260,34 @@ fun StudioMotionPanel(
 
             when (activeMotionTab) {
                 MotionStudioSection.PRESETS -> {
-                    // Clean Header + Compact Filter Pill
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    // Quick 1-tap Motion Presets carousel
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("motion_quick_presets_strip"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Animation & Presets",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                        items(MotionPresetId.entries, key = { it.name }) { preset ->
+                            LiveMotionPresetPreviewTile(
+                                preset = preset,
+                                previewModel = previewModel,
+                                phaseProvider = phaseProvider,
+                                selected = selectedPreset == preset,
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    selectedPreset = preset
+                                    onApplyMotionPreset(preset)
+                                    if (preset != MotionPresetId.NONE) {
+                                        onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
+                                    }
+                                },
+                                modifier = Modifier.width(96.dp)
                             )
-                            Text(
-                                text = activeRecipeSpec?.name
-                                    ?: if (selectedPreset != MotionPresetId.NONE) {
-                                        selectedPreset.label
-                                    } else if (selectedClip.keyframes.isEmpty()) {
-                                        "Tap any style to animate"
-                                    } else {
-                                        "${selectedClip.keyframes.size} keyframe(s)"
-                                    },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Box {
-                            val hasFilter = activeFilter != MotionBrowserFilter.ALL
-                            EditsCustomActionPill(
-                                text = if (hasFilter) activeFilter.label else "Filter",
-                                leadingIcon = AppIcons.Filter,
-                                selected = hasFilter,
-                                onClick = { showFilterMenu = true },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "motion_filter_menu_button"
-                            )
-
-                            DropdownMenu(
-                                expanded = showFilterMenu,
-                                onDismissRequest = { showFilterMenu = false }
-                            ) {
-                                MotionBrowserFilter.entries.forEach { option ->
-                                    DropdownMenuItem(
-                                        text = { Text(option.label) },
-                                        trailingIcon = if (activeFilter == option) {
-                                            {
-                                                Icon(
-                                                    imageVector = AppIcons.Check,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        } else null,
-                                        onClick = {
-                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            activeFilter = option
-                                            showFilterMenu = false
-                                        },
-                                        modifier = Modifier.testTag("motion_filter_option_${option.name.lowercase()}")
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text("Reset Filters") },
-                                    onClick = {
-                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        activeFilter = MotionBrowserFilter.ALL
-                                        activeCategory = MotionBrowserCategory.ALL
-                                        showFilterMenu = false
-                                    },
-                                    modifier = Modifier.testTag("motion_filter_option_reset")
-                                )
-                            }
                         }
                     }
 
-                    val visibleCategories = remember(onUpdateClipTransitions) {
-                        if (onUpdateClipTransitions != null) {
-                            MotionBrowserCategory.entries
-                        } else {
-                            MotionBrowserCategory.entries.filter { it != MotionBrowserCategory.TRANSITIONS }
-                        }
-                    }
-                    EditsUnderlineTabRow(
-                        items = visibleCategories,
-                        selectedItem = activeCategory,
-                        labelProvider = { it.label },
-                        onSelect = { activeCategory = it },
-                        darkChrome = false,
-                        hapticsEnabled = hapticsEnabled,
-                        testTagPrefix = "motion_cat"
-                    )
-
-                    // Active recipe quick customization sliders upfront
+                    // Active recipe customization sliders right above recipes when applied
                     if (activeRecipeSpec != null) {
                         EditsCustomSectionContainer {
                             Row(
@@ -367,7 +296,7 @@ fun StudioMotionPanel(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${activeRecipeSpec.name} • ${activeRecipeSpec.category.label}",
+                                    text = activeRecipeSpec.name,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -427,137 +356,59 @@ fun StudioMotionPanel(
                         }
                     }
 
-                    // Section A: One-tap Motion Presets (horizontal LazyRow carousel)
-                    val showPresetsGrid = activeCategory == MotionBrowserCategory.ALL || activeCategory == MotionBrowserCategory.PRESETS
-                    if (showPresetsGrid) {
-                        val filteredPresets = remember(activeFilter, selectedPreset) {
-                            MotionPresetId.entries.filter { preset ->
-                                when (activeFilter) {
-                                    MotionBrowserFilter.ALL -> true
-                                    MotionBrowserFilter.APPLIED_ONLY -> preset == selectedPreset
-                                    MotionBrowserFilter.HIGH_INTENSITY -> preset == MotionPresetId.ZOOM_IN_FOCUS || preset == MotionPresetId.SPRING_POP || preset == MotionPresetId.PULSE_SPOTLIGHT
-                                    MotionBrowserFilter.SUBTLE_CLEAN -> preset == MotionPresetId.NONE || preset == MotionPresetId.KEN_BURNS || preset == MotionPresetId.TILT_FLOAT || preset == MotionPresetId.ZOOM_OUT_REVEAL
-                                }
-                            }
-                        }
-                        if (activeCategory == MotionBrowserCategory.ALL && filteredPresets.isNotEmpty()) {
-                            Text(
-                                text = "Quick Presets",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    // Simple 1-tap category pills + smooth single-row Motion Recipes carousel
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MotionRecipeFilterChip.entries.forEach { chip ->
+                            EditsCustomChip(
+                                label = chip.label,
+                                selected = activeRecipeChip == chip,
+                                onClick = { activeRecipeChip = chip },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_cat_${chip.name.lowercase()}"
                             )
-                        }
-                        if (filteredPresets.isNotEmpty()) {
-                            LazyRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("motion_quick_presets_strip"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(horizontal = 2.dp)
-                            ) {
-                                items(filteredPresets, key = { it.name }) { preset ->
-                                    LiveMotionPresetPreviewTile(
-                                        preset = preset,
-                                        previewModel = previewModel,
-                                        phaseProvider = phaseProvider,
-                                        selected = selectedPreset == preset,
-                                        onClick = {
-                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            selectedPreset = preset
-                                            onApplyMotionPreset(preset)
-                                            if (preset != MotionPresetId.NONE) {
-                                                onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
-                                            }
-                                        },
-                                        modifier = Modifier.width(104.dp)
-                                    )
-                                }
-                            }
                         }
                     }
 
-                    // Section B: 60 Named Motion Recipes (compact bounded 2-col grid)
-                    val recipeCategoryFilter: MotionRecipeCategory? = when (activeCategory) {
-                        MotionBrowserCategory.KINETIC_TEXT -> MotionRecipeCategory.KINETIC_TEXT
-                        MotionBrowserCategory.CAMERA_25D -> MotionRecipeCategory.CAMERA_25D
-                        MotionBrowserCategory.UI_MOCKUPS -> MotionRecipeCategory.UI_MOCKUPS
-                        MotionBrowserCategory.DATA_AUDIO -> MotionRecipeCategory.DATA_MATH_AUDIO
-                        MotionBrowserCategory.ALL -> null
-                        MotionBrowserCategory.PRESETS, MotionBrowserCategory.TRANSITIONS -> null
+                    val filteredRecipes = remember(activeRecipeChip) {
+                        val cat = activeRecipeChip.category
+                        if (cat == null) MotionRecipeCatalog.allRecipes
+                        else MotionRecipeCatalog.allRecipes.filter { it.category == cat }
                     }
-                    val showRecipesGrid = activeCategory != MotionBrowserCategory.PRESETS && activeCategory != MotionBrowserCategory.TRANSITIONS
-                    if (showRecipesGrid) {
-                        val filteredRecipes = remember(recipeCategoryFilter, activeFilter, selectedClip.motionRecipeId) {
-                            MotionRecipeCatalog.allRecipes.filter { recipe ->
-                                val catMatch = recipeCategoryFilter == null || recipe.category == recipeCategoryFilter
-                                val filterMatch = when (activeFilter) {
-                                    MotionBrowserFilter.ALL -> true
-                                    MotionBrowserFilter.APPLIED_ONLY -> recipe.id == selectedClip.motionRecipeId
-                                    MotionBrowserFilter.HIGH_INTENSITY -> recipe.defaultIntensity >= 0.86f
-                                    MotionBrowserFilter.SUBTLE_CLEAN -> recipe.defaultIntensity < 0.86f
-                                }
-                                catMatch && filterMatch
-                            }
-                        }
-
-                        if (activeCategory == MotionBrowserCategory.ALL) {
-                            Text(
-                                text = "Motion Recipes (${filteredRecipes.size})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("motion_recipes_grid"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp)
+                    ) {
+                        items(filteredRecipes, key = { it.id }) { recipe ->
+                            val isSelected = selectedClip.motionRecipeId == recipe.id
+                            LiveMotionRecipeGridCard(
+                                recipe = recipe,
+                                previewModel = previewModel,
+                                phaseProvider = phaseProvider,
+                                selected = isSelected,
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    val nextId = if (isSelected) null else recipe.id
+                                    onApplyMotionRecipe(nextId)
+                                    if (nextId != null) {
+                                        onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
+                                    }
+                                },
+                                modifier = Modifier.width(128.dp)
                             )
                         }
-
-                        if (filteredRecipes.isEmpty()) {
-                            Text(
-                                text = "No recipes match the current filter.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        } else {
-                            val recipeGridState = rememberLazyGridState()
-                            val gridPhaseProvider = remember(phaseProvider, recipeGridState) {
-                                { if (recipeGridState.isScrollInProgress) 0.36f else phaseProvider() }
-                            }
-                            LazyVerticalGrid(
-                                state = recipeGridState,
-                                columns = GridCells.Fixed(2),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 190.dp, max = 320.dp)
-                                    .testTag("motion_recipes_grid"),
-                                contentPadding = PaddingValues(vertical = 2.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                items(filteredRecipes, key = { it.id }) { recipe ->
-                                    val isSelected = selectedClip.motionRecipeId == recipe.id
-                                    LiveMotionRecipeGridCard(
-                                        recipe = recipe,
-                                        previewModel = previewModel,
-                                        phaseProvider = gridPhaseProvider,
-                                        selected = isSelected,
-                                        onClick = {
-                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            val nextId = if (isSelected) null else recipe.id
-                                            onApplyMotionRecipe(nextId)
-                                            if (nextId != null) {
-                                                onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
-                                            }
-                                        }
-                                    )
-                                }
-                            }
-                        }
                     }
+                }
 
-                    // Section C: Multi-Track Clip Transitions (horizontal strip + Duration slider)
-                    val showTransitionsGrid = onUpdateClipTransitions != null &&
-                        (activeCategory == MotionBrowserCategory.ALL || activeCategory == MotionBrowserCategory.TRANSITIONS)
-                    if (showTransitionsGrid) {
+                MotionStudioSection.TRANSITIONS -> {
+                    if (onUpdateClipTransitions != null) {
                         var editingOutTransition by remember(selectedClip.id) { mutableStateOf(false) }
                         val activeSpec = if (editingOutTransition) selectedClip.outTransition else selectedClip.inTransition
                         val activeType = TimelineTransitionType.fromId(activeSpec.type)
@@ -566,42 +417,25 @@ fun StudioMotionPanel(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Clip Transition",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface
+                            EditsCustomActionPill(
+                                text = "In Transition",
+                                selected = !editingOutTransition,
+                                onClick = { editingOutTransition = false },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "transition_mode_in"
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                EditsCustomActionPill(
-                                    text = "In",
-                                    selected = !editingOutTransition,
-                                    onClick = { editingOutTransition = false },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "transition_mode_in"
-                                )
-                                EditsCustomActionPill(
-                                    text = "Out",
-                                    selected = editingOutTransition,
-                                    onClick = { editingOutTransition = true },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "transition_mode_out"
-                                )
-                            }
+                            EditsCustomActionPill(
+                                text = "Out Transition",
+                                selected = editingOutTransition,
+                                onClick = { editingOutTransition = true },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "transition_mode_out"
+                            )
                         }
 
-                        val filteredTransitions = remember(activeFilter, activeType) {
-                            TimelineTransitionType.entries.filter { tr ->
-                                when (activeFilter) {
-                                    MotionBrowserFilter.ALL -> true
-                                    MotionBrowserFilter.APPLIED_ONLY -> tr == activeType
-                                    MotionBrowserFilter.HIGH_INTENSITY -> tr != TimelineTransitionType.NONE
-                                    MotionBrowserFilter.SUBTLE_CLEAN -> tr == TimelineTransitionType.NONE || tr == TimelineTransitionType.CROSS_DISSOLVE || tr == TimelineTransitionType.DIP_TO_BLACK
-                                }
-                            }
-                        }
                         LazyRow(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -609,7 +443,7 @@ fun StudioMotionPanel(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(horizontal = 2.dp)
                         ) {
-                            items(filteredTransitions, key = { it.id }) { trType ->
+                            items(TimelineTransitionType.entries, key = { it.id }) { trType ->
                                 TimelineTransitionPreviewTile(
                                     transition = trType,
                                     liveBitmap = previewBmp,
@@ -673,7 +507,7 @@ fun StudioMotionPanel(
                     }
                 }
 
-                MotionStudioSection.PRO -> {
+                MotionStudioSection.KEYFRAMES -> {
                     // Tracking + AI Analyze (injected cleanly from StudioFloatingToolPanelContent)
                     if (trackingContent != null) {
                         trackingContent()
@@ -1022,68 +856,23 @@ fun StudioMotionPanel(
 
         if (showEffectsSection) {
             var looksFilter by rememberSaveable { mutableStateOf(LooksFilterMode.ALL) }
-            var showLooksFilterMenu by remember { mutableStateOf(false) }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            // Direct 1-tap category pills (no hidden dropdown menu)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Sparkle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.studio_effects_title),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Box {
-                    val hasFilter = looksFilter != LooksFilterMode.ALL
-                    EditsCustomActionPill(
-                        text = if (hasFilter) looksFilter.label else "Filter",
-                        leadingIcon = AppIcons.Filter,
-                        selected = hasFilter,
-                        onClick = { showLooksFilterMenu = true },
+                LooksFilterMode.entries.forEach { mode ->
+                    EditsCustomChip(
+                        label = mode.label,
+                        selected = looksFilter == mode,
+                        onClick = { looksFilter = mode },
                         hapticsEnabled = hapticsEnabled,
-                        testTag = "effects_filter_menu_button"
+                        testTag = "effects_filter_option_${mode.name.lowercase()}"
                     )
-
-                    DropdownMenu(
-                        expanded = showLooksFilterMenu,
-                        onDismissRequest = { showLooksFilterMenu = false }
-                    ) {
-                        LooksFilterMode.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.label) },
-                                trailingIcon = if (looksFilter == option) {
-                                    {
-                                        Icon(
-                                            imageVector = AppIcons.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    looksFilter = option
-                                    showLooksFilterMenu = false
-                                },
-                                modifier = Modifier.testTag("effects_filter_option_${option.name.lowercase()}")
-                            )
-                        }
-                    }
                 }
             }
 

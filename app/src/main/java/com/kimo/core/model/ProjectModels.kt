@@ -582,11 +582,13 @@ enum class TextOverlayMotion(val label: String) {
     NONE("Static"),
     POP_IN("Pop"),
     SLIDE_UP("Slide Up"),
+    SLIDE_LEFT("Slide In"),
     TYPEWRITER("Type"),
     FADE_GLOW("Glow"),
     BOUNCE("Bounce"),
     WAVE("Wave"),
-    ZOOM_BURST("Zoom")
+    ZOOM_BURST("Zoom"),
+    TRACKING_EXPAND("Expand")
 }
 
 @Serializable
@@ -610,7 +612,10 @@ data class TextOverlayStyleSpec(
     val letterSpacingSp: Float = 0.35f,
     val cornerRadiusDp: Float = 12f,
     val alignment: String = "center",
-    val motion: TextOverlayMotion = TextOverlayMotion.SLIDE_UP
+    val motion: TextOverlayMotion = TextOverlayMotion.SLIDE_UP,
+    val motionSpeed: Float = 1.0f,
+    val motionIntensity: Float = 1.0f,
+    val loopMotion: Boolean = false
 )
 
 @Serializable
@@ -793,7 +798,9 @@ data class DepthTypographySpec(
     val confidenceThreshold: Float = 0.52f,
     val edgeFeather: Float = 0.18f,
     val startUs: Long = 0L,
-    val endUs: Long = 4_500_000L
+    val endUs: Long = 4_500_000L,
+    val revealSpeed: Float = 1.0f,
+    val uppercase: Boolean = true
 )
 
 @Serializable

@@ -99,6 +99,7 @@ enum class StudioToolOption(
     VOICEOVER("Voiceover", AudioIcons.Voiceover, "dock_tool_voiceover"),
     LINKS("Links", AppIcons.Link, "dock_tool_links"),
     EDIT_TEXT("Text", EditorIcons.Text, "dock_tool_text"),
+    DEPTH_TEXT("Depth Text", EditorIcons.Layers, "dock_tool_depth_text"),
     SUBTITLES("Captions", EditorIcons.Subtitles, "dock_tool_subtitles"),
     DOODLES("Draw", EditorIcons.Doodle, "dock_tool_doodles"),
     COMPOSITE("Composite", EditorIcons.Layers, "dock_tool_composite"),
@@ -129,6 +130,7 @@ object StudioContextualTools {
                 StudioToolOption.AUDIO,
                 StudioToolOption.ADD_MEDIA,
                 StudioToolOption.EDIT_TEXT,
+                StudioToolOption.DEPTH_TEXT,
                 StudioToolOption.SUBTITLES,
                 StudioToolOption.LINKS,
                 StudioToolOption.COLOR,
@@ -154,6 +156,7 @@ object StudioContextualTools {
                     StudioToolOption.CUT,
                     StudioToolOption.TRANSFORM,
                     StudioToolOption.EDIT_TEXT,
+                    StudioToolOption.DEPTH_TEXT,
                     StudioToolOption.SUBTITLES,
                     StudioToolOption.FORMAT,
                     StudioToolOption.MOTION,
@@ -173,6 +176,7 @@ object StudioContextualTools {
                 TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
                     StudioToolOption.TRANSFORM,
                     StudioToolOption.EDIT_TEXT,
+                    StudioToolOption.DEPTH_TEXT,
                     StudioToolOption.SUBTITLES,
                     StudioToolOption.FORMAT,
                     StudioToolOption.MOTION,
@@ -189,6 +193,7 @@ object StudioContextualTools {
                 )
                 TrackType.TEXT -> listOf(
                     StudioToolOption.EDIT_TEXT,
+                    StudioToolOption.DEPTH_TEXT,
                     StudioToolOption.MOTION,
                     StudioToolOption.TRANSFORM,
                     StudioToolOption.SUBTITLES,

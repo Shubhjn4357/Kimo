@@ -866,7 +866,7 @@ internal fun StudioMainWorkspacePane(
                 onDismissCompoundMultiSelect = { onToggleCompoundMultiSelectMode?.invoke(false) },
                 aiOverlayState = aiOverlayState,
                 onCancelAiOverlay = onCancelAiOverlay,
-                isDepthTitleEditMode = activeTool == StudioToolOption.CUTOUTS && project.depthTypography.enabled,
+                isDepthTitleEditMode = activeTool == StudioToolOption.DEPTH_TEXT && project.depthTypography.enabled,
                 onUpdateDepthTypography = onUpdateProjectDepthTypography,
                 isScreenDemoFocusPickMode = isScreenDemoFocusPickMode && activeTool == StudioToolOption.SCREEN_DEMO,
                 onScreenDemoCanvasTap = onScreenDemoCanvasTap,
@@ -1364,6 +1364,7 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
                 ) {
                     add(StudioToolOption.LOOKS)
                 }
+                if (project.depthTypography.enabled) add(StudioToolOption.DEPTH_TEXT)
                 if (effectiveVisualClip?.cutout?.enabled == true) add(StudioToolOption.CUTOUTS)
                 if (effectiveVisualClip != null && (
                         effectiveVisualClip.blendMode != com.kimo.core.model.ClipBlendMode.NORMAL ||

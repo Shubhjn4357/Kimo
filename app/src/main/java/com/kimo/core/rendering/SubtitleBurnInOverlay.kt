@@ -287,28 +287,42 @@ class SubtitleBurnInOverlay(
                 clipDurationUs = clipDurUs
             )
 
-            val animProgress = (localUs.toFloat() / 650_000f).coerceIn(0f, 1f)
+            val speedMul = style.motionSpeed.coerceIn(0.4f, 2.5f)
+            val intensityMul = style.motionIntensity.coerceIn(0.3f, 1.8f)
+            val animDurUs = (650_000f / speedMul).coerceAtLeast(180_000f)
+            val effectiveLocalUs = if (style.loopMotion) {
+                val loopPeriodUs = (animDurUs * 2.2f).toLong().coerceAtLeast(500_000L)
+                localUs % loopPeriodUs
+            } else {
+                localUs
+            }
+            val animProgress = (effectiveLocalUs.toFloat() / animDurUs).coerceIn(0f, 1f)
             val clipProgress = (localUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
-            val waveVal = kotlin.math.sin((localUs / 220_000.0) * Math.PI).toFloat()
+            val wavePeriodUs = (220_000.0 / speedMul).coerceAtLeast(80_000.0)
+            val waveVal = kotlin.math.sin((localUs / wavePeriodUs) * Math.PI).toFloat()
             val motionScale = when (style.motion) {
-                com.kimo.core.model.TextOverlayMotion.POP_IN ->
-                    if (animProgress < 0.6f) 0.55f + (animProgress / 0.6f) * 0.55f
-                    else 1.10f - ((animProgress - 0.6f) / 0.4f) * 0.10f
-                com.kimo.core.model.TextOverlayMotion.BOUNCE -> 1f + 0.08f * kotlin.math.abs(waveVal)
-                com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> 1.45f - 0.45f * animProgress
+                com.kimo.core.model.TextOverlayMotion.POP_IN -> {
+                    val peak = 0.12f * intensityMul
+                    if (animProgress < 0.6f) (1f - 0.45f * intensityMul).coerceAtLeast(0.35f) + (animProgress / 0.6f) * (0.45f * intensityMul + peak)
+                    else (1f + peak) - ((animProgress - 0.6f) / 0.4f) * peak
+                }
+                com.kimo.core.model.TextOverlayMotion.BOUNCE -> 1f + 0.08f * intensityMul * kotlin.math.abs(waveVal)
+                com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> (1f + 0.45f * intensityMul) - (0.45f * intensityMul) * animProgress
                 else -> 1f
             }
             val motionOffsetY = when (style.motion) {
-                com.kimo.core.model.TextOverlayMotion.SLIDE_UP -> (1f - animProgress) * (minEdge * 0.045f)
-                com.kimo.core.model.TextOverlayMotion.WAVE -> waveVal * (minEdge * 0.01f)
-                com.kimo.core.model.TextOverlayMotion.BOUNCE -> -kotlin.math.abs(waveVal) * (minEdge * 0.014f)
+                com.kimo.core.model.TextOverlayMotion.SLIDE_UP -> (1f - animProgress) * (minEdge * 0.045f * intensityMul)
+                com.kimo.core.model.TextOverlayMotion.WAVE -> waveVal * (minEdge * 0.01f * intensityMul)
+                com.kimo.core.model.TextOverlayMotion.BOUNCE -> -kotlin.math.abs(waveVal) * (minEdge * 0.014f * intensityMul)
                 else -> 0f
             }
             val motionAlpha = when (style.motion) {
                 com.kimo.core.model.TextOverlayMotion.FADE_GLOW -> (0.45f + 0.55f * kotlin.math.abs(waveVal)).coerceIn(0.4f, 1f)
                 com.kimo.core.model.TextOverlayMotion.POP_IN,
                 com.kimo.core.model.TextOverlayMotion.SLIDE_UP,
-                com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> (animProgress * 2.1f).coerceIn(0.15f, 1f)
+                com.kimo.core.model.TextOverlayMotion.SLIDE_LEFT,
+                com.kimo.core.model.TextOverlayMotion.ZOOM_BURST,
+                com.kimo.core.model.TextOverlayMotion.TRACKING_EXPAND -> (animProgress * 2.1f).coerceIn(0.15f, 1f)
                 else -> 1f
             }
 

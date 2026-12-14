@@ -256,304 +256,65 @@ fun StudioCutoutsPanel(
     clip: EditorClip?,
     hapticsEnabled: Boolean,
     onUpdateCutout: (ClipCutoutSpec) -> Unit,
-    depthTypography: com.kimo.core.model.DepthTypographySpec = com.kimo.core.model.DepthTypographySpec(),
-    onUpdateDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> Unit = {},
-    onAiStyleDepthTypography: () -> Unit = {},
-    projectDurationUs: Long = 10_000_000L,
-    onSaveAsCustomTemplate: ((String) -> Unit)? = null
+    onOpenDepthText: (() -> Unit)? = null
 ) {
-    val view = LocalView.current
-    var showSaveTemplateDialog by rememberSaveable { mutableStateOf(false) }
-    var templateNameDraft by rememberSaveable { mutableStateOf("") }
-
-    if (showSaveTemplateDialog && onSaveAsCustomTemplate != null) {
-        com.kimo.design.components.StudioAlertDialog(
-            title = "Save Look as Template",
-            body = "Saves your behind-subject typography, color look, and caption styling to the 9:16 Templates deck.",
-            confirmLabel = "Save Template",
-            dismissLabel = "Cancel",
-            onConfirm = {
-                val cleanName = templateNameDraft.trim().ifBlank {
-                    depthTypography.headline.takeIf { it.isNotBlank() } ?: "My Studio Look"
-                }
-                onSaveAsCustomTemplate(cleanName)
-                templateNameDraft = ""
-                showSaveTemplateDialog = false
-            },
-            onDismiss = { showSaveTemplateDialog = false },
-            hapticsEnabled = hapticsEnabled
-        ) {
-            OutlinedTextField(
-                value = templateNameDraft,
-                onValueChange = { templateNameDraft = it.take(28) },
-                label = { Text("Template name") },
-                placeholder = { Text("e.g. Neon Podcast Hook") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("save_custom_template_name_input")
-            )
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Behind-Subject Typography Cutout section (works on any video/photo project)
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("cutouts_depth_typography_card")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StudioSettingSwitchRow(
-                        title = "Behind-Subject Title",
-                        leadingIcon = AppIcons.Sparkle,
-                        checked = depthTypography.enabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateDepthTypography(
-                                depthTypography.copy(
-                                    enabled = enabled,
-                                    headline = depthTypography.headline.ifBlank { "MAKE IT COUNT" }
-                                )
-                            )
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        modifier = Modifier.weight(1f),
-                        testTag = "cutouts_depth_type_switch"
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    StudioBorderlessButton(
-                        text = "AI Style",
-                        leadingIcon = AppIcons.Sparkle,
-                        selected = true,
-                        onClick = {
-                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                            onAiStyleDepthTypography()
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "cutouts_depth_type_ai_button"
-                    )
-                }
-
-                if (depthTypography.enabled) {
-                    Text(
-                        text = "Drag, pinch, or twist directly on the video canvas to place your title.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    OutlinedTextField(
-                        value = depthTypography.headline,
-                        onValueChange = { next ->
-                            onUpdateDepthTypography(depthTypography.copy(headline = next.uppercase().take(28)))
-                        },
-                        label = { Text("Headline behind subject") },
-                        placeholder = { Text("MAKE IT COUNT") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("cutouts_depth_headline_input")
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        com.kimo.core.model.DepthRevealAnimation.entries.forEach { anim ->
-                            StudioBorderlessButton(
-                                text = anim.label,
-                                selected = depthTypography.revealAnimation == anim,
-                                onClick = {
-                                    onUpdateDepthTypography(depthTypography.copy(revealAnimation = anim))
-                                },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "cutouts_depth_anim_${anim.name.lowercase()}"
-                            )
-                        }
-                    }
-
-                    val fontChoices = remember {
-                        listOf(
-                            "anton" to "Anton",
-                            "oswald" to "Oswald",
-                            "syne" to "Syne",
-                            "playfair_display" to "Playfair",
-                            "bebas_neue" to "Bebas"
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        fontChoices.forEach { (id, label) ->
-                            StudioBorderlessButton(
-                                text = label,
-                                selected = depthTypography.fontId.equals(id, ignoreCase = true),
-                                onClick = {
-                                    onUpdateDepthTypography(depthTypography.copy(fontId = id))
-                                },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "cutouts_depth_font_$id"
-                            )
-                        }
-                    }
-
-                    val gradientChoices = remember {
-                        listOf(
-                            "editorial" to "Editorial",
-                            "sunset" to "Sunset",
-                            "cyber" to "Cyber",
-                            "gold" to "Gold",
-                            "solid" to "Solid"
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        gradientChoices.forEach { (id, label) ->
-                            StudioBorderlessButton(
-                                text = label,
-                                selected = depthTypography.gradientStyleId.equals(id, ignoreCase = true),
-                                onClick = {
-                                    onUpdateDepthTypography(depthTypography.copy(gradientStyleId = id))
-                                },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "cutouts_depth_gradient_$id"
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StudioSettingSwitchRow(
-                            title = "Luminous Glow",
-                            checked = depthTypography.glowEnabled,
-                            onCheckedChange = { onUpdateDepthTypography(depthTypography.copy(glowEnabled = it)) },
-                            hapticsEnabled = hapticsEnabled,
-                            modifier = Modifier.weight(1f),
-                            testTag = "cutouts_depth_glow_switch"
-                        )
-                        StudioBorderlessButton(
-                            text = "Reset Pos",
-                            selected = false,
-                            onClick = {
-                                onUpdateDepthTypography(
-                                    depthTypography.copy(
-                                        horizontalBias = 0.5f,
-                                        verticalBias = 0.28f,
-                                        scaleFactor = 1.0f,
-                                        rotationDegrees = 0f
-                                    )
-                                )
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "cutouts_depth_reset_pos_button"
-                        )
-                    }
-
-                    val maxSec = (projectDurationUs.coerceAtLeast(3_000_000L) / 1_000_000f).coerceIn(3f, 120f)
-                    val startSec = (depthTypography.startUs / 1_000_000f).coerceIn(0f, (maxSec - 0.5f).coerceAtLeast(0f))
-                    val endSec = (depthTypography.endUs / 1_000_000f).coerceIn((startSec + 0.5f).coerceAtMost(maxSec), maxSec)
-
-                    StudioSlider(
-                        label = "Reveal Start",
-                        valueText = String.format("%.1fs", startSec),
-                        value = startSec,
-                        onValueChange = { nextStart ->
-                            val newStartUs = (nextStart * 1_000_000f).toLong().coerceAtLeast(0L)
-                            val newEndUs = depthTypography.endUs.coerceAtLeast(newStartUs + 500_000L)
-                            onUpdateDepthTypography(depthTypography.copy(startUs = newStartUs, endUs = newEndUs))
-                        },
-                        valueRange = 0f..(maxSec - 0.5f).coerceAtLeast(0.5f),
-                        compact = true,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "cutouts_depth_start_slider"
-                    )
-
-                    StudioSlider(
-                        label = "Reveal End",
-                        valueText = String.format("%.1fs", endSec),
-                        value = endSec,
-                        onValueChange = { nextEnd ->
-                            val newEndUs = (nextEnd * 1_000_000f).toLong()
-                                .coerceAtLeast(depthTypography.startUs + 500_000L)
-                            onUpdateDepthTypography(depthTypography.copy(endUs = newEndUs))
-                        },
-                        valueRange = (startSec + 0.5f).coerceAtMost(maxSec)..maxSec,
-                        compact = true,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "cutouts_depth_end_slider"
-                    )
-                }
-
-                if (onSaveAsCustomTemplate != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        StudioBorderlessButton(
-                            text = "Save Look as Template",
-                            leadingIcon = EditorIcons.Layers,
-                            selected = false,
-                            onClick = {
-                                KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                showSaveTemplateDialog = true
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "cutouts_save_template_button"
-                        )
-                    }
-                }
-            }
-        }
-
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("studio_cutouts_panel"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         if (clip == null) {
             Text(
-                text = "Select a video or photo clip to adjust subject mask sensitivity and backdrop.",
+                text = "Select a video or photo clip to isolate the subject or remove the background.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (onOpenDepthText != null) {
+                StudioBorderlessButton(
+                    text = "Open Depth Text",
+                    leadingIcon = EditorIcons.Layers,
+                    onClick = onOpenDepthText,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "cutouts_open_depth_text_button"
+                )
+            }
             return
         }
 
         val cutout = clip.cutout
-        StudioSettingSwitchRow(
-            title = "Enable Subject / Key Cutout",
-            leadingIcon = EditorIcons.Cutout,
-            checked = cutout.enabled,
-            onCheckedChange = { enabled ->
-                val nextMode = if (enabled && cutout.mode == CutoutMode.NONE) {
-                    CutoutMode.AUTO_SUBJECT
-                } else {
-                    cutout.mode
-                }
-                onUpdateCutout(cutout.copy(enabled = enabled, mode = nextMode))
-            },
-            hapticsEnabled = hapticsEnabled,
-            testTag = "cutouts_enable_switch"
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioSettingSwitchRow(
+                title = "Subject Cutout",
+                leadingIcon = EditorIcons.Cutout,
+                checked = cutout.enabled,
+                onCheckedChange = { enabled ->
+                    val nextMode = if (enabled && cutout.mode == CutoutMode.NONE) {
+                        CutoutMode.AUTO_SUBJECT
+                    } else {
+                        cutout.mode
+                    }
+                    onUpdateCutout(cutout.copy(enabled = enabled, mode = nextMode))
+                },
+                hapticsEnabled = hapticsEnabled,
+                modifier = Modifier.weight(1f),
+                testTag = "cutouts_enable_switch"
+            )
+            if (cutout.enabled) {
+                Spacer(modifier = Modifier.width(6.dp))
+                StudioBorderlessButton(
+                    text = "Reset",
+                    leadingIcon = AppIcons.Reset,
+                    onClick = { onUpdateCutout(ClipCutoutSpec()) },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "cutouts_reset_button"
+                )
+            }
+        }
 
         val selectableModes = remember {
             CutoutMode.entries.filter { it != CutoutMode.NONE }
@@ -616,6 +377,21 @@ fun StudioCutoutsPanel(
             hapticsEnabled = hapticsEnabled,
             testTagPrefix = "cutouts_backdrop"
         )
+
+        if (onOpenDepthText != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                StudioBorderlessButton(
+                    text = "Text Behind Subject →",
+                    leadingIcon = EditorIcons.Layers,
+                    onClick = onOpenDepthText,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "cutouts_open_depth_text_button"
+                )
+            }
+        }
     }
 }
 

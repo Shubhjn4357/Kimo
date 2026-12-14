@@ -63,6 +63,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -229,6 +231,13 @@ fun StudioInteractiveCanvas(
     val context = androidx.compose.ui.platform.LocalContext.current
     val cutoutMaskEngine = remember(context) {
         com.kimo.core.rendering.SubjectCutoutMaskEngine(context.applicationContext)
+    }
+    DisposableEffect(cutoutMaskEngine) {
+        onDispose {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                cutoutMaskEngine.releaseRetriever()
+            }
+        }
     }
     val density = LocalDensity.current
     val ratio = project.width.toFloat() / project.height.toFloat().coerceAtLeast(1f)
@@ -886,108 +895,23 @@ fun StudioInteractiveCanvas(
                             } else Modifier
                         )
                 ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(demoMotionBlurMod)
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(baseTransform.anchorX, baseTransform.anchorY)
-                            val demoScale = if (screenDemo.enabled) screenDemoFrame.scale else 1f
-                            val demoTxPx = if (screenDemo.enabled) screenDemoFrame.translateXFraction * demoInnerW else 0f
-                            val demoTyPx = if (screenDemo.enabled) screenDemoFrame.translateYFraction * demoInnerH else 0f
-                            translationX = (baseTransform.translateX + baseTransition.translateXFraction + baseRecipe.translateXFraction) * demoInnerW + demoTxPx
-                            translationY = (baseTransform.translateY + baseTransition.translateYFraction + baseRecipe.translateYFraction) * demoInnerH + demoTyPx
-                            scaleX = baseTransform.scaleX * baseTransition.scaleX * baseRecipe.scaleX * demoScale * if (baseTransform.flipHorizontal) -1f else 1f
-                            scaleY = baseTransform.scaleY * baseTransition.scaleY * baseRecipe.scaleY * demoScale * if (baseTransform.flipVertical) -1f else 1f
-                            rotationZ = baseTransform.rotationDegrees + baseTransition.rotationDegrees + baseRecipe.rotationDegrees
-                            alpha = (baseTransform.opacity * baseTransition.alpha * baseRecipe.alpha).coerceIn(0f, 1f)
-                            if (baseCompositingRenderEffect != null && (baseChromaKey.enabled || baseEvaluatedMask.isActive || baseHasHslBands || basePrivacyBlurs.isNotEmpty())) {
-                                renderEffect = baseCompositingRenderEffect
-                            }
-                        }
-                        .then(
-                            if (baseNeedsFallbackMaskClip) {
-                                Modifier.clip(buildFallbackVideoMaskShape(baseEvaluatedMask))
-                            } else Modifier
-                        )
-                        .then(
-                            if (baseIsImage && baseClip?.imageMaskShape != null &&
-                                baseClip.imageMaskShape != com.kimo.core.model.ImageMaskShape.NONE
-                            ) {
-                                Modifier.clip(baseImageShape)
-                            } else Modifier
-                        )
-                        .then(
-                            when {
-                                baseClip?.cutout?.enabled == true && baseClip.cutout.backgroundColorHex != null -> {
-                                    Modifier.background(Color(baseClip.cutout.backgroundColorHex))
-                                }
-                                baseIsImage && baseClip?.backgroundColorHex != null -> {
-                                    Modifier.background(Color(baseClip.backgroundColorHex))
-                                }
-                                else -> Modifier
-                            }
-                        )
-                        .then(
-                            if (baseTransform.cropLeft > 0.001f || baseTransform.cropRight > 0.001f ||
-                                baseTransform.cropTop > 0.001f || baseTransform.cropBottom > 0.001f
-                            ) {
-                                Modifier.clip(
-                                    androidx.compose.foundation.shape.GenericShape { s, _ ->
-                                        val left = s.width * baseTransform.cropLeft.coerceIn(0f, 0.45f)
-                                        val top = s.height * baseTransform.cropTop.coerceIn(0f, 0.45f)
-                                        val right = s.width * (1f - baseTransform.cropRight.coerceIn(0f, 0.45f))
-                                        val bottom = s.height * (1f - baseTransform.cropBottom.coerceIn(0f, 0.45f))
-                                        addRect(androidx.compose.ui.geometry.Rect(left, top, right.coerceAtLeast(left + 1f), bottom.coerceAtLeast(top + 1f)))
-                                    }
-                                )
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .then(
-                            if (baseIsImage && baseClip != null && baseClip.borderWidthDp > 0.2f) {
-                                Modifier.border(
-                                    width = baseClip.borderWidthDp.dp,
-                                    color = Color(baseClip.borderColorHex),
-                                    shape = baseImageShape
-                                )
-                            } else Modifier
-                        )
-                ) {
-                    val blurModifier = if (baseVisualLook.renderEffect == null && baseVisualLook.blurDp > 0.2f) {
-                        Modifier.blur(baseVisualLook.blurDp.dp)
-                    } else {
-                        Modifier
-                    }
-
                     val baseAsset = baseVideoLayer?.asset
-                    val fallbackThumb = remember(baseVideoLayer?.clip?.assetId, thumbnailsByAssetId) {
-                        baseVideoLayer?.clip?.assetId?.let { aid ->
-                            thumbnailsByAssetId[aid]
-                                ?.firstOrNull()
-                                ?.let { File(it) }
-                                ?.takeIf { it.exists() && it.length() > 0L }
-                        }
-                    }
-                    // On-demand fast first-frame Bitmap fallback for VIDEO clips if thumbnail strip isn't ready yet.
-                    // Paused during active scrubbing so MediaMetadataRetriever never competes with ExoPlayer's MediaCodec!
-                    val context = androidx.compose.ui.platform.LocalContext.current
-                    var liveVideoPosterBitmap by remember(baseAsset?.id, baseVideoLayer?.clip?.sourceStartUs) {
-                        mutableStateOf<android.graphics.Bitmap?>(null)
-                    }
-                    LaunchedEffect(baseAsset?.id, baseAsset?.localPath, baseAsset?.uri, fallbackThumb, baseIsImage, isScrubbing) {
-                        if (!isScrubbing && !baseIsImage && baseAsset != null && fallbackThumb == null) {
-                            liveVideoPosterBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                val frameUs = (baseVideoLayer.clip.sourceStartUs).coerceAtLeast(0L)
-                                decodeScaledVideoFrame(context, baseAsset, frameUs, maxEdgePx = 720)
+                    val assetNaturalAspectRatio = remember(baseAsset?.id, baseAsset?.width, baseAsset?.height, baseAsset?.rotation) {
+                        baseAsset?.let { asset ->
+                            com.kimo.core.media.MediaImportEngine.resolveDisplayDimensions(asset)?.let { (w, h) ->
+                                w.toFloat() / h.toFloat().coerceAtLeast(1f)
                             }
                         }
                     }
-
-                    // Track when ExoPlayer actually renders a real video frame AND which playlist item is currently decoded,
-                    // so same-clip scrubbing stays pure 60fps TextureView while rapid cross-clip jumps can bridge
-                    // with the incoming clip's cached filmstrip frame during MediaCodec reconfiguration.
+                    var liveVideoAspectRatio by remember(player) {
+                        val vs = player?.videoSize
+                        val initial = if (vs != null && vs.width > 0 && vs.height > 0) {
+                            (vs.width * vs.pixelWidthHeightRatio) / vs.height.toFloat()
+                        } else {
+                            null
+                        }
+                        mutableStateOf(initial)
+                    }
                     var hasRenderedVideoFrame by remember(player) {
                         mutableStateOf(
                             player != null &&
@@ -1014,22 +938,6 @@ fun StudioInteractiveCanvas(
                     }
                     val targetVideoSliceIdx = remember(orderedVideoClipIds, baseVideoLayer?.clip?.id) {
                         baseVideoLayer?.clip?.id?.let { orderedVideoClipIds.indexOf(it) } ?: -1
-                    }
-                    val assetNaturalAspectRatio = remember(baseAsset?.id, baseAsset?.width, baseAsset?.height, baseAsset?.rotation) {
-                        baseAsset?.let { asset ->
-                            com.kimo.core.media.MediaImportEngine.resolveDisplayDimensions(asset)?.let { (w, h) ->
-                                w.toFloat() / h.toFloat().coerceAtLeast(1f)
-                            }
-                        }
-                    }
-                    var liveVideoAspectRatio by remember(player) {
-                        val vs = player?.videoSize
-                        val initial = if (vs != null && vs.width > 0 && vs.height > 0) {
-                            (vs.width * vs.pixelWidthHeightRatio) / vs.height.toFloat()
-                        } else {
-                            null
-                        }
-                        mutableStateOf(initial)
                     }
                     DisposableEffect(player) {
                         val listener = object : Player.Listener {
@@ -1060,160 +968,511 @@ fun StudioInteractiveCanvas(
                         }
                     }
 
-                    // 1a. Paint poster/thumbnail beneath TextureView until first video frame renders (and for image clips / fallback)
-                    if (baseVideoLayer != null && (baseIsImage || !hasPlayableComposition || player == null || !hasRenderedVideoFrame)) {
-                        val model: Any? = if (baseIsImage) {
-                            baseAsset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-                                ?: fallbackThumb
-                                ?: baseAsset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                    // Frame-exact Subject Cutout state shared cleanly by Depth Typography (Layer 3) and Clip Cutout
+                    val depthSpec = project.depthTypography
+                    val activeDepthWindowEnd = depthSpec.endUs.coerceAtLeast(depthSpec.startUs + 500_000L)
+                    val isDepthTextActive = depthSpec.enabled &&
+                        depthSpec.headline.isNotBlank() &&
+                        playheadUs in depthSpec.startUs..activeDepthWindowEnd
+                    val isClipCutoutActive = baseClip?.cutout?.enabled == true &&
+                        baseClip.cutout.mode != com.kimo.core.model.CutoutMode.NONE
+                    val needsForegroundCutout = (isDepthTextActive && depthSpec.cutoutOcclusionEnabled) || isClipCutoutActive
+                    val cutoutSourceAsset = baseAsset ?: activeAsset
+                    val preferredCutoutPath = remember(cutoutSourceAsset?.proxyPath, cutoutSourceAsset?.localPath) {
+                        cutoutSourceAsset?.proxyPath?.takeIf { File(it).exists() }
+                            ?: cutoutSourceAsset?.localPath
+                    }
+                    val cutoutConfidence = if (isClipCutoutActive && baseClip != null) {
+                        (1f - baseClip.cutout.sensitivity.coerceIn(0.1f, 0.9f) * 0.65f).coerceIn(0.25f, 0.85f)
+                    } else {
+                        depthSpec.confidenceThreshold
+                    }
+                    val cutoutFeather = if (isClipCutoutActive && baseClip != null) {
+                        baseClip.cutout.feather.coerceIn(0f, 0.5f)
+                    } else {
+                        depthSpec.edgeFeather
+                    }
+                    val clipSourceUs = if (baseVideoLayer != null && cutoutSourceAsset?.mediaType != MediaType.IMAGE) {
+                        com.kimo.core.rendering.SubjectCutoutMaskEngine.computeClipSourceTimestampUs(
+                            playheadUs = playheadUs,
+                            clipTimelineStartUs = baseVideoLayer.clip.timelineStartUs,
+                            clipSourceStartUs = baseVideoLayer.clip.sourceStartUs,
+                            clipSpeed = baseVideoLayer.clip.speed,
+                            clipSourceEndUs = baseVideoLayer.clip.sourceEndUs
+                        )
+                    } else {
+                        0L
+                    }
+                    val cutoutBucketIntervalUs = if (isPlaying) {
+                        com.kimo.core.rendering.SubjectCutoutMaskEngine.DEFAULT_BUCKET_INTERVAL_US
+                    } else {
+                        com.kimo.core.rendering.SubjectCutoutMaskEngine.PAUSED_BUCKET_INTERVAL_US
+                    }
+                    val quantizedCutoutUs = if (cutoutSourceAsset?.mediaType == MediaType.IMAGE) {
+                        0L
+                    } else {
+                        com.kimo.core.rendering.SubjectCutoutMaskEngine.quantizeTimestampBucketUs(
+                            timestampUs = clipSourceUs,
+                            bucketIntervalUs = cutoutBucketIntervalUs
+                        )
+                    }
+                    val cachedCutout = remember(
+                        needsForegroundCutout,
+                        cutoutSourceAsset?.id,
+                        preferredCutoutPath,
+                        quantizedCutoutUs,
+                        cutoutConfidence,
+                        cutoutFeather,
+                        cutoutBucketIntervalUs
+                    ) {
+                        if (!needsForegroundCutout || cutoutSourceAsset == null || cutoutSourceAsset.mediaType == MediaType.AUDIO) {
+                            null
                         } else {
-                            // For VIDEO assets, NEVER pass .mp4 directly to Coil AsyncImage (Coil cannot decode mp4 -> black screen)
-                            fallbackThumb ?: liveVideoPosterBitmap
-                        }
-                        if (model != null) {
-                            AsyncImage(
-                                model = model,
-                                contentDescription = baseVideoLayer.clip.label,
-                                contentScale = ContentScale.Fit,
-                                colorFilter = baseVisualLook.composeColorFilter,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(blurModifier)
+                            cutoutMaskEngine.peekCachedCutout(
+                                uriString = cutoutSourceAsset.uri,
+                                localPath = preferredCutoutPath,
+                                isImage = cutoutSourceAsset.mediaType == MediaType.IMAGE,
+                                timestampUs = quantizedCutoutUs,
+                                confidenceThreshold = cutoutConfidence,
+                                edgeFeather = cutoutFeather,
+                                maxDimension = com.kimo.core.rendering.SubjectCutoutMaskEngine.DEFAULT_PREVIEW_MAX_DIM,
+                                bucketIntervalUs = cutoutBucketIntervalUs
                             )
                         }
                     }
-
-                    // 1b. Hardware / Software ExoPlayer live video surface — strictly aspect-ratio preserved so landscape videos never squish/stretch
-                    if (hasPlayableComposition && player != null && !baseIsImage) {
-                        val effectiveVideoRatio = (liveVideoAspectRatio ?: assetNaturalAspectRatio)?.coerceIn(0.35f, 3.0f)
-                        BoxWithConstraints(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
+                    var fetchedCutoutBitmap by remember(cutoutSourceAsset?.id) {
+                        mutableStateOf<android.graphics.Bitmap?>(null)
+                    }
+                    var fetchedCutoutSourceUs by remember(cutoutSourceAsset?.id) {
+                        mutableStateOf(-1L)
+                    }
+                    var fetchedCutoutAssetId by remember(cutoutSourceAsset?.id) {
+                        mutableStateOf<String?>(null)
+                    }
+                    LaunchedEffect(
+                        needsForegroundCutout,
+                        cutoutSourceAsset?.id,
+                        cutoutSourceAsset?.uri,
+                        preferredCutoutPath,
+                        quantizedCutoutUs,
+                        cutoutConfidence,
+                        cutoutFeather,
+                        cutoutBucketIntervalUs,
+                        isScrubbing
+                    ) {
+                        if (!needsForegroundCutout || cutoutSourceAsset == null || cutoutSourceAsset.mediaType == MediaType.AUDIO) {
+                            fetchedCutoutBitmap = null
+                            fetchedCutoutSourceUs = -1L
+                            return@LaunchedEffect
+                        }
+                        if (cachedCutout != null && !cachedCutout.isRecycled) {
+                            fetchedCutoutBitmap = cachedCutout
+                            fetchedCutoutSourceUs = quantizedCutoutUs
+                            fetchedCutoutAssetId = cutoutSourceAsset.id
+                            return@LaunchedEffect
+                        }
+                        if (isScrubbing) {
+                            // Never compete with ExoPlayer's MediaCodec during active scrub drag
+                            kotlinx.coroutines.delay(90L)
+                        }
+                        val isImg = cutoutSourceAsset.mediaType == MediaType.IMAGE
+                        val extracted = cutoutMaskEngine.extractForegroundCutoutFromMedia(
+                            uriString = cutoutSourceAsset.uri,
+                            localPath = preferredCutoutPath,
+                            isImage = isImg,
+                            timestampUs = quantizedCutoutUs,
+                            confidenceThreshold = cutoutConfidence,
+                            edgeFeather = cutoutFeather,
+                            maxDimension = com.kimo.core.rendering.SubjectCutoutMaskEngine.DEFAULT_PREVIEW_MAX_DIM,
+                            bucketIntervalUs = cutoutBucketIntervalUs
+                        )
+                        if (extracted != null && !extracted.isRecycled) {
+                            fetchedCutoutBitmap = extracted
+                            fetchedCutoutSourceUs = quantizedCutoutUs
+                            fetchedCutoutAssetId = cutoutSourceAsset.id
+                        }
+                    }
+                    // Separate low-priority lookahead prewarm so playback hits RAM cache without stalling current frame
+                    val prewarmWindowBucket = (clipSourceUs / 400_000L)
+                    LaunchedEffect(
+                        needsForegroundCutout,
+                        cutoutSourceAsset?.id,
+                        preferredCutoutPath,
+                        isScrubbing,
+                        prewarmWindowBucket,
+                        cutoutConfidence,
+                        cutoutFeather
+                    ) {
+                        if (!needsForegroundCutout || isScrubbing || cutoutSourceAsset == null ||
+                            cutoutSourceAsset.mediaType == MediaType.IMAGE || cutoutSourceAsset.mediaType == MediaType.AUDIO
                         ) {
-                            val fittedMod = if (effectiveVideoRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
-                                val boxRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
-                                if (effectiveVideoRatio >= boxRatio) {
-                                    Modifier
-                                        .width(maxWidth)
-                                        .height((maxWidth / effectiveVideoRatio).coerceAtMost(maxHeight))
-                                } else {
-                                    Modifier
-                                        .height(maxHeight)
-                                        .width((maxHeight * effectiveVideoRatio).coerceAtMost(maxWidth))
-                                }
+                            return@LaunchedEffect
+                        }
+                        kotlinx.coroutines.delay(45L)
+                        cutoutMaskEngine.prewarmCutoutsAround(
+                            uriString = cutoutSourceAsset.uri,
+                            localPath = preferredCutoutPath,
+                            isImage = false,
+                            centerUs = quantizedCutoutUs,
+                            durationUs = cutoutSourceAsset.durationUs ?: activeDepthWindowEnd,
+                            confidenceThreshold = cutoutConfidence,
+                            edgeFeather = cutoutFeather,
+                            maxDimension = com.kimo.core.rendering.SubjectCutoutMaskEngine.DEFAULT_PREVIEW_MAX_DIM,
+                            stepUs = com.kimo.core.rendering.SubjectCutoutMaskEngine.DEFAULT_BUCKET_INTERVAL_US,
+                            lookaheadSteps = 4
+                        )
+                    }
+                    // Anti-ghosting staleness guard: hide outdated cutouts during fast seeks/scrubs
+                    // so a stale subject frame never floats misaligned over moving video
+                    val syncedCutoutBitmap = remember(
+                        cachedCutout,
+                        fetchedCutoutBitmap,
+                        fetchedCutoutAssetId,
+                        fetchedCutoutSourceUs,
+                        cutoutSourceAsset?.id,
+                        clipSourceUs,
+                        isScrubbing
+                    ) {
+                        if (cachedCutout != null && !cachedCutout.isRecycled) {
+                            cachedCutout
+                        } else {
+                            val bmp = fetchedCutoutBitmap?.takeIf { !it.isRecycled }
+                            val sameAsset = bmp != null && fetchedCutoutAssetId == cutoutSourceAsset?.id
+                            val isImg = cutoutSourceAsset?.mediaType == MediaType.IMAGE
+                            val maxDriftUs = if (isScrubbing) 180_000L else 280_000L
+                            if (sameAsset && (isImg || kotlin.math.abs(fetchedCutoutSourceUs - clipSourceUs) <= maxDriftUs)) {
+                                bmp
                             } else {
-                                Modifier.fillMaxSize()
+                                null
                             }
-                            val activeBaseSurfaceEffect = if (baseChromaKey.enabled || baseEvaluatedMask.isActive || baseHasHslBands) {
-                                null // already chained onto parent Box graphicsLayer
-                            } else {
-                                baseVisualLook.renderEffect
+                        }
+                    }
+
+                    val sharedBaseTransformModifier = Modifier
+                        .fillMaxSize()
+                        .then(demoMotionBlurMod)
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(baseTransform.anchorX, baseTransform.anchorY)
+                            val demoScale = if (screenDemo.enabled) screenDemoFrame.scale else 1f
+                            val demoTxPx = if (screenDemo.enabled) screenDemoFrame.translateXFraction * demoInnerW else 0f
+                            val demoTyPx = if (screenDemo.enabled) screenDemoFrame.translateYFraction * demoInnerH else 0f
+                            translationX = (baseTransform.translateX + baseTransition.translateXFraction + baseRecipe.translateXFraction) * demoInnerW + demoTxPx
+                            translationY = (baseTransform.translateY + baseTransition.translateYFraction + baseRecipe.translateYFraction) * demoInnerH + demoTyPx
+                            scaleX = baseTransform.scaleX * baseTransition.scaleX * baseRecipe.scaleX * demoScale * if (baseTransform.flipHorizontal) -1f else 1f
+                            scaleY = baseTransform.scaleY * baseTransition.scaleY * baseRecipe.scaleY * demoScale * if (baseTransform.flipVertical) -1f else 1f
+                            rotationZ = baseTransform.rotationDegrees + baseTransition.rotationDegrees + baseRecipe.rotationDegrees
+                            alpha = (baseTransform.opacity * baseTransition.alpha * baseRecipe.alpha).coerceIn(0f, 1f)
+                            if (baseCompositingRenderEffect != null && (baseChromaKey.enabled || baseEvaluatedMask.isActive || baseHasHslBands || basePrivacyBlurs.isNotEmpty())) {
+                                renderEffect = baseCompositingRenderEffect
                             }
-                            val surfaceModifier = if (activeBaseSurfaceEffect != null) {
-                                fittedMod
-                                    .graphicsLayer {
-                                        renderEffect = activeBaseSurfaceEffect
+                        }
+                        .then(
+                            if (baseNeedsFallbackMaskClip) {
+                                Modifier.clip(buildFallbackVideoMaskShape(baseEvaluatedMask))
+                            } else Modifier
+                        )
+                        .then(
+                            if (baseIsImage && baseClip?.imageMaskShape != null &&
+                                baseClip.imageMaskShape != com.kimo.core.model.ImageMaskShape.NONE
+                            ) {
+                                Modifier.clip(baseImageShape)
+                            } else Modifier
+                        )
+                        .then(
+                            if (baseTransform.cropLeft > 0.001f || baseTransform.cropRight > 0.001f ||
+                                baseTransform.cropTop > 0.001f || baseTransform.cropBottom > 0.001f
+                            ) {
+                                Modifier.clip(
+                                    androidx.compose.foundation.shape.GenericShape { s, _ ->
+                                        val left = s.width * baseTransform.cropLeft.coerceIn(0f, 0.45f)
+                                        val top = s.height * baseTransform.cropTop.coerceIn(0f, 0.45f)
+                                        val right = s.width * (1f - baseTransform.cropRight.coerceIn(0f, 0.45f))
+                                        val bottom = s.height * (1f - baseTransform.cropBottom.coerceIn(0f, 0.45f))
+                                        addRect(androidx.compose.ui.geometry.Rect(left, top, right.coerceAtLeast(left + 1f), bottom.coerceAtLeast(top + 1f)))
                                     }
-                                    .then(blurModifier)
+                                )
                             } else {
-                                fittedMod.then(blurModifier)
+                                Modifier
                             }
-                            PlayerSurface(
-                                player = player,
-                                surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
-                                modifier = surfaceModifier
-                            )
-                        }
-                    }
+                        )
+                    val effectiveVideoRatio = (liveVideoAspectRatio ?: assetNaturalAspectRatio)?.coerceIn(0.35f, 3.0f)
 
-                    // 1c. Cross-clip scrub bridge: ONLY when rapidly scrubbing across a clip cut while ExoPlayer
-                    // reconfigures MediaCodec for the incoming clip, immediately display the incoming clip's cached
-                    // timestamp-matched filmstrip frame so the canvas never freezes on the outgoing clip!
-                    val isCrossClipDecodePending = isScrubbing &&
-                        hasPlayableComposition &&
-                        player != null &&
-                        !baseIsImage &&
-                        baseVideoLayer != null &&
-                        targetVideoSliceIdx >= 0 &&
-                        playerReadyMediaIndex >= 0 &&
-                        playerReadyMediaIndex != targetVideoSliceIdx
-                    if (isCrossClipDecodePending && baseVideoLayer != null) {
-                        val bridgeModel = remember(
-                            baseVideoLayer.clip.id,
-                            thumbnailsByAssetId,
-                            playheadUs / 120_000L
-                        ) {
-                            resolveOverlayVisualModel(
-                                asset = baseAsset,
-                                clip = baseVideoLayer.clip,
-                                playheadUs = playheadUs,
-                                thumbnailsByAssetId = thumbnailsByAssetId
-                            ) ?: fallbackThumb
+                    // LAYER 1: Base Video Surface + Color Grade + Clip Transitions
+                    val hideRawVideoForStandaloneCutout = isClipCutoutActive && syncedCutoutBitmap != null
+                    Box(
+                        modifier = sharedBaseTransformModifier
+                            .zIndex(1f)
+                            .then(
+                                when {
+                                    isClipCutoutActive && baseClip?.cutout?.backgroundColorHex != null -> {
+                                        Modifier.background(Color(baseClip.cutout.backgroundColorHex))
+                                    }
+                                    baseIsImage && baseClip?.backgroundColorHex != null -> {
+                                        Modifier.background(Color(baseClip.backgroundColorHex))
+                                    }
+                                    else -> Modifier
+                                }
+                            )
+                            .then(
+                                if (baseIsImage && baseClip != null && baseClip.borderWidthDp > 0.2f) {
+                                    Modifier.border(
+                                        width = baseClip.borderWidthDp.dp,
+                                        color = Color(baseClip.borderColorHex),
+                                        shape = baseImageShape
+                                    )
+                                } else Modifier
+                            )
+                    ) {
+                        val blurModifier = if (baseVisualLook.renderEffect == null && baseVisualLook.blurDp > 0.2f) {
+                            Modifier.blur(baseVisualLook.blurDp.dp)
+                        } else {
+                            Modifier
                         }
-                        if (bridgeModel != null) {
-                            AsyncImage(
-                                model = bridgeModel,
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                colorFilter = baseVisualLook.composeColorFilter,
+
+                        val fallbackThumb = remember(baseVideoLayer?.clip?.assetId, thumbnailsByAssetId) {
+                            baseVideoLayer?.clip?.assetId?.let { aid ->
+                                thumbnailsByAssetId[aid]
+                                    ?.firstOrNull()
+                                    ?.let { File(it) }
+                                    ?.takeIf { it.exists() && it.length() > 0L }
+                            }
+                        }
+                        val localCtx = androidx.compose.ui.platform.LocalContext.current
+                        var liveVideoPosterBitmap by remember(baseAsset?.id, baseVideoLayer?.clip?.sourceStartUs) {
+                            mutableStateOf<android.graphics.Bitmap?>(null)
+                        }
+                        LaunchedEffect(baseAsset?.id, baseAsset?.localPath, baseAsset?.uri, fallbackThumb, baseIsImage, isScrubbing) {
+                            if (!isScrubbing && !baseIsImage && baseAsset != null && fallbackThumb == null) {
+                                liveVideoPosterBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    val frameUs = (baseVideoLayer.clip.sourceStartUs).coerceAtLeast(0L)
+                                    decodeScaledVideoFrame(localCtx, baseAsset, frameUs, maxEdgePx = 720)
+                                }
+                            }
+                        }
+
+                        // 1a. Poster/thumbnail beneath TextureView until first video frame renders
+                        if (!hideRawVideoForStandaloneCutout &&
+                            baseVideoLayer != null &&
+                            (baseIsImage || !hasPlayableComposition || player == null || !hasRenderedVideoFrame)
+                        ) {
+                            val model: Any? = if (baseIsImage) {
+                                baseAsset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                                    ?: fallbackThumb
+                                    ?: baseAsset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                            } else {
+                                fallbackThumb ?: liveVideoPosterBitmap
+                            }
+                            if (model != null) {
+                                AsyncImage(
+                                    model = model,
+                                    contentDescription = baseVideoLayer.clip.label,
+                                    contentScale = ContentScale.Fit,
+                                    colorFilter = baseVisualLook.composeColorFilter,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(blurModifier)
+                                )
+                            }
+                        }
+
+                        // 1b. Hardware / Software ExoPlayer live video surface — strictly aspect-ratio preserved
+                        if (hasPlayableComposition && player != null && !baseIsImage) {
+                            BoxWithConstraints(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .then(blurModifier)
-                            )
-                        }
-                    }
-
-                    if (baseClip?.blendTintHex != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color(baseClip.blendTintHex).copy(alpha = 0.26f))
-                        )
-                    }
-
-                    // Fallback tint veil for API < 31 TextureView playback where RenderEffect isn't available
-                    if (baseVisualLook.renderEffect == null && !baseIsImage && baseVisualLook.fallbackOverlayColor != null) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(baseVisualLook.fallbackOverlayColor)
-                        )
-                    }
-
-                    // Color Grading Vignette edge stroke shading overlay
-                    if (baseVisualLook.vignetteAlpha > 0.01f) {
-                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawRect(
-                                color = Color.Black.copy(
-                                    alpha = (baseVisualLook.vignetteAlpha * 0.72f).coerceIn(0f, 0.72f)
-                                ),
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                    width = size.minDimension * 0.22f
+                                    .graphicsLayer {
+                                        alpha = if (hideRawVideoForStandaloneCutout) 0f else 1f
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val fittedMod = if (effectiveVideoRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
+                                    val boxRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
+                                    if (effectiveVideoRatio >= boxRatio) {
+                                        Modifier
+                                            .width(maxWidth)
+                                            .height((maxWidth / effectiveVideoRatio).coerceAtMost(maxHeight))
+                                    } else {
+                                        Modifier
+                                            .height(maxHeight)
+                                            .width((maxHeight * effectiveVideoRatio).coerceAtMost(maxWidth))
+                                    }
+                                } else {
+                                    Modifier.fillMaxSize()
+                                }
+                                val activeBaseSurfaceEffect = if (baseChromaKey.enabled || baseEvaluatedMask.isActive || baseHasHslBands) {
+                                    null
+                                } else {
+                                    baseVisualLook.renderEffect
+                                }
+                                val surfaceModifier = if (activeBaseSurfaceEffect != null) {
+                                    fittedMod
+                                        .graphicsLayer {
+                                            renderEffect = activeBaseSurfaceEffect
+                                        }
+                                        .then(blurModifier)
+                                } else {
+                                    fittedMod.then(blurModifier)
+                                }
+                                PlayerSurface(
+                                    player = player,
+                                    surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                                    modifier = surfaceModifier
                                 )
+                            }
+                        }
+
+                        // 1c. Cross-clip scrub bridge
+                        val isCrossClipDecodePending = !hideRawVideoForStandaloneCutout &&
+                            isScrubbing &&
+                            hasPlayableComposition &&
+                            player != null &&
+                            !baseIsImage &&
+                            baseVideoLayer != null &&
+                            targetVideoSliceIdx >= 0 &&
+                            playerReadyMediaIndex >= 0 &&
+                            playerReadyMediaIndex != targetVideoSliceIdx
+                        if (isCrossClipDecodePending && baseVideoLayer != null) {
+                            val bridgeModel = remember(
+                                baseVideoLayer.clip.id,
+                                thumbnailsByAssetId,
+                                playheadUs / 120_000L
+                            ) {
+                                resolveOverlayVisualModel(
+                                    asset = baseAsset,
+                                    clip = baseVideoLayer.clip,
+                                    playheadUs = playheadUs,
+                                    thumbnailsByAssetId = thumbnailsByAssetId
+                                ) ?: fallbackThumb
+                            }
+                            if (bridgeModel != null) {
+                                AsyncImage(
+                                    model = bridgeModel,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    colorFilter = baseVisualLook.composeColorFilter,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(blurModifier)
+                                )
+                            }
+                        }
+
+                        if (baseClip?.blendTintHex != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(baseClip.blendTintHex).copy(alpha = 0.26f))
                             )
+                        }
+
+                        if (baseVisualLook.renderEffect == null && !baseIsImage && baseVisualLook.fallbackOverlayColor != null) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(baseVisualLook.fallbackOverlayColor)
+                            )
+                        }
+
+                        if (baseVisualLook.vignetteAlpha > 0.01f) {
+                            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawRect(
+                                    color = Color.Black.copy(
+                                        alpha = (baseVisualLook.vignetteAlpha * 0.72f).coerceIn(0f, 0.72f)
+                                    ),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                        width = size.minDimension * 0.22f
+                                    )
+                                )
+                            }
+                        }
+
+                        if (baseTransition.flashAlpha > 0.02f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.White.copy(alpha = baseTransition.flashAlpha))
+                            )
+                        }
+                        if (baseRecipe.recipeId != null) {
+                            androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                with(com.kimo.core.motion.MotionRecipeEngine) {
+                                    drawMotionRecipeOverlay(
+                                        state = baseRecipe,
+                                        intensity = baseClip?.motionRecipeIntensity ?: 0.85f,
+                                        label = baseClip?.label.orEmpty()
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    // Transition light flash overlay
-                    if (baseTransition.flashAlpha > 0.02f) {
-                        Box(
+                    // LAYER 2: Behind-Subject Depth Typography (sits cleanly between Layer 1 video and Layer 3 subject cutout)
+                    if (isDepthTextActive) {
+                        val revealSpeed = depthSpec.revealSpeed.coerceIn(0.4f, 2.5f)
+                        val revealDurationUs = (1_150_000f / revealSpeed).toLong().coerceAtLeast(250_000L)
+                        val revealProgress = ((playheadUs - depthSpec.startUs).toFloat() / revealDurationUs.toFloat())
+                            .coerceIn(0f, 1f)
+                        BehindSubjectTypographyOverlay(
+                            spec = depthSpec,
+                            revealProgress = revealProgress,
+                            foregroundCutout = null,
+                            interactiveEditEnabled = isDepthTitleEditMode && onUpdateDepthTypography != null,
+                            hapticsEnabled = hapticsEnabled,
+                            onUpdateSpec = null,
+                            renderCutoutLayer = false,
+                            renderGestureLayer = false,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.White.copy(alpha = baseTransition.flashAlpha))
+                                .zIndex(2f)
                         )
                     }
-                    if (baseRecipe.recipeId != null) {
-                        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
-                            with(com.kimo.core.motion.MotionRecipeEngine) {
-                                drawMotionRecipeOverlay(
-                                    state = baseRecipe,
-                                    intensity = baseClip?.motionRecipeIntensity ?: 0.85f,
-                                    label = baseClip?.label.orEmpty()
+
+                    // LAYER 3: Pixel-Locked Foreground Subject Cutout (exact same aspect fit, transform, crop & color grade as Layer 1)
+                    if (needsForegroundCutout && syncedCutoutBitmap != null && !syncedCutoutBitmap.isRecycled) {
+                        Box(
+                            modifier = sharedBaseTransformModifier
+                                .zIndex(3f)
+                        ) {
+                            BoxWithConstraints(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val cutoutAspect = effectiveVideoRatio
+                                    ?: (syncedCutoutBitmap.width.toFloat() / syncedCutoutBitmap.height.toFloat().coerceAtLeast(1f))
+                                val fittedCutoutMod = if (maxWidth > 0.dp && maxHeight > 0.dp) {
+                                    val boxRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
+                                    if (cutoutAspect >= boxRatio) {
+                                        Modifier
+                                            .width(maxWidth)
+                                            .height((maxWidth / cutoutAspect).coerceAtMost(maxHeight))
+                                    } else {
+                                        Modifier
+                                            .height(maxHeight)
+                                            .width((maxHeight * cutoutAspect).coerceAtMost(maxWidth))
+                                    }
+                                } else {
+                                    Modifier.fillMaxSize()
+                                }
+                                val cutoutImageBitmap = remember(syncedCutoutBitmap) { syncedCutoutBitmap.asImageBitmap() }
+                                val activeCutoutEffect = if (baseChromaKey.enabled || baseEvaluatedMask.isActive || baseHasHslBands) {
+                                    null
+                                } else {
+                                    baseVisualLook.renderEffect
+                                }
+                                androidx.compose.foundation.Image(
+                                    bitmap = cutoutImageBitmap,
+                                    contentDescription = "Synced foreground subject cutout",
+                                    contentScale = ContentScale.Fit,
+                                    colorFilter = if (activeCutoutEffect == null) baseVisualLook.composeColorFilter else null,
+                                    modifier = fittedCutoutMod.then(
+                                        if (activeCutoutEffect != null) {
+                                            Modifier.graphicsLayer { renderEffect = activeCutoutEffect }
+                                        } else Modifier
+                                    )
                                 )
                             }
                         }
                     }
-                }
                 }
 
                 // 1d. OpenScreen Demo Virtual Cursor & Tap Highlight Ripples Overlay
@@ -1772,26 +2031,44 @@ fun StudioInteractiveCanvas(
                         buildCanvasVisualLook(effects = textLayer.clip.effects, extraBlurRadius = textTr.blurDp)
                     }
 
-                    // Live text motion evaluation driven by playhead.
-                    // When paused right at creation/start (t < 120ms), display resting full-opacity
-                    // form so newly added text is immediately crisp and editable on the canvas.
-                    val rawAnimProgress = (textLocalUs.toFloat() / 650_000f).coerceIn(0f, 1f)
+                    // Live text motion evaluation driven by playhead + custom speed/intensity/loop controls
+                    val speedMul = style.motionSpeed.coerceIn(0.4f, 2.5f)
+                    val intensityMul = style.motionIntensity.coerceIn(0.3f, 1.8f)
+                    val animDurUs = (650_000f / speedMul).coerceAtLeast(180_000f)
+                    val effectiveLocalUs = if (style.loopMotion) {
+                        val loopPeriodUs = (animDurUs * 2.2f).toLong().coerceAtLeast(500_000L)
+                        textLocalUs % loopPeriodUs
+                    } else {
+                        textLocalUs
+                    }
+                    val rawAnimProgress = (effectiveLocalUs.toFloat() / animDurUs).coerceIn(0f, 1f)
                     val isPausedAtStart = !isPlaying && textLocalUs < 120_000L
                     val animProgress = if (isPausedAtStart) 1f else rawAnimProgress
                     val clipProgress = (textLocalUs.toFloat() / textDurUs.toFloat()).coerceIn(0f, 1f)
-                    val waveVal = if (isPausedAtStart) 0f else kotlin.math.sin((textLocalUs / 220_000.0) * Math.PI).toFloat()
+                    val wavePeriodUs = (220_000.0 / speedMul).coerceAtLeast(80_000.0)
+                    val waveVal = if (isPausedAtStart) 0f else kotlin.math.sin((textLocalUs / wavePeriodUs) * Math.PI).toFloat()
                     val motionScale = when (style.motion) {
-                        com.kimo.core.model.TextOverlayMotion.POP_IN ->
-                            if (animProgress < 0.6f) 0.55f + (animProgress / 0.6f) * 0.55f
-                            else 1.10f - ((animProgress - 0.6f) / 0.4f) * 0.10f
-                        com.kimo.core.model.TextOverlayMotion.BOUNCE -> 1f + 0.08f * abs(waveVal)
-                        com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> 1.45f - 0.45f * animProgress
+                        com.kimo.core.model.TextOverlayMotion.POP_IN -> {
+                            val peak = 0.12f * intensityMul
+                            if (animProgress < 0.6f) (1f - 0.45f * intensityMul).coerceAtLeast(0.35f) + (animProgress / 0.6f) * (0.45f * intensityMul + peak)
+                            else (1f + peak) - ((animProgress - 0.6f) / 0.4f) * peak
+                        }
+                        com.kimo.core.model.TextOverlayMotion.BOUNCE -> 1f + 0.08f * intensityMul * abs(waveVal)
+                        com.kimo.core.model.TextOverlayMotion.ZOOM_BURST -> (1f + 0.45f * intensityMul) - (0.45f * intensityMul) * animProgress
                         else -> 1f
                     }
+                    val motionOffsetX = when (style.motion) {
+                        com.kimo.core.model.TextOverlayMotion.SLIDE_LEFT -> (1f - animProgress) * (-48f * intensityMul)
+                        else -> 0f
+                    }
                     val motionOffsetY = when (style.motion) {
-                        com.kimo.core.model.TextOverlayMotion.SLIDE_UP -> (1f - animProgress) * 38f
-                        com.kimo.core.model.TextOverlayMotion.WAVE -> waveVal * 7f
-                        com.kimo.core.model.TextOverlayMotion.BOUNCE -> -abs(waveVal) * 9f
+                        com.kimo.core.model.TextOverlayMotion.SLIDE_UP -> (1f - animProgress) * (38f * intensityMul)
+                        com.kimo.core.model.TextOverlayMotion.WAVE -> waveVal * (7f * intensityMul)
+                        com.kimo.core.model.TextOverlayMotion.BOUNCE -> -abs(waveVal) * (9f * intensityMul)
+                        else -> 0f
+                    }
+                    val motionLetterSpacingExtra = when (style.motion) {
+                        com.kimo.core.model.TextOverlayMotion.TRACKING_EXPAND -> (1f - animProgress) * (6.5f * intensityMul)
                         else -> 0f
                     }
                     val motionAlpha = when (style.motion) {
@@ -1799,7 +2076,9 @@ fun StudioInteractiveCanvas(
                             if (isPausedAtStart) 1f else (0.45f + 0.55f * abs(waveVal)).coerceIn(0.4f, 1f)
                         com.kimo.core.model.TextOverlayMotion.POP_IN,
                         com.kimo.core.model.TextOverlayMotion.SLIDE_UP,
-                        com.kimo.core.model.TextOverlayMotion.ZOOM_BURST ->
+                        com.kimo.core.model.TextOverlayMotion.SLIDE_LEFT,
+                        com.kimo.core.model.TextOverlayMotion.ZOOM_BURST,
+                        com.kimo.core.model.TextOverlayMotion.TRACKING_EXPAND ->
                             if (isPausedAtStart) 1f else (animProgress * 2.1f).coerceIn(0.15f, 1f)
                         else -> 1f
                     }
@@ -1891,7 +2170,7 @@ fun StudioInteractiveCanvas(
                             .widthIn(max = with(density) { (canvasWidthPx * 0.90f).toDp() })
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
-                                translationX = (t.translateX + textTr.translateXFraction + textRecipe.translateXFraction) * canvasWidthPx
+                                translationX = (t.translateX + textTr.translateXFraction + textRecipe.translateXFraction) * canvasWidthPx + motionOffsetX
                                 translationY = (t.translateY + textTr.translateYFraction + textRecipe.translateYFraction) * canvasHeightPx + motionOffsetY
                                 scaleX = t.scaleX * textTr.scaleX * motionScale * textRecipe.scaleX
                                 scaleY = t.scaleY * textTr.scaleY * motionScale * textRecipe.scaleY
@@ -1921,7 +2200,7 @@ fun StudioInteractiveCanvas(
                                 fontSize = scaledFontSp,
                                 fontWeight = if (style.bold) FontWeight.ExtraBold else FontWeight.Medium,
                                 fontStyle = if (style.italic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
-                                letterSpacing = style.letterSpacingSp.sp,
+                                letterSpacing = (style.letterSpacingSp + motionLetterSpacingExtra).sp,
                                 textAlign = textAlign
                             )
                             if (style.outlineEnabled && style.outlineWidthDp > 0.2f) {
@@ -1948,78 +2227,20 @@ fun StudioInteractiveCanvas(
                     }
                 }
 
-                // 4c. Behind-Subject Depth Typography Cutout Layer (Layer 2 animated text + Layer 3 ML Kit subject cutout)
-                val depthSpec = project.depthTypography
-                if (depthSpec.enabled && depthSpec.headline.isNotBlank()) {
-                    val activeWindowEnd = depthSpec.endUs.coerceAtLeast(depthSpec.startUs + 500_000L)
-                    if (playheadUs in depthSpec.startUs..activeWindowEnd) {
-                        val revealDurationUs = 1_150_000L
-                        val revealProgress = ((playheadUs - depthSpec.startUs).toFloat() / revealDurationUs.toFloat())
-                            .coerceIn(0f, 1f)
-                        val cutoutSourceAsset = baseVideoLayer?.asset ?: activeAsset
-                        val preferredCutoutPath = remember(cutoutSourceAsset?.proxyPath, cutoutSourceAsset?.localPath) {
-                            cutoutSourceAsset?.proxyPath?.takeIf { File(it).exists() }
-                                ?: cutoutSourceAsset?.localPath
-                        }
-                        val quantizedBucketUs = if (cutoutSourceAsset?.mediaType == MediaType.IMAGE) {
-                            0L
-                        } else {
-                            (playheadUs / 350_000L) * 350_000L
-                        }
-                        var foregroundCutoutBitmap by remember(cutoutSourceAsset?.id) {
-                            mutableStateOf<android.graphics.Bitmap?>(null)
-                        }
-                        LaunchedEffect(
-                            cutoutSourceAsset?.uri,
-                            preferredCutoutPath,
-                            quantizedBucketUs,
-                            depthSpec.cutoutOcclusionEnabled,
-                            depthSpec.confidenceThreshold,
-                            depthSpec.edgeFeather
-                        ) {
-                            if (depthSpec.cutoutOcclusionEnabled && cutoutSourceAsset != null &&
-                                cutoutSourceAsset.mediaType != MediaType.AUDIO
-                            ) {
-                                val isImg = cutoutSourceAsset.mediaType == MediaType.IMAGE
-                                val extracted = cutoutMaskEngine.extractForegroundCutoutFromMedia(
-                                    uriString = cutoutSourceAsset.uri,
-                                    localPath = preferredCutoutPath,
-                                    isImage = isImg,
-                                    timestampUs = quantizedBucketUs,
-                                    confidenceThreshold = depthSpec.confidenceThreshold,
-                                    edgeFeather = depthSpec.edgeFeather,
-                                    maxDimension = 340
-                                )
-                                if (extracted != null) {
-                                    foregroundCutoutBitmap = extracted
-                                }
-                                if (!isImg) {
-                                    cutoutMaskEngine.prewarmCutoutsAround(
-                                        uriString = cutoutSourceAsset.uri,
-                                        localPath = preferredCutoutPath,
-                                        isImage = false,
-                                        centerUs = quantizedBucketUs,
-                                        durationUs = (cutoutSourceAsset.durationUs ?: depthSpec.endUs),
-                                        confidenceThreshold = depthSpec.confidenceThreshold,
-                                        edgeFeather = depthSpec.edgeFeather,
-                                        maxDimension = 340
-                                    )
-                                }
-                            } else {
-                                foregroundCutoutBitmap = null
-                            }
-                        }
-
-                        BehindSubjectTypographyOverlay(
-                            spec = depthSpec,
-                            revealProgress = revealProgress,
-                            foregroundCutout = foregroundCutoutBitmap,
-                            interactiveEditEnabled = isDepthTitleEditMode && onUpdateDepthTypography != null,
+                // 4c. Direct-manipulation drag/pinch/rotate gesture layer for Depth Typography when Depth Text tool is active
+                val depthSpecForGesture = project.depthTypography
+                if (isDepthTitleEditMode && onUpdateDepthTypography != null &&
+                    depthSpecForGesture.enabled && depthSpecForGesture.headline.isNotBlank()
+                ) {
+                    val activeWindowEnd = depthSpecForGesture.endUs.coerceAtLeast(depthSpecForGesture.startUs + 500_000L)
+                    if (playheadUs in depthSpecForGesture.startUs..activeWindowEnd) {
+                        BehindSubjectTypographyGestureOverlay(
+                            spec = depthSpecForGesture,
                             hapticsEnabled = hapticsEnabled,
                             onUpdateSpec = onUpdateDepthTypography,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .zIndex(145f)
+                                .zIndex(148f)
                         )
                     }
                 }

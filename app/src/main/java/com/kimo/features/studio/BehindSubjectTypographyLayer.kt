@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,11 +84,13 @@ fun resolveDepthGradientColors(
 }
 
 /**
- * Renders Layer 2 (Animated Editorial Display Typography) and Layer 3 (Segmented Foreground
+ * Renders Layer 2 (Animated Editorial Display Typography) and optionally Layer 3 (Segmented Foreground
  * Subject Cutout Bitmap) directly over Layer 1 (Base Video Surface).
  *
- * When [interactiveEditEnabled] is true and [onUpdateSpec] is provided, users can directly drag,
- * pinch-scale, and two-finger rotate the title right on the canvas with magnetic center snap guides.
+ * In the live Studio Canvas, Layer 3 can be rendered separately inside the exact transformed video
+ * surface box (via `renderCutoutLayer = false`) so Ken Burns / zoom / pan / color grading match 1:1
+ * with zero drift or background glitching, while [BehindSubjectTypographyGestureOverlay] sits above
+ * all layers for direct drag, pinch-scale, and two-finger rotate editing.
  */
 @Composable
 fun BehindSubjectTypographyOverlay(
@@ -97,14 +100,13 @@ fun BehindSubjectTypographyOverlay(
     modifier: Modifier = Modifier,
     interactiveEditEnabled: Boolean = false,
     hapticsEnabled: Boolean = true,
-    onUpdateSpec: ((DepthTypographySpec) -> Unit)? = null
+    onUpdateSpec: ((DepthTypographySpec) -> Unit)? = null,
+    renderCutoutLayer: Boolean = true,
+    renderGestureLayer: Boolean = true,
+    cutoutContentScale: ContentScale = ContentScale.Fit,
+    cutoutColorFilter: ColorFilter? = null
 ) {
     if (!spec.enabled || spec.headline.isBlank()) return
-
-    val view = LocalView.current
-    val density = LocalDensity.current
-    val latestSpec by rememberUpdatedState(spec)
-    val latestOnUpdate by rememberUpdatedState(onUpdateSpec)
 
     val p = revealProgress.coerceIn(0f, 1f)
     val eased = 1f - (1f - p) * (1f - p) * (1f - p)
@@ -119,8 +121,9 @@ fun BehindSubjectTypographyOverlay(
     val horizontalBias = ((spec.horizontalBias.coerceIn(0.14f, 0.86f) - 0.5f) * 2f)
     val verticalBias = ((spec.verticalBias.coerceIn(0.10f, 0.84f) - 0.5f) * 2f)
 
-    var showCenterXGuide by remember { mutableStateOf(false) }
-    var showCenterYGuide by remember { mutableStateOf(false) }
+    val displayHeadline = remember(spec.headline, spec.uppercase) {
+        if (spec.uppercase) spec.headline.uppercase() else spec.headline
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -128,13 +131,11 @@ fun BehindSubjectTypographyOverlay(
             .clipToBounds()
             .testTag("behind_subject_typography_overlay")
     ) {
-        val widthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
-        val heightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
-        val baseHeadlineSp = (maxWidth.value * 0.21f * spec.scaleFactor.coerceIn(0.65f, 1.65f))
-            .coerceIn(26f, 128f)
-        val kickerSp = (baseHeadlineSp * 0.24f).coerceIn(10f, 22f)
-        val words = remember(spec.headline) {
-            spec.headline.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val baseHeadlineSp = (maxWidth.value * 0.21f * spec.scaleFactor.coerceIn(0.55f, 1.85f))
+            .coerceIn(22f, 140f)
+        val kickerSp = (baseHeadlineSp * 0.24f).coerceIn(10f, 24f)
+        val words = remember(displayHeadline) {
+            displayHeadline.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         }
 
         // LAYER 2: Animated Editorial Typography (sits behind foreground subject)
@@ -178,7 +179,7 @@ fun BehindSubjectTypographyOverlay(
                             Modifier
                                 .border(
                                     width = 1.dp,
-                                    color = accentColor.copy(alpha = 0.65f),
+                                    color = accentColor.copy(alpha = 0.72f),
                                     shape = RoundedCornerShape(12.dp)
                                 )
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -189,7 +190,7 @@ fun BehindSubjectTypographyOverlay(
             ) {
                 if (spec.kicker.isNotBlank()) {
                     Text(
-                        text = spec.kicker.uppercase(),
+                        text = if (spec.uppercase) spec.kicker.uppercase() else spec.kicker,
                         color = accentColor,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.SemiBold,
@@ -227,7 +228,7 @@ fun BehindSubjectTypographyOverlay(
                     val line2 = words.drop(splitIdx).joinToString(" ")
                     val spread = (1f - eased) * 78f
                     Text(
-                        text = line1.uppercase(),
+                        text = line1,
                         style = headlineStyle,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -235,7 +236,7 @@ fun BehindSubjectTypographyOverlay(
                         modifier = Modifier.graphicsLayer { translationX = -spread }
                     )
                     Text(
-                        text = line2.uppercase(),
+                        text = line2,
                         style = headlineStyle,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
@@ -244,7 +245,7 @@ fun BehindSubjectTypographyOverlay(
                     )
                 } else {
                     Text(
-                        text = spec.headline.uppercase(),
+                        text = displayHeadline,
                         style = headlineStyle,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
@@ -254,84 +255,117 @@ fun BehindSubjectTypographyOverlay(
             }
         }
 
-        // LAYER 3: Foreground Subject Cutout (occludes typography behind head & shoulders)
-        if (spec.cutoutOcclusionEnabled && foregroundCutout != null && !foregroundCutout.isRecycled) {
+        // LAYER 3: Optional inline Foreground Subject Cutout
+        if (renderCutoutLayer && spec.cutoutOcclusionEnabled && foregroundCutout != null && !foregroundCutout.isRecycled) {
             val imageBitmap = remember(foregroundCutout) { foregroundCutout.asImageBitmap() }
             Image(
                 bitmap = imageBitmap,
                 contentDescription = "Subject cutout foreground layer",
-                contentScale = ContentScale.Crop,
+                contentScale = cutoutContentScale,
+                colorFilter = cutoutColorFilter,
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        // Direct manipulation layer (drag, pinch-scale, two-finger rotate) when editing cutouts/title
-        if (interactiveEditEnabled && latestOnUpdate != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("behind_subject_typography_gesture_layer")
-                    .pointerInput(widthPx, heightPx) {
-                        detectTransformGestures { _, pan, zoom, rotation ->
-                            val current = latestSpec
-                            var nextX = (current.horizontalBias + pan.x / widthPx).coerceIn(0.14f, 0.86f)
-                            var nextY = (current.verticalBias + pan.y / heightPx).coerceIn(0.10f, 0.84f)
-                            val nextScale = (current.scaleFactor * zoom).coerceIn(0.65f, 1.65f)
-                            var nextRot = (current.rotationDegrees + rotation).coerceIn(-35f, 35f)
+        // Direct manipulation layer when embedded directly
+        if (renderGestureLayer && interactiveEditEnabled && onUpdateSpec != null) {
+            BehindSubjectTypographyGestureOverlay(
+                spec = spec,
+                hapticsEnabled = hapticsEnabled,
+                onUpdateSpec = onUpdateSpec,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
 
-                            val snappedX = abs(nextX - 0.5f) < 0.022f
-                            if (snappedX) {
-                                if (!showCenterXGuide) KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                nextX = 0.5f
-                            }
-                            showCenterXGuide = snappedX
+/**
+ * Direct-manipulation gesture & magnetic center-snap guide layer for Behind-Subject Depth Typography.
+ * Placed cleanly above the subject cutout layer when Depth Text editing is active.
+ */
+@Composable
+fun BehindSubjectTypographyGestureOverlay(
+    spec: DepthTypographySpec,
+    hapticsEnabled: Boolean,
+    onUpdateSpec: (DepthTypographySpec) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val latestSpec by rememberUpdatedState(spec)
+    val latestOnUpdate by rememberUpdatedState(onUpdateSpec)
 
-                            val snappedY = abs(nextY - 0.5f) < 0.022f || abs(nextY - 0.28f) < 0.022f
-                            if (snappedY) {
-                                if (!showCenterYGuide) KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                nextY = if (abs(nextY - 0.28f) < 0.022f) 0.28f else 0.5f
-                            }
-                            showCenterYGuide = snappedY
+    var showCenterXGuide by remember { mutableStateOf(false) }
+    var showCenterYGuide by remember { mutableStateOf(false) }
 
-                            if (abs(nextRot) < 2.2f) {
-                                nextRot = 0f
-                            }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val widthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+        val heightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
 
-                            latestOnUpdate?.invoke(
-                                current.copy(
-                                    horizontalBias = nextX,
-                                    verticalBias = nextY,
-                                    scaleFactor = nextScale,
-                                    rotationDegrees = nextRot
-                                )
-                            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("behind_subject_typography_gesture_layer")
+                .pointerInput(widthPx, heightPx) {
+                    detectTransformGestures { _, pan, zoom, rotation ->
+                        val current = latestSpec
+                        var nextX = (current.horizontalBias + pan.x / widthPx).coerceIn(0.14f, 0.86f)
+                        var nextY = (current.verticalBias + pan.y / heightPx).coerceIn(0.10f, 0.84f)
+                        val nextScale = (current.scaleFactor * zoom).coerceIn(0.55f, 1.85f)
+                        var nextRot = (current.rotationDegrees + rotation).coerceIn(-35f, 35f)
+
+                        val snappedX = abs(nextX - 0.5f) < 0.022f
+                        if (snappedX) {
+                            if (!showCenterXGuide) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            nextX = 0.5f
                         }
+                        showCenterXGuide = snappedX
+
+                        val snappedY = abs(nextY - 0.5f) < 0.022f || abs(nextY - 0.28f) < 0.022f
+                        if (snappedY) {
+                            if (!showCenterYGuide) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            nextY = if (abs(nextY - 0.28f) < 0.022f) 0.28f else 0.5f
+                        }
+                        showCenterYGuide = snappedY
+
+                        if (abs(nextRot) < 2.2f) {
+                            nextRot = 0f
+                        }
+
+                        latestOnUpdate.invoke(
+                            current.copy(
+                                horizontalBias = nextX,
+                                verticalBias = nextY,
+                                scaleFactor = nextScale,
+                                rotationDegrees = nextRot
+                            )
+                        )
                     }
-            ) {
-                if (showCenterXGuide || showCenterYGuide) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val guideColor = Color(0xFF38BDF8).copy(alpha = 0.85f)
-                        if (showCenterXGuide) {
-                            drawLine(
-                                color = guideColor,
-                                start = Offset(size.width * 0.5f, 0f),
-                                end = Offset(size.width * 0.5f, size.height),
-                                strokeWidth = 2.5f
-                            )
+                }
+        ) {
+            if (showCenterXGuide || showCenterYGuide) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val guideColor = Color(0xFF38BDF8).copy(alpha = 0.85f)
+                    if (showCenterXGuide) {
+                        drawLine(
+                            color = guideColor,
+                            start = Offset(size.width * 0.5f, 0f),
+                            end = Offset(size.width * 0.5f, size.height),
+                            strokeWidth = 2.5f
+                        )
+                    }
+                    if (showCenterYGuide) {
+                        val yLine = if (abs(spec.verticalBias - 0.28f) < 0.03f) {
+                            size.height * 0.28f
+                        } else {
+                            size.height * 0.5f
                         }
-                        if (showCenterYGuide) {
-                            val yLine = if (abs(spec.verticalBias - 0.28f) < 0.03f) {
-                                size.height * 0.28f
-                            } else {
-                                size.height * 0.5f
-                            }
-                            drawLine(
-                                color = guideColor,
-                                start = Offset(0f, yLine),
-                                end = Offset(size.width, yLine),
-                                strokeWidth = 2.5f
-                            )
-                        }
+                        drawLine(
+                            color = guideColor,
+                            start = Offset(0f, yLine),
+                            end = Offset(size.width, yLine),
+                            strokeWidth = 2.5f
+                        )
                     }
                 }
             }

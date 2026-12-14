@@ -100,13 +100,17 @@ class DepthTypographyBurnInOverlay(
             return frameBitmap
         }
 
-        val revealDurationUs = 1_150_000L
+        val revealSpeed = spec.revealSpeed.coerceIn(0.4f, 2.5f)
+        val revealDurationUs = (1_150_000f / revealSpeed).toLong().coerceAtLeast(250_000L)
         val rawProgress = ((presentationTimeUs - spec.startUs).toFloat() / revealDurationUs.toFloat())
             .coerceIn(0f, 1f)
         val eased = 1f - (1f - rawProgress) * (1f - rawProgress) * (1f - rawProgress)
 
         val quantizedAnimStep = (eased * 45f).roundToInt()
-        val cutoutBucketMs = (presentationTimeUs / 200_000L) * 200L
+        val cutoutBucketMs = SubjectCutoutMaskEngine.quantizeTimestampBucketUs(
+            presentationTimeUs,
+            SubjectCutoutMaskEngine.EXPORT_BUCKET_INTERVAL_US
+        ) / 1_000L
         val signature = "ACTIVE|$quantizedAnimStep|$cutoutBucketMs"
         if (signature == lastFrameSignature) {
             return frameBitmap
@@ -202,7 +206,8 @@ class DepthTypographyBurnInOverlay(
         canvas.rotate(spec.rotationDegrees)
         canvas.scale(animScale, animScale)
 
-        val words = spec.headline.trim().uppercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val formattedHeadline = if (spec.uppercase) spec.headline.trim().uppercase() else spec.headline.trim()
+        val words = formattedHeadline.split(Regex("\\s+")).filter { it.isNotEmpty() }
         val lines = when {
             spec.revealAnimation == DepthRevealAnimation.SPLIT_HORIZON && words.size >= 2 -> {
                 val splitIdx = (words.size + 1) / 2
@@ -212,7 +217,7 @@ class DepthTypographyBurnInOverlay(
                 val splitIdx = (words.size + 1) / 2
                 listOf(words.take(splitIdx).joinToString(" "), words.drop(splitIdx).joinToString(" "))
             }
-            else -> listOf(spec.headline.trim().uppercase())
+            else -> listOf(formattedHeadline)
         }
 
         val lineHeight = baseTextPx * 0.96f
@@ -224,7 +229,8 @@ class DepthTypographyBurnInOverlay(
             kickerPaint.letterSpacing = 0.22f
             kickerPaint.color = accentArgb
             kickerPaint.alpha = alphaInt
-            canvas.drawText(spec.kicker.trim().uppercase(), 0f, drawY - baseTextPx * 0.88f, kickerPaint)
+            val formattedKicker = if (spec.uppercase) spec.kicker.trim().uppercase() else spec.kicker.trim()
+            canvas.drawText(formattedKicker, 0f, drawY - baseTextPx * 0.88f, kickerPaint)
         }
 
         val spreadPx = if (spec.revealAnimation == DepthRevealAnimation.SPLIT_HORIZON) {
@@ -258,8 +264,13 @@ class DepthTypographyBurnInOverlay(
         val asset = assetMap[clip.assetId] ?: return null
         if (asset.mediaType == MediaType.AUDIO) return null
 
-        val localSourceUs = (clip.sourceStartUs + ((presentationTimeUs - clip.timelineStartUs) * clip.speed).toLong())
-            .coerceAtLeast(0L)
+        val localSourceUs = SubjectCutoutMaskEngine.computeClipSourceTimestampUs(
+            playheadUs = presentationTimeUs,
+            clipTimelineStartUs = clip.timelineStartUs,
+            clipSourceStartUs = clip.sourceStartUs,
+            clipSpeed = clip.speed,
+            clipSourceEndUs = clip.sourceEndUs
+        )
         val preferredPath = asset.proxyPath?.takeIf { File(it).exists() } ?: asset.localPath
 
         return cutoutMaskEngine.extractForegroundCutoutBlocking(

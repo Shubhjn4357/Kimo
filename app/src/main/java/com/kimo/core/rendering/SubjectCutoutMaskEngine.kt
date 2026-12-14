@@ -21,6 +21,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -28,11 +30,12 @@ import kotlinx.coroutines.yield
 private const val TAG = "SubjectCutoutMaskEngine"
 
 /**
- * On-device ML Kit Selfie Segmentation engine for real-time & export Behind-Subject Typography cutouts.
+ * On-device ML Kit Selfie Segmentation engine for real-time & export Behind-Subject Typography
+ * and Clip Subject Cutouts.
  *
- * Produces a transparent-background foreground subject RGBA bitmap with smoothstep edge feathering
- * so Layer 2 (animated typography) sits cleanly behind Layer 3 (person head/shoulders) on top of
- * Layer 1 (full video frame).
+ * Uses a pooled per-source [MediaMetadataRetriever] with `OPTION_CLOSEST` frame-accurate decoding,
+ * unified quantization buckets, 3x3 edge alpha smoothing, and clean transparent-pixel zeroing so
+ * foreground subjects stay tightly locked to live playback with zero keyframe jumping or halo glitching.
  */
 class SubjectCutoutMaskEngine(
     private val context: Context
@@ -44,11 +47,35 @@ class SubjectCutoutMaskEngine(
         Segmentation.getClient(options)
     }
 
-    // Expanded 24-frame LRU cache (~9MB max at 340px) for zero-stutter scrubbing & lookahead playback
-    private val cutoutCache = object : LruCache<String, Bitmap>(24) {
+    // Reusable per-source retriever protected by a Mutex so we never open/close codec sessions per frame
+    private val retrieverMutex = Mutex()
+    private var pooledRetriever: MediaMetadataRetriever? = null
+    private var pooledSourceKey: String? = null
+
+    // 40-frame LRU cache (~8-10MB max at 288px) for instant playback & scrubbing cache hits
+    private val cutoutCache = object : LruCache<String, Bitmap>(40) {
         override fun entryRemoved(evicted: Boolean, key: String?, oldValue: Bitmap?, newValue: Bitmap?) {
-            // Keep GC safe while compose/export may still hold a frame reference briefly
+            // Keep GC safe while Compose/export may still hold a reference briefly
         }
+    }
+
+    /**
+     * Synchronous zero-latency RAM cache lookup so Compose can immediately swap to cached cutout
+     * frames without suspending or flashing a stale frame.
+     */
+    fun peekCachedCutout(
+        uriString: String,
+        localPath: String?,
+        isImage: Boolean,
+        timestampUs: Long,
+        confidenceThreshold: Float = 0.52f,
+        edgeFeather: Float = 0.18f,
+        maxDimension: Int = DEFAULT_PREVIEW_MAX_DIM,
+        bucketIntervalUs: Long = DEFAULT_BUCKET_INTERVAL_US
+    ): Bitmap? {
+        val bucketMs = if (isImage) 0L else quantizeTimestampBucketUs(timestampUs, bucketIntervalUs) / 1_000L
+        val cacheKey = buildCacheKey(uriString, localPath, bucketMs, confidenceThreshold, edgeFeather, maxDimension)
+        return cutoutCache.get(cacheKey)?.takeIf { !it.isRecycled }
     }
 
     suspend fun extractForegroundCutoutFromMedia(
@@ -58,19 +85,25 @@ class SubjectCutoutMaskEngine(
         timestampUs: Long,
         confidenceThreshold: Float = 0.52f,
         edgeFeather: Float = 0.18f,
-        maxDimension: Int = 360,
-        bucketIntervalUs: Long = 250_000L
+        maxDimension: Int = DEFAULT_PREVIEW_MAX_DIM,
+        bucketIntervalUs: Long = DEFAULT_BUCKET_INTERVAL_US
     ): Bitmap? = withContext(Dispatchers.Default) {
-        val safeBucketUs = bucketIntervalUs.coerceAtLeast(100_000L)
-        val bucketMs = if (isImage) 0L else (timestampUs / safeBucketUs) * (safeBucketUs / 1_000L)
+        val safeUs = timestampUs.coerceAtLeast(0L)
+        val bucketUs = if (isImage) 0L else quantizeTimestampBucketUs(safeUs, bucketIntervalUs)
+        val bucketMs = bucketUs / 1_000L
         val cacheKey = buildCacheKey(uriString, localPath, bucketMs, confidenceThreshold, edgeFeather, maxDimension)
         cutoutCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return@withContext it }
 
-        val sourceBitmap = withContext(Dispatchers.IO) {
-            decodeSourceFrame(uriString, localPath, isImage, timestampUs, maxDimension)
-        } ?: return@withContext null
+        val sourceBitmap = decodeSourceFramePooled(
+            uriString = uriString,
+            localPath = localPath,
+            isImage = isImage,
+            timestampUs = bucketUs,
+            maxDimension = maxDimension
+        ) ?: return@withContext null
 
         try {
+            ensureActive()
             val cutout = extractForegroundCutout(
                 source = sourceBitmap,
                 confidenceThreshold = confidenceThreshold,
@@ -86,8 +119,8 @@ class SubjectCutoutMaskEngine(
     }
 
     /**
-     * Proactively pre-warms upcoming quantized cutout frames ahead of the playhead so continuous
-     * playback and fast scrubbing hit the LRU cache immediately without frame drops.
+     * Proactively pre-warms upcoming quantized cutout frames ahead of the playhead using the
+     * exact same [bucketIntervalUs] quantization so playback hits the LRU cache seamlessly.
      */
     suspend fun prewarmCutoutsAround(
         uriString: String,
@@ -97,16 +130,20 @@ class SubjectCutoutMaskEngine(
         durationUs: Long,
         confidenceThreshold: Float = 0.52f,
         edgeFeather: Float = 0.18f,
-        maxDimension: Int = 340,
-        stepUs: Long = 350_000L,
-        lookaheadSteps: Int = 3
+        maxDimension: Int = DEFAULT_PREVIEW_MAX_DIM,
+        stepUs: Long = DEFAULT_BUCKET_INTERVAL_US,
+        lookaheadSteps: Int = 4
     ) = withContext(Dispatchers.Default) {
         if (isImage) return@withContext
+        val safeStepUs = stepUs.coerceAtLeast(MIN_BUCKET_INTERVAL_US)
         val maxUs = durationUs.coerceAtLeast(centerUs)
         for (step in 1..lookaheadSteps) {
             ensureActive()
-            val targetUs = (centerUs + step * stepUs).coerceAtMost(maxUs)
-            val bucketMs = (targetUs / 250_000L) * 250L
+            val targetUs = quantizeTimestampBucketUs(
+                (centerUs + step * safeStepUs).coerceAtMost(maxUs),
+                safeStepUs
+            )
+            val bucketMs = targetUs / 1_000L
             val cacheKey = buildCacheKey(uriString, localPath, bucketMs, confidenceThreshold, edgeFeather, maxDimension)
             if (cutoutCache.get(cacheKey)?.takeIf { !it.isRecycled } == null) {
                 try {
@@ -117,7 +154,8 @@ class SubjectCutoutMaskEngine(
                         timestampUs = targetUs,
                         confidenceThreshold = confidenceThreshold,
                         edgeFeather = edgeFeather,
-                        maxDimension = maxDimension
+                        maxDimension = maxDimension,
+                        bucketIntervalUs = safeStepUs
                     )
                 } catch (ce: CancellationException) {
                     throw ce
@@ -140,9 +178,10 @@ class SubjectCutoutMaskEngine(
         confidenceThreshold: Float = 0.52f,
         edgeFeather: Float = 0.18f,
         maxDimension: Int = 420,
-        timeoutMs: Long = 700L
+        timeoutMs: Long = 800L
     ): Bitmap? {
-        val bucketMs = if (isImage) 0L else (timestampUs / 200_000L) * 200L
+        val bucketUs = if (isImage) 0L else quantizeTimestampBucketUs(timestampUs, EXPORT_BUCKET_INTERVAL_US)
+        val bucketMs = bucketUs / 1_000L
         val cacheKey = buildCacheKey(uriString, localPath, bucketMs, confidenceThreshold, edgeFeather, maxDimension)
         cutoutCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return it }
 
@@ -153,11 +192,11 @@ class SubjectCutoutMaskEngine(
                         uriString = uriString,
                         localPath = localPath,
                         isImage = isImage,
-                        timestampUs = timestampUs,
+                        timestampUs = bucketUs,
                         confidenceThreshold = confidenceThreshold,
                         edgeFeather = edgeFeather,
                         maxDimension = maxDimension,
-                        bucketIntervalUs = 200_000L
+                        bucketIntervalUs = EXPORT_BUCKET_INTERVAL_US
                     )
                 }
             }
@@ -186,26 +225,70 @@ class SubjectCutoutMaskEngine(
             val highEdge = (confidenceThreshold + edgeFeather).coerceIn(lowEdge + 0.05f, 0.99f)
             val invSpan = 1f / (highEdge - lowEdge)
 
-            val confArray = FloatArray(maskW * maskH)
-            for (i in confArray.indices) {
-                confArray[i] = buffer.float
+            val rawConf = FloatArray(maskW * maskH)
+            for (i in rawConf.indices) {
+                rawConf[i] = buffer.float
+            }
+
+            // Fast 3x3 cross-weighted smoothing pass on the confidence mask eliminates jagged pixel blocks
+            // and background speckles around hair/shoulders.
+            val smoothConf = if (edgeFeather > 0.02f && maskW >= 3 && maskH >= 3) {
+                val dst = FloatArray(maskW * maskH)
+                for (y in 0 until maskH) {
+                    val yUp = (y - 1).coerceAtLeast(0) * maskW
+                    val yMid = y * maskW
+                    val yDown = (y + 1).coerceAtMost(maskH - 1) * maskW
+                    for (x in 0 until maskW) {
+                        val xLeft = (x - 1).coerceAtLeast(0)
+                        val xRight = (x + 1).coerceAtMost(maskW - 1)
+                        val center = rawConf[yMid + x]
+                        val sum = center * 4f +
+                            rawConf[yUp + x] + rawConf[yDown + x] +
+                            rawConf[yMid + xLeft] + rawConf[yMid + xRight]
+                        dst[yMid + x] = sum * 0.125f
+                    }
+                }
+                dst
+            } else {
+                rawConf
             }
 
             var foregroundCount = 0
+            val scaleX = maskW.toFloat() / w.toFloat().coerceAtLeast(1f)
+            val scaleY = maskH.toFloat() / h.toFloat().coerceAtLeast(1f)
             for (y in 0 until h) {
-                val my = ((y.toFloat() / h) * maskH).toInt().coerceIn(0, maskH - 1)
-                val maskRowOffset = my * maskW
+                val fy = (y * scaleY).coerceIn(0f, (maskH - 1).toFloat())
+                val y0 = fy.toInt()
+                val y1 = (y0 + 1).coerceAtMost(maskH - 1)
+                val wy = fy - y0
+                val row0 = y0 * maskW
+                val row1 = y1 * maskW
                 val rowOffset = y * w
                 for (x in 0 until w) {
-                    val mx = ((x.toFloat() / w) * maskW).toInt().coerceIn(0, maskW - 1)
-                    val conf = confArray[maskRowOffset + mx]
+                    val fx = (x * scaleX).coerceIn(0f, (maskW - 1).toFloat())
+                    val x0 = fx.toInt()
+                    val x1 = (x0 + 1).coerceAtMost(maskW - 1)
+                    val wx = fx - x0
+                    // Bilinear mask sampling prevents blocky stair-step edges when mask != source size
+                    val c00 = smoothConf[row0 + x0]
+                    val c10 = smoothConf[row0 + x1]
+                    val c01 = smoothConf[row1 + x0]
+                    val c11 = smoothConf[row1 + x1]
+                    val top = c00 + (c10 - c00) * wx
+                    val bot = c01 + (c11 - c01) * wx
+                    val conf = top + (bot - top) * wy
+
                     val t = ((conf - lowEdge) * invSpan).coerceIn(0f, 1f)
-                    // Cubic smoothstep for soft anti-aliased hair/shoulder transitions
                     val smoothAlpha = t * t * (3f - 2f * t)
                     val alphaInt = (smoothAlpha * 255f).roundToInt().coerceIn(0, 255)
-                    if (alphaInt > 24) foregroundCount++
-                    val rgb = srcPixels[rowOffset + x] and 0x00FFFFFF
-                    outPixels[rowOffset + x] = (alphaInt shl 24) or rgb
+                    if (alphaInt <= 6) {
+                        // Strictly zero transparent pixels so GPU linear filtering never bleeds background fringe
+                        outPixels[rowOffset + x] = 0
+                    } else {
+                        if (alphaInt > 28) foregroundCount++
+                        val rgb = srcPixels[rowOffset + x] and 0x00FFFFFF
+                        outPixels[rowOffset + x] = (alphaInt shl 24) or rgb
+                    }
                 }
             }
 
@@ -218,6 +301,14 @@ class SubjectCutoutMaskEngine(
         } catch (e: Exception) {
             Log.w(TAG, "Cutout compositing failed", e)
             null
+        }
+    }
+
+    suspend fun releaseRetriever() {
+        retrieverMutex.withLock {
+            runCatching { pooledRetriever?.release() }
+            pooledRetriever = null
+            pooledSourceKey = null
         }
     }
 
@@ -259,7 +350,7 @@ class SubjectCutoutMaskEngine(
             }
         }
 
-    private fun decodeSourceFrame(
+    private suspend fun decodeSourceFramePooled(
         uriString: String,
         localPath: String?,
         isImage: Boolean,
@@ -269,44 +360,73 @@ class SubjectCutoutMaskEngine(
         val localFile = localPath?.let { File(it) }?.takeIf { it.exists() }
         val uri = runCatching { Uri.parse(uriString) }.getOrNull()
         if (isImage) {
-            return runCatching {
-                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                val raw = when {
-                    localFile != null -> BitmapFactory.decodeFile(localFile.absolutePath, opts)
-                    uri != null -> context.contentResolver.openInputStream(uri)?.use {
-                        BitmapFactory.decodeStream(it, null, opts)
-                    }
-                    else -> null
-                } ?: return null
-                scaleDown(raw, maxDimension)
-            }.getOrNull()
+            return withContext(Dispatchers.IO) {
+                runCatching {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    val raw = when {
+                        localFile != null -> BitmapFactory.decodeFile(localFile.absolutePath, opts)
+                        uri != null -> context.contentResolver.openInputStream(uri)?.use {
+                            BitmapFactory.decodeStream(it, null, opts)
+                        }
+                        else -> null
+                    } ?: return@runCatching null
+                    scaleDown(raw, maxDimension)
+                }.getOrNull()
+            }
         }
 
-        val retriever = MediaMetadataRetriever()
-        return try {
-            when {
-                localFile != null -> retriever.setDataSource(localFile.absolutePath)
-                uri != null -> retriever.setDataSource(context, uri)
-                else -> return null
-            }
-            val safeUs = timestampUs.coerceAtLeast(0L)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                retriever.getScaledFrameAtTime(
-                    safeUs,
-                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    maxDimension,
-                    maxDimension
-                )
-            } else {
-                retriever.getFrameAtTime(safeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { raw ->
-                    scaleDown(raw, maxDimension)
+        val sourceKey = localFile?.absolutePath ?: uri?.toString() ?: return null
+        return retrieverMutex.withLock {
+            withContext(Dispatchers.IO) {
+                try {
+                    var retriever = pooledRetriever
+                    if (retriever == null || pooledSourceKey != sourceKey) {
+                        runCatching { retriever?.release() }
+                        retriever = MediaMetadataRetriever()
+                        when {
+                            localFile != null -> retriever.setDataSource(localFile.absolutePath)
+                            uri != null -> retriever.setDataSource(context, uri)
+                            else -> return@withContext null
+                        }
+                        pooledRetriever = retriever
+                        pooledSourceKey = sourceKey
+                    }
+
+                    val safeUs = timestampUs.coerceAtLeast(0L)
+                    decodeFrameExactWithFallback(retriever, safeUs, maxDimension)
+                } catch (_: Exception) {
+                    // Reset broken retriever session on error so next request recovers cleanly
+                    runCatching { pooledRetriever?.release() }
+                    pooledRetriever = null
+                    pooledSourceKey = null
+                    null
                 }
             }
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { retriever.release() }
         }
+    }
+
+    private fun decodeFrameExactWithFallback(
+        retriever: MediaMetadataRetriever,
+        safeUs: Long,
+        maxDimension: Int
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            return retriever.getScaledFrameAtTime(
+                safeUs,
+                MediaMetadataRetriever.OPTION_CLOSEST,
+                maxDimension,
+                maxDimension
+            ) ?: retriever.getScaledFrameAtTime(
+                safeUs,
+                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                maxDimension,
+                maxDimension
+            )
+        }
+        val raw = retriever.getFrameAtTime(safeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            ?: retriever.getFrameAtTime(safeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: return null
+        return scaleDown(raw, maxDimension)
     }
 
     private fun scaleDown(src: Bitmap, maxDim: Int): Bitmap {
@@ -325,4 +445,44 @@ class SubjectCutoutMaskEngine(
         val width: Int,
         val height: Int
     )
+
+    companion object {
+        const val DEFAULT_PREVIEW_MAX_DIM = 288
+        const val DEFAULT_BUCKET_INTERVAL_US = 100_000L
+        const val PAUSED_BUCKET_INTERVAL_US = 50_000L
+        const val EXPORT_BUCKET_INTERVAL_US = 80_000L
+        const val MIN_BUCKET_INTERVAL_US = 40_000L
+
+        /**
+         * Maps timeline [playheadUs] to the clip's exact underlying media source timestamp,
+         * accounting for clip placement, trim start (`sourceStartUs`), playback `speed`, and
+         * optional trim end (`sourceEndUs`).
+         */
+        fun computeClipSourceTimestampUs(
+            playheadUs: Long,
+            clipTimelineStartUs: Long,
+            clipSourceStartUs: Long,
+            clipSpeed: Float,
+            clipSourceEndUs: Long? = null
+        ): Long {
+            val localElapsedUs = (playheadUs - clipTimelineStartUs).coerceAtLeast(0L)
+            val safeSpeed = clipSpeed.coerceIn(0.1f, 8f)
+            val rawSourceUs = (clipSourceStartUs + (localElapsedUs * safeSpeed).toLong()).coerceAtLeast(0L)
+            val maxUs = clipSourceEndUs?.takeIf { it > clipSourceStartUs }
+            return if (maxUs != null) rawSourceUs.coerceAtMost(maxUs) else rawSourceUs
+        }
+
+        /**
+         * Quantizes a source timestamp onto a deterministic bucket boundary so live requests
+         * and prewarm lookahead always share the exact same cache keys.
+         */
+        fun quantizeTimestampBucketUs(
+            timestampUs: Long,
+            bucketIntervalUs: Long = DEFAULT_BUCKET_INTERVAL_US
+        ): Long {
+            val safeBucket = bucketIntervalUs.coerceAtLeast(MIN_BUCKET_INTERVAL_US)
+            val safeUs = timestampUs.coerceAtLeast(0L)
+            return (safeUs / safeBucket) * safeBucket
+        }
+    }
 }

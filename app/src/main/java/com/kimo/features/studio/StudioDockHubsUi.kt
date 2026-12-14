@@ -84,7 +84,7 @@ enum class StudioGlobalHub(
         label = "Text",
         icon = EditorIcons.Text,
         testTag = "hub_text",
-        tools = setOf(StudioToolOption.EDIT_TEXT, StudioToolOption.SUBTITLES, StudioToolOption.STICKERS, StudioToolOption.DOODLES)
+        tools = setOf(StudioToolOption.EDIT_TEXT, StudioToolOption.DEPTH_TEXT, StudioToolOption.SUBTITLES, StudioToolOption.STICKERS, StudioToolOption.DOODLES)
     ),
     EFFECTS(
         label = "Effects",
@@ -272,6 +272,9 @@ private fun StudioGlobalHubDock(
                     } else {
                         onOpenAddTextDialog()
                     }
+                },
+                HubSubToolEntry("Depth Text", EditorIcons.Layers, "hub_sub_depth_text", StudioToolOption.DEPTH_TEXT) {
+                    onSelectTool(StudioToolOption.DEPTH_TEXT)
                 },
                 HubSubToolEntry("Auto Captions", EditorIcons.Subtitles, "hub_sub_captions", StudioToolOption.SUBTITLES) {
                     onSelectTool(StudioToolOption.SUBTITLES)

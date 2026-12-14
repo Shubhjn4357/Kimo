@@ -212,40 +212,30 @@ fun AssetsStickerPickerDrawer(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             EditsSheetHeader(
-                title = "Stickers & Assets",
+                title = "Assets & Stickers",
                 trailingContent = {
-                    IconButton(
+                    StudioBorderlessButton(
+                        text = "Saved",
+                        leadingIcon = if (showFavoritesOnly) AppIcons.HeartFilled else AppIcons.Heart,
+                        selected = showFavoritesOnly,
                         onClick = {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             showFavoritesOnly = !showFavoritesOnly
                         },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("assets_favorites_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (showFavoritesOnly) AppIcons.HeartFilled else AppIcons.Heart,
-                            contentDescription = "Saved stickers",
-                            tint = if (showFavoritesOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "assets_favorites_toggle"
+                    )
+                    StudioBorderlessButton(
+                        text = "Style",
+                        leadingIcon = EditorIcons.ColorPalette,
+                        selected = showStyleCustomizer || selectedTintHex != null || assetOpacity < 0.99f,
                         onClick = {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             showStyleCustomizer = !showStyleCustomizer
                         },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("assets_style_toggle")
-                    ) {
-                        Icon(
-                            imageVector = EditorIcons.ColorPalette,
-                            contentDescription = "Customize sticker tint and opacity",
-                            tint = if (showStyleCustomizer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "assets_style_toggle"
+                    )
                 },
                 confirmIcon = AppIcons.Close,
                 confirmContentDescription = "Close stickers drawer",
@@ -283,39 +273,55 @@ fun AssetsStickerPickerDrawer(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        STICKER_TINT_SWATCHES.forEach { hex ->
-                            val isSelected = selectedTintHex == hex
-                            Surface(
-                                onClick = {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    selectedTintHex = hex
-                                },
-                                shape = CircleShape,
-                                color = hex?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(
-                                    width = if (isSelected) 2.5.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                                ),
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                if (hex == null) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = AppIcons.Reset,
-                                            contentDescription = "Original color",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp)
-                                        )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            STICKER_TINT_SWATCHES.forEach { hex ->
+                                val isSelected = selectedTintHex == hex
+                                Surface(
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        selectedTintHex = hex
+                                    },
+                                    shape = CircleShape,
+                                    color = hex?.let { Color(it) } ?: MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 2.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                    ),
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    if (hex == null) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = AppIcons.Reset,
+                                                contentDescription = "Original color",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
+                        StudioBorderlessButton(
+                            text = "Reset",
+                            onClick = {
+                                selectedTintHex = null
+                                assetOpacity = 1.0f
+                                strokeWidthPx = 14f
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "assets_style_reset"
+                        )
                     }
                     EditsSliderRow(
                         label = "Opacity",
