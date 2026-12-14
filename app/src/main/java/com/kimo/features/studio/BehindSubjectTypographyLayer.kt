@@ -131,8 +131,10 @@ fun BehindSubjectTypographyOverlay(
             .clipToBounds()
             .testTag("behind_subject_typography_overlay")
     ) {
-        val baseHeadlineSp = (maxWidth.value * 0.21f * spec.scaleFactor.coerceIn(0.55f, 1.85f))
-            .coerceIn(22f, 140f)
+        val baseHeadlineSp = (
+            minOf(maxWidth.value * 0.21f, maxHeight.value * 0.24f) *
+                spec.scaleFactor.coerceIn(0.55f, 1.85f)
+            ).coerceIn(20f, 140f)
         val kickerSp = (baseHeadlineSp * 0.24f).coerceIn(10f, 24f)
         val words = remember(displayHeadline) {
             displayHeadline.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }

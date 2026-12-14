@@ -634,6 +634,7 @@ private fun StudioShellReadyBody(
                     aiOverlayState = state.canvasAiOverlayState,
                     onCancelAiOverlay = projectActions.onCancelCanvasAiJob,
                     onUpdateProjectDepthTypography = timelineActions.onUpdateProjectDepthTypography,
+                    onUpdateSubtitleStyle = projectActions.onUpdateSubtitleStyle,
                     beatSnapEnabled = state.beatSnapEnabled,
                     onToggleBeatSnap = timelineActions.onToggleBeatSnap,
                     onToggleBeatMarkerAtPlayhead = timelineActions.onToggleBeatMarkerAtPlayhead,

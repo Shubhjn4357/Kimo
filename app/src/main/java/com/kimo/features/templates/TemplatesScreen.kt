@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -260,7 +262,7 @@ internal fun resolveWebPreviewUrlForPreset(preset: MotionTemplatePreset): String
     return CURATED_TEMPLATE_WEB_CLIPS[idx % CURATED_TEMPLATE_WEB_CLIPS.size]
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun TemplatesScreen(
     presets: List<MotionTemplatePreset>,
@@ -288,9 +290,21 @@ fun TemplatesScreen(
     var selectedAspectFilter by rememberSaveable { mutableStateOf<com.kimo.core.model.AspectRatioPreset?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var inspectedPreset by remember { mutableStateOf<MotionTemplatePreset?>(null) }
+    var showFilterMenu by rememberSaveable { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var ctxPreset by remember { mutableStateOf<MotionTemplatePreset?>(null) }
     var ctxColorId by remember { mutableStateOf<String?>(null) }
+
+    val activeFilterCount = remember(activeSection, selectedCategory, selectedAspectFilter, searchQuery) {
+        var count = 0
+        if (activeSection != TemplateHubSection.VIDEO) count++
+        if (activeSection == TemplateHubSection.VIDEO) {
+            if (selectedCategory != "All") count++
+            if (selectedAspectFilter != null) count++
+            if (searchQuery.isNotBlank()) count++
+        }
+        count
+    }
 
     val aspectFilterOptions = remember {
         listOf(
@@ -305,9 +319,8 @@ fun TemplatesScreen(
 
     val visiblePresets = remember(presets, selectedCategory, selectedAspectFilter, searchQuery) {
         val q = searchQuery.trim().lowercase()
-        presets.filter { preset ->
+        val categoryAndQuery = presets.filter { preset ->
             val catMatch = selectedCategory == "All" || preset.category == selectedCategory
-            val aspectMatch = selectedAspectFilter == null || preset.defaultAspect == selectedAspectFilter
             val queryMatch = q.isEmpty() ||
                 preset.name.lowercase().contains(q) ||
                 preset.category.lowercase().contains(q) ||
@@ -315,7 +328,19 @@ fun TemplatesScreen(
                 preset.headlineSample.lowercase().contains(q) ||
                 preset.defaultAspect.label.lowercase().contains(q) ||
                 preset.tags.any { it.lowercase().contains(q) }
-            catMatch && aspectMatch && queryMatch
+            catMatch && queryMatch
+        }
+        val aspect = selectedAspectFilter
+        if (aspect == null) {
+            categoryAndQuery
+        } else {
+            val nativeMatches = categoryAndQuery.filter { it.defaultAspect == aspect }
+            if (nativeMatches.isNotEmpty()) {
+                nativeMatches
+            } else {
+                // Adapt category presets to the selected canvas size so switching ratio never produces a dead empty stack
+                categoryAndQuery.map { it.copy(defaultAspect = aspect) }
+            }
         }
     }
 
@@ -414,36 +439,183 @@ fun TemplatesScreen(
                     }
                 }
             } else {
-                Text(
-                    text = stringResource(R.string.templates_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Spacer(modifier = Modifier.height(KimoSpacing.xxs))
-                Text(
-                    text = stringResource(R.string.templates_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.templates_title),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val activeSummary = remember(activeSection, selectedAspectFilter, selectedCategory, visiblePresets.size) {
+                            when (activeSection) {
+                                TemplateHubSection.VIDEO -> {
+                                    val ratioText = selectedAspectFilter?.label ?: "All sizes"
+                                    val catText = if (selectedCategory == "All") "${visiblePresets.size} templates" else selectedCategory
+                                    "$ratioText • $catText"
+                                }
+                                else -> activeSection.label
+                            }
+                        }
+                        Text(
+                            text = activeSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (activeSection == TemplateHubSection.VIDEO) {
+                            StudioIconButton(
+                                icon = if (useStackedCarousel) AppIcons.Grid else EditorIcons.Layers,
+                                contentDescription = if (useStackedCarousel) "Switch to Grid view" else "Switch to Stack view",
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    useStackedCarousel = !useStackedCarousel
+                                },
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.testTag("templates_view_mode_toggle")
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                showFilterMenu = true
+                            },
+                            shape = CircleShape,
+                            color = if (activeFilterCount > 0) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (activeFilterCount > 0) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("templates_filter_menu_btn")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Filter,
+                                    contentDescription = "Open template filters",
+                                    tint = if (activeFilterCount > 0) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Filter",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (activeFilterCount > 0) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                if (activeFilterCount > 0) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary
+                                    ) {
+                                        Text(
+                                            text = activeFilterCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(KimoSpacing.sm))
-
-            // Top Studio Template Section Switcher (Video Templates | Camera Presets | Storyboards | Color Looks)
-            StudioExpressiveButtonGroup(
-                items = TemplateHubSection.entries,
-                selectedItem = activeSection,
-                labelFor = { it.label },
-                onSelect = {
-                    activeSection = it
-                    ctxPreset = null
-                    ctxColorId = null
-                },
-                scrollable = true,
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "template_section"
-            )
+            if (activeFilterCount > 0 && activeCtxPreset == null && activeCtxColor == null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("templates_active_filter_strip"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (activeSection != TemplateHubSection.VIDEO) {
+                        TemplateActiveFilterPill(
+                            label = activeSection.label,
+                            onRemove = { activeSection = TemplateHubSection.VIDEO }
+                        )
+                    } else {
+                        selectedAspectFilter?.let { ratio ->
+                            TemplateActiveFilterPill(
+                                label = "Size: ${ratio.label}",
+                                onRemove = { selectedAspectFilter = null }
+                            )
+                        }
+                        if (selectedCategory != "All") {
+                            TemplateActiveFilterPill(
+                                label = selectedCategory,
+                                onRemove = { selectedCategory = "All" }
+                            )
+                        }
+                        if (searchQuery.isNotBlank()) {
+                            TemplateActiveFilterPill(
+                                label = "\"${searchQuery.trim().take(16)}\"",
+                                onRemove = { searchQuery = "" }
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            activeSection = TemplateHubSection.VIDEO
+                            selectedCategory = "All"
+                            selectedAspectFilter = null
+                            searchQuery = ""
+                        },
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        modifier = Modifier.testTag("templates_clear_all_filters_pill")
+                    ) {
+                        Text(
+                            text = "Clear all",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
 
@@ -651,94 +823,44 @@ fun TemplatesScreen(
                 }
                 TemplateHubSection.VIDEO -> {
                     Column(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            StudioExpressiveButtonGroup(
-                                items = categories,
-                                selectedItem = selectedCategory,
-                                labelFor = { cat ->
-                                    if (cat == "All") "All (${presets.size})" else cat
-                                },
-                                onSelect = { selectedCategory = it },
-                                scrollable = true,
-                                hapticsEnabled = hapticsEnabled,
-                                testTagPrefix = "template_category"
-                            )
-                        }
-                        StudioBorderlessButton(
-                            text = if (useStackedCarousel) "Grid" else "Stack",
-                            selected = useStackedCarousel,
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                useStackedCarousel = !useStackedCarousel
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            modifier = Modifier.testTag("templates_view_mode_toggle")
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-                    StudioExpressiveButtonGroup(
-                        items = aspectFilterOptions,
-                        selectedItem = selectedAspectFilter,
-                        labelFor = { ratio -> ratio?.label ?: "All Ratios" },
-                        onSelect = { selectedAspectFilter = it },
-                        scrollable = true,
-                        hapticsEnabled = hapticsEnabled,
-                        testTagPrefix = "template_aspect"
-                    )
-
-                    if (!useStackedCarousel) {
-                        Spacer(modifier = Modifier.height(KimoSpacing.xs))
-                        androidx.compose.material3.OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            placeholder = {
-                                Text(
-                                    text = "Search ${presets.size}+ motion templates…",
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = AppIcons.Search,
-                                    contentDescription = "Search templates",
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            trailingIcon = if (searchQuery.isNotEmpty()) {
-                                {
-                                    StudioIconButton(
-                                        icon = AppIcons.Close,
-                                        contentDescription = "Clear search",
-                                        onClick = { searchQuery = "" },
-                                        containerColor = Color.Transparent,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        hapticsEnabled = hapticsEnabled
-                                    )
-                                }
-                            } else null,
-                            shape = RoundedCornerShape(14.dp),
+                    if (visiblePresets.isEmpty()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
+                                .weight(1f)
                                 .fillMaxWidth()
-                                .testTag("templates_search_input")
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(KimoSpacing.xs))
-
-                    if (useStackedCarousel) {
+                                .padding(bottom = 84.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "No templates match this filter",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                StudioBorderlessButton(
+                                    text = "Reset Filters",
+                                    selected = true,
+                                    onClick = {
+                                        selectedCategory = "All"
+                                        selectedAspectFilter = null
+                                        searchQuery = ""
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "templates_reset_filters_btn"
+                                )
+                            }
+                        }
+                    } else if (useStackedCarousel) {
                         StackedTemplateCardCarousel(
                             presets = visiblePresets,
                             userPreviewModel = userPreviewModel,
                             hapticsEnabled = hapticsEnabled,
                             onUsePresetWithDepth = onUsePresetWithDepth,
                             onInspectPreset = { inspectedPreset = it },
+                            selectedAspectOverride = selectedAspectFilter,
                             customTemplateIds = customTemplateIds,
                             customDepthByPresetId = customDepthByPresetId,
                             onDeleteCustomTemplate = onDeleteCustomTemplate,
@@ -794,7 +916,8 @@ fun TemplatesScreen(
                                     modifier = Modifier.padding(10.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Smooth GPU-graded animated motion preview on cards; live web video streams safely inside inspection drawer
+                                    // Smooth GPU-graded animated motion preview sized to the template's active aspect ratio
+                                    val gridPreviewRatio = aspectRatioFloatFor(selectedAspectFilter ?: preset.defaultAspect)
                                     AnimatedTemplatePreview(
                                         preset = preset,
                                         isLarge = false,
@@ -802,7 +925,7 @@ fun TemplatesScreen(
                                         enableWebVideo = false,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .aspectRatio(0.75f)
+                                            .aspectRatio(gridPreviewRatio)
                                     )
 
                                     Row(
@@ -847,6 +970,222 @@ fun TemplatesScreen(
                     }
                 }
             }
+            }
+        }
+    }
+
+    // Dedicated Filter & Browse Drawer (replaces cluttered stacked top pills)
+    if (showFilterMenu) {
+        StudioBottomDrawer(onDismiss = { showFilterMenu = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("templates_filter_drawer")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Browse & Filter",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Choose section, canvas ratio, category or search",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { showFilterMenu = false },
+                        modifier = Modifier.testTag("templates_filter_drawer_close")
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = "Close filters"
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(KimoSpacing.sm))
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    // 1. Section Selector
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "COLLECTION",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TemplateHubSection.entries.forEach { section ->
+                                val selected = activeSection == section
+                                TemplateFilterChoiceChip(
+                                    label = section.label,
+                                    selected = selected,
+                                    onClick = {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        activeSection = section
+                                        ctxPreset = null
+                                        ctxColorId = null
+                                    },
+                                    testTag = "template_section_${section.name.lowercase()}"
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeSection == TemplateHubSection.VIDEO) {
+                        // 2. Search Input
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "SEARCH",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            androidx.compose.material3.OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                placeholder = {
+                                    Text(
+                                        text = "Search ${presets.size}+ motion templates…",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = AppIcons.Search,
+                                        contentDescription = "Search templates",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = if (searchQuery.isNotEmpty()) {
+                                    {
+                                        StudioIconButton(
+                                            icon = AppIcons.Close,
+                                            contentDescription = "Clear search",
+                                            onClick = { searchQuery = "" },
+                                            containerColor = Color.Transparent,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            hapticsEnabled = hapticsEnabled
+                                        )
+                                    }
+                                } else null,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("templates_search_input")
+                            )
+                        }
+
+                        // 3. Aspect Ratio / Template Size
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "TEMPLATE SIZE",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                aspectFilterOptions.forEach { ratio ->
+                                    val selected = selectedAspectFilter == ratio
+                                    TemplateFilterChoiceChip(
+                                        label = ratio?.label ?: "All Ratios",
+                                        selected = selected,
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            selectedAspectFilter = ratio
+                                        },
+                                        testTag = "template_aspect_${ratio?.name?.lowercase() ?: "all"}"
+                                    )
+                                }
+                            }
+                        }
+
+                        // 4. Category Chips
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "CATEGORY",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                categories.forEach { cat ->
+                                    val selected = selectedCategory == cat
+                                    TemplateFilterChoiceChip(
+                                        label = if (cat == "All") "All (${presets.size})" else cat,
+                                        selected = selected,
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            selectedCategory = cat
+                                        },
+                                        testTag = "template_category_${cat.lowercase().replace(" ", "_")}"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(KimoSpacing.md))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StudioBorderlessButton(
+                        text = "Reset",
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            activeSection = TemplateHubSection.VIDEO
+                            selectedCategory = "All"
+                            selectedAspectFilter = null
+                            searchQuery = ""
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        testTag = "templates_filter_reset_btn"
+                    )
+                    StudioPrimaryPillButton(
+                        text = if (activeSection == TemplateHubSection.VIDEO) {
+                            "Show ${visiblePresets.size} Templates"
+                        } else {
+                            "View ${activeSection.label}"
+                        },
+                        onClick = { showFilterMenu = false },
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                        testTag = "templates_filter_apply_btn"
+                    )
+                }
             }
         }
     }
@@ -903,15 +1242,28 @@ fun TemplatesScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
                 ) {
-                    AnimatedTemplatePreview(
-                        preset = activePreset,
-                        isLarge = true,
-                        previewModel = userPreviewModel,
-                        enableWebVideo = true,
+                    val inspectAspectRatio = aspectRatioFloatFor(activePreset.defaultAspect)
+                    BoxWithConstraints(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(210.dp)
-                    )
+                            .heightIn(max = 260.dp)
+                    ) {
+                        val dims = resolveStackedCardDimensions(
+                            maxWidthDp = maxWidth.value + 24f,
+                            maxHeightDp = 260f + 28f,
+                            aspectRatio = inspectAspectRatio
+                        )
+                        AnimatedTemplatePreview(
+                            preset = activePreset,
+                            isLarge = true,
+                            previewModel = userPreviewModel,
+                            enableWebVideo = true,
+                            modifier = Modifier
+                                .width(dims.widthDp.dp)
+                                .height(dims.heightDp.dp)
+                        )
+                    }
 
                     Text(
                         text = activePreset.description,
@@ -1331,6 +1683,87 @@ private fun AnimatedTemplatePreview(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun TemplateActiveFilterPill(
+    label: String,
+    onRemove: () -> Unit
+) {
+    Surface(
+        onClick = onRemove,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                maxLines = 1,
+                softWrap = false
+            )
+            Icon(
+                imageVector = AppIcons.Close,
+                contentDescription = "Remove $label filter",
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TemplateFilterChoiceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            }
+        ),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

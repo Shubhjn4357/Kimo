@@ -499,6 +499,8 @@ data class SubtitleStyleSpec(
     val backgroundAlpha: Float = 0.0f,
     val strokeEnabled: Boolean = true,
     val verticalPosition: Float = 0.86f,
+    val horizontalPosition: Float = 0.50f,
+    val rotationDegrees: Float = 0f,
     val animationStyle: SubtitleAnimationStyle = SubtitleAnimationStyle.KARAOKE_WORD,
     val burnInOnExport: Boolean = true,
     val uppercase: Boolean = false,

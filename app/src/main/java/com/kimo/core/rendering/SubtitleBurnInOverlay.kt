@@ -519,12 +519,16 @@ class SubtitleBurnInOverlay(
         val pillW = contentW + padX * 2f
         val pillH = primaryBlockH + secondaryBlockH + padY * 2f
 
-        val anchorY = (style.verticalPosition.coerceIn(0.12f, 0.90f) + frame.translateYFraction) * targetHeight
-        val cx = targetWidth * 0.5f
-        val cy = anchorY.coerceIn(pillH / 2f + 16f, targetHeight - pillH / 2f - 16f)
+        val anchorY = (style.verticalPosition.coerceIn(0.10f, 0.92f) + frame.translateYFraction) * targetHeight
+        val anchorX = style.horizontalPosition.coerceIn(0.12f, 0.88f) * targetWidth
+        val cx = anchorX.coerceIn(pillW / 2f + 12f, (targetWidth - pillW / 2f - 12f).coerceAtLeast(pillW / 2f + 12f))
+        val cy = anchorY.coerceIn(pillH / 2f + 16f, (targetHeight - pillH / 2f - 16f).coerceAtLeast(pillH / 2f + 16f))
 
         canvas.save()
         canvas.translate(cx, cy)
+        if (kotlin.math.abs(style.rotationDegrees) > 0.1f) {
+            canvas.rotate(style.rotationDegrees.coerceIn(-45f, 45f))
+        }
         canvas.scale(frame.scale, frame.scale)
 
         val pillRect = RectF(-pillW / 2f, -pillH / 2f, pillW / 2f, pillH / 2f)

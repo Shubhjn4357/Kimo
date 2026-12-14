@@ -8,6 +8,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -24,8 +25,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,8 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.kimo.core.ui.icons.AppIcons
-import com.kimo.core.ui.icons.EditorIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -70,18 +67,67 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.DepthRevealAnimation
 import com.kimo.core.model.DepthTypographySpec
 import com.kimo.core.model.MotionTemplatePreset
 import com.kimo.core.rendering.SubjectCutoutMaskEngine
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.components.resolveOnboardingPreviewDrawable
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.features.studio.BehindSubjectTypographyOverlay
 import kotlin.math.abs
-import kotlin.math.sign
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * Computed card frame dimensions inside the stacked carousel viewport for a given aspect ratio.
+ */
+data class StackedCardDimensions(
+    val widthDp: Float,
+    val heightDp: Float,
+    val aspectRatio: Float
+)
+
+/**
+ * Returns the normalized width / height aspect ratio float for any [AspectRatioPreset].
+ */
+fun aspectRatioFloatFor(preset: AspectRatioPreset): Float {
+    val w = preset.width.coerceAtLeast(1).toFloat()
+    val h = preset.height.coerceAtLeast(1).toFloat()
+    return (w / h).coerceIn(0.45f, 2.2f)
+}
+
+/**
+ * Fits a template preview card of [aspectRatio] inside a container of [maxWidthDp] x [maxHeightDp]
+ * while preserving exact aspect proportions and leaving room for stacked depth offsets.
+ */
+fun resolveStackedCardDimensions(
+    maxWidthDp: Float,
+    maxHeightDp: Float,
+    aspectRatio: Float
+): StackedCardDimensions {
+    val safeRatio = aspectRatio.coerceIn(0.45f, 2.2f)
+    val availW = (maxWidthDp - 24f).coerceAtLeast(140f)
+    val availH = (maxHeightDp - 28f).coerceAtLeast(130f)
+    val widthIfHeightBound = availH * safeRatio
+    val finalW: Float
+    val finalH: Float
+    if (widthIfHeightBound <= availW) {
+        finalH = availH
+        finalW = widthIfHeightBound
+    } else {
+        finalW = availW
+        finalH = (availW / safeRatio).coerceAtLeast(96f)
+    }
+    return StackedCardDimensions(
+        widthDp = finalW,
+        heightDp = finalH,
+        aspectRatio = safeRatio
+    )
+}
 
 /**
  * Curated behind-subject depth typography blueprint mapped to any [MotionTemplatePreset].
@@ -130,11 +176,13 @@ fun deriveDepthTypographyForPreset(
 }
 
 /**
- * Full-height rounded 9:16 pan-card stacked carousel for Templates.
+ * Adaptive-ratio gesture-based pan-card stacked carousel for Templates.
  *
- * Swiping horizontally pans and tilts the front 9:16 card while smoothly stacking the underlying
- * cards upward/downward in depth with spring physics. The active card plays a live 3-layer
- * Behind-Subject Typography Cutout Reveal animation using on-device ML Kit Selfie Segmentation.
+ * Every card in the stack dynamically morphs its exact frame proportions to match either
+ * [selectedAspectOverride] (when a size filter is selected) or each template's own
+ * [MotionTemplatePreset.defaultAspect] (`9:16`, `3:4`, `1:1`, `4:3`, `16:9`).
+ * Action controls and reveal-style pills sit in a clean deck beneath the preview stage so
+ * wide (`16:9`, `4:3`) and square (`1:1`) frames stay unobstructed and accurately sized.
  */
 @Composable
 fun StackedTemplateCardCarousel(
@@ -143,6 +191,7 @@ fun StackedTemplateCardCarousel(
     hapticsEnabled: Boolean,
     onUsePresetWithDepth: (MotionTemplatePreset, DepthTypographySpec) -> Unit,
     onInspectPreset: (MotionTemplatePreset) -> Unit,
+    selectedAspectOverride: AspectRatioPreset? = null,
     customTemplateIds: Set<String> = emptySet(),
     customDepthByPresetId: Map<String, DepthTypographySpec> = emptyMap(),
     onDeleteCustomTemplate: ((String) -> Unit)? = null,
@@ -155,11 +204,18 @@ fun StackedTemplateCardCarousel(
     val scope = rememberCoroutineScope()
     val cutoutEngine = remember(context) { SubjectCutoutMaskEngine(context.applicationContext) }
 
-    var activeIndex by rememberSaveable(presets.size) { mutableIntStateOf(0) }
+    val deckKey = remember(presets, selectedAspectOverride) {
+        "${selectedAspectOverride?.name ?: "ALL"}_${presets.size}_${presets.firstOrNull()?.id.orEmpty()}"
+    }
+    var activeIndex by rememberSaveable(deckKey) { mutableIntStateOf(0) }
     val safeIndex = activeIndex.coerceIn(0, presets.lastIndex)
     var selectedRevealOverride by rememberSaveable { mutableStateOf<DepthRevealAnimation?>(null) }
 
     val dragX = remember { Animatable(0f) }
+
+    LaunchedEffect(deckKey) {
+        dragX.snapTo(0f)
+    }
 
     // Continuous smooth looping phase for behind-subject reveal animation on the active card
     val infinite = rememberInfiniteTransition(label = "depth_template_reveal")
@@ -172,7 +228,6 @@ fun StackedTemplateCardCarousel(
         ),
         label = "reveal_loop"
     )
-    // 0.00..0.48 -> smooth animate in, 0.48..0.88 -> crisp editorial hold, 0.88..1.00 -> gentle breathe
     val revealProgress = remember(loopPhase) {
         when {
             loopPhase < 0.48f -> FastOutSlowInEasing.transform(loopPhase / 0.48f)
@@ -182,6 +237,11 @@ fun StackedTemplateCardCarousel(
     }
 
     val activePreset = presets[safeIndex]
+    val activeEffectiveAspect = selectedAspectOverride ?: activePreset.defaultAspect
+    val activePresetResolved = remember(activePreset, activeEffectiveAspect) {
+        if (activePreset.defaultAspect == activeEffectiveAspect) activePreset
+        else activePreset.copy(defaultAspect = activeEffectiveAspect)
+    }
     val activeDepthSpec = remember(activePreset.id, selectedRevealOverride, customDepthByPresetId) {
         val savedCustom = customDepthByPresetId[activePreset.id]
         if (savedCustom != null && savedCustom.enabled) {
@@ -251,26 +311,45 @@ fun StackedTemplateCardCarousel(
             .fillMaxSize()
             .testTag("stacked_template_carousel")
     ) {
-        // Full-height 9:16 pan-card stack centerpiece
+        // Adaptive-aspect pan-card stack centerpiece (smoothly resizes to 9:16, 3:4, 1:1, 4:3, 16:9)
         BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(top = 4.dp, bottom = 10.dp)
+                .padding(top = 4.dp, bottom = 6.dp)
+                .testTag("stacked_template_stage")
         ) {
-            val cardMaxHeight = (maxHeight - 28.dp).coerceAtLeast(260.dp)
-            val cardWidthFromHeight = cardMaxHeight * (9f / 16f)
-            val cardWidth = minOf(maxWidth - 28.dp, cardWidthFromHeight).coerceAtLeast(180.dp)
-            val swipeThresholdPx = (cardWidth.value * 0.9f).coerceAtLeast(140f)
-            val dragProgress = (abs(dragX.value) / (swipeThresholdPx * 1.6f)).coerceIn(0f, 1f)
-
-            // Render back-to-front (3 visible stacked cards)
+            val stageMaxWidthDp = maxWidth.value
+            val stageMaxHeightDp = maxHeight.value
             val stackDepth = minOf(3, presets.size)
+
+            // Render back-to-front (3 visible stacked cards), each sized to its own animated aspect ratio
             for (depth in (stackDepth - 1) downTo 0) {
                 val itemIdx = (safeIndex + depth) % presets.size
                 val preset = presets[itemIdx]
                 val isFront = depth == 0
+                val cardEffectiveAspect = selectedAspectOverride ?: preset.defaultAspect
+                val targetCardRatio = aspectRatioFloatFor(cardEffectiveAspect)
+                val animatedCardRatio by animateFloatAsState(
+                    targetValue = targetCardRatio,
+                    animationSpec = spring(
+                        dampingRatio = 0.82f,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    label = "stacked_card_ratio_$depth"
+                )
+                val dims = resolveStackedCardDimensions(
+                    maxWidthDp = stageMaxWidthDp,
+                    maxHeightDp = stageMaxHeightDp,
+                    aspectRatio = animatedCardRatio
+                )
+                val cardWidth = dims.widthDp.dp
+                val cardHeight = dims.heightDp.dp
+                val cardCornerRadius = if (animatedCardRatio >= 1.25f) 20.dp else 24.dp
+                val swipeThresholdPx = (dims.widthDp * 0.85f).coerceAtLeast(130f)
+                val dragProgress = (abs(dragX.value) / (swipeThresholdPx * 1.6f)).coerceIn(0f, 1f)
+
                 val cardDepthSpec = if (isFront) {
                     activeDepthSpec
                 } else {
@@ -286,12 +365,12 @@ fun StackedTemplateCardCarousel(
                 // Smoothly lift stacked background cards up as front card pans away
                 val effectiveDepth = (depth.toFloat() - dragProgress).coerceAtLeast(0f)
                 val cardScale = 1f - (effectiveDepth * 0.062f)
-                val stackOffsetYDp = effectiveDepth * 16f
+                val stackOffsetYDp = effectiveDepth * (if (animatedCardRatio >= 1.25f) 13f else 15f)
                 val stackOffsetXDp = if (isFront) 0f else effectiveDepth * 10f * (if (dragX.value >= 0f) 1f else -1f)
                 val cardAlpha = (1f - effectiveDepth * 0.16f).coerceIn(0.65f, 1f)
 
                 val gestureModifier = if (isFront && presets.size > 1) {
-                    Modifier.pointerInput(safeIndex, presets.size) {
+                    Modifier.pointerInput(safeIndex, presets.size, cardEffectiveAspect) {
                         detectHorizontalDragGestures(
                             onDragEnd = {
                                 val current = dragX.value
@@ -332,11 +411,12 @@ fun StackedTemplateCardCarousel(
                     Modifier
                 }
 
+                val cardShape = RoundedCornerShape(cardCornerRadius)
                 Box(
                     modifier = Modifier
                         .zIndex((stackDepth - depth).toFloat())
                         .width(cardWidth)
-                        .aspectRatio(9f / 16f)
+                        .height(cardHeight)
                         .graphicsLayer {
                             if (isFront) {
                                 translationX = dragX.value
@@ -351,21 +431,21 @@ fun StackedTemplateCardCarousel(
                             }
                         }
                         .shadow(
-                            elevation = if (isFront) 20.dp else 8.dp,
-                            shape = RoundedCornerShape(28.dp),
+                            elevation = if (isFront) 18.dp else 8.dp,
+                            shape = cardShape,
                             ambientColor = Color.Black,
                             spotColor = Color.Black
                         )
-                        .clip(RoundedCornerShape(28.dp))
+                        .clip(cardShape)
                         .background(Color(0xFF0D0F16))
                         .then(gestureModifier)
                         .clickable(enabled = isFront) {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onInspectPreset(preset)
+                            onInspectPreset(activePresetResolved)
                         }
                         .testTag(if (isFront) "stacked_template_front_card" else "stacked_template_back_$depth")
                 ) {
-                    // LAYER 1: Full-bleed 9:16 visual backdrop
+                    // LAYER 1: Full-bleed aspect-accurate visual backdrop
                     if (userPreviewModel != null) {
                         AsyncImage(
                             model = userPreviewModel,
@@ -389,22 +469,23 @@ fun StackedTemplateCardCarousel(
                             .background(
                                 Brush.verticalGradient(
                                     0.0f to Color.Black.copy(alpha = 0.28f),
-                                    0.38f to Color.Transparent,
-                                    0.66f to Color.Black.copy(alpha = 0.18f),
-                                    1.0f to Color(0xFF080A10).copy(alpha = 0.90f)
+                                    0.42f to Color.Transparent,
+                                    0.74f to Color.Black.copy(alpha = 0.16f),
+                                    1.0f to Color(0xFF080A10).copy(alpha = 0.56f)
                                 )
                             )
                     )
 
-                    // LAYER 2 & 3: Live Behind-Subject Typography + ML Kit Cutout Subject
+                    // LAYER 2 & 3: Live Behind-Subject Typography + ML Kit Cutout Subject (aligned Crop)
                     BehindSubjectTypographyOverlay(
                         spec = cardDepthSpec,
                         revealProgress = if (isFront) revealProgress else 1f,
                         foregroundCutout = if (isFront) foregroundCutout else null,
+                        cutoutContentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
 
-                    // Top editorial badge row
+                    // Top editorial badge row (reflects live card aspect ratio + index)
                     val isCustomCard = preset.id in customTemplateIds
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -412,29 +493,37 @@ fun StackedTemplateCardCarousel(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = if (isCustomCard) Color(0xFF1D4ED8).copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.56f),
+                            color = if (isCustomCard) Color(0xFF1D4ED8).copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.58f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isCustomCard) AppIcons.Sparkle else EditorIcons.Layers,
                                     contentDescription = if (isCustomCard) "Saved custom template" else "Depth cutout template",
                                     tint = if (isCustomCard) Color(0xFFFDE047) else Color(0xFF60A5FA),
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = if (isCustomCard) "Custom" else "9:16 Cutout",
+                                    text = if (isCustomCard) {
+                                        "Custom • ${cardEffectiveAspect.label}"
+                                    } else {
+                                        "${cardEffectiveAspect.label} Cutout"
+                                    },
                                     color = Color.White,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    modifier = Modifier.testTag(
+                                        if (isFront) "stacked_template_aspect_badge" else "stacked_template_back_badge_$depth"
+                                    )
                                 )
                             }
                         }
@@ -469,163 +558,16 @@ fun StackedTemplateCardCarousel(
                             }
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = Color.Black.copy(alpha = 0.56f),
+                                color = Color.Black.copy(alpha = 0.58f),
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                             ) {
                                 Text(
                                     text = "${safeIndex + 1} / ${presets.size}",
-                                    color = Color.White.copy(alpha = 0.88f),
+                                    color = Color.White.copy(alpha = 0.90f),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
-                            }
-                        }
-                    }
-
-                    // Bottom card info + live reveal-style pills + primary Use CTA
-                    if (isFront) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 16.dp)
-                        ) {
-                            Text(
-                                text = preset.name,
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${preset.category} • Swipe card left/right to stack",
-                                color = Color.White.copy(alpha = 0.76f),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-
-                            // Live reveal-style selector pills right on the 9:16 card
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                            ) {
-                                DepthRevealAnimation.entries.forEach { anim ->
-                                    val selected = activeDepthSpec.revealAnimation == anim
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.12f),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (selected) Color.White else Color.White.copy(alpha = 0.18f)
-                                        ),
-                                        modifier = Modifier
-                                            .heightIn(min = 34.dp)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .clickable {
-                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                selectedRevealOverride = anim
-                                            }
-                                            .testTag("depth_reveal_pill_${anim.name.lowercase()}")
-                                    ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                text = anim.label,
-                                                color = if (selected) Color(0xFF0A0C12) else Color.White,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(2.dp))
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .clickable { stepCard(-1) }
-                                        .testTag("stacked_template_prev_btn")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = AppIcons.Back,
-                                            contentDescription = "Previous template card",
-                                            tint = Color.White
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color.White,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable {
-                                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
-                                            onUsePresetWithDepth(preset, activeDepthSpec)
-                                        }
-                                        .testTag("stacked_template_use_btn")
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = AppIcons.Sparkle,
-                                            contentDescription = null,
-                                            tint = Color(0xFF0B0E14),
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Use Cutout Template",
-                                            color = Color(0xFF0B0E14),
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .clickable { stepCard(1) }
-                                        .testTag("stacked_template_next_btn")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = AppIcons.Forward,
-                                            contentDescription = "Next template card",
-                                            tint = Color.White
-                                        )
-                                    }
-                                }
                             }
                         }
                     }
@@ -633,7 +575,171 @@ fun StackedTemplateCardCarousel(
             }
         }
 
+        // Dedicated control deck below the card stage so 16:9, 4:3, 1:1, 3:4, and 9:16 previews stay clear
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activePreset.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${activeEffectiveAspect.label} • ${activePreset.category} • Swipe card to browse",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Live behind-subject reveal-style selector pills
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                DepthRevealAnimation.entries.forEach { anim ->
+                    val selected = activeDepthSpec.revealAnimation == anim
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 34.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                selectedRevealOverride = anim
+                            }
+                            .testTag("depth_reveal_pill_${anim.name.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = anim.label,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable { stepCard(-1) }
+                        .testTag("stacked_template_prev_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = AppIcons.Back,
+                            contentDescription = "Previous template card",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            KimoHaptics.performPrimaryAction(view, hapticsEnabled)
+                            onUsePresetWithDepth(activePresetResolved, activeDepthSpec)
+                        }
+                        .testTag("stacked_template_use_btn")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Sparkle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Use ${activeEffectiveAspect.label} Template",
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable { stepCard(1) }
+                        .testTag("stacked_template_next_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = AppIcons.Forward,
+                            contentDescription = "Next template card",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+
         // Bottom safe padding above navigation bar
-        Spacer(modifier = Modifier.height(82.dp))
+        Spacer(modifier = Modifier.height(78.dp))
     }
 }

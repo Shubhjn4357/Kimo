@@ -713,6 +713,7 @@ internal fun StudioMainWorkspacePane(
     aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
     onCancelAiOverlay: () -> Unit = {},
     onUpdateProjectDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
+    onUpdateSubtitleStyle: ((com.kimo.core.model.SubtitleStyleSpec) -> Unit)? = null,
     beatSnapEnabled: Boolean = true,
     onToggleBeatSnap: ((Boolean) -> Unit)? = null,
     onToggleBeatMarkerAtPlayhead: ((Long) -> Unit)? = null,
@@ -868,6 +869,7 @@ internal fun StudioMainWorkspacePane(
                 onCancelAiOverlay = onCancelAiOverlay,
                 isDepthTitleEditMode = activeTool == StudioToolOption.DEPTH_TEXT && project.depthTypography.enabled,
                 onUpdateDepthTypography = onUpdateProjectDepthTypography,
+                onUpdateSubtitleStyle = onUpdateSubtitleStyle,
                 isScreenDemoFocusPickMode = isScreenDemoFocusPickMode && activeTool == StudioToolOption.SCREEN_DEMO,
                 onScreenDemoCanvasTap = onScreenDemoCanvasTap,
                 modifier = canvasModifier

@@ -149,4 +149,141 @@ class ScreenDemoAndTemplateEditabilityTest {
         assertTrue(StudioToolOption.MOTION in tools)
         assertTrue(StudioToolOption.SCREEN_DEMO in tools)
     }
+
+    @Test
+    fun stackedTemplateCarousel_resizesCardDimensionsForEveryAspectRatio() {
+        val stageW = 380f
+        val stageH = 390f
+        val ratios = listOf(
+            AspectRatioPreset.PORTRAIT_9_16,
+            AspectRatioPreset.PORTRAIT_3_4,
+            AspectRatioPreset.SQUARE_1_1,
+            AspectRatioPreset.LANDSCAPE_4_3,
+            AspectRatioPreset.LANDSCAPE_16_9
+        )
+        val dims = ratios.associateWith { preset ->
+            val ratio = com.kimo.features.templates.aspectRatioFloatFor(preset)
+            com.kimo.features.templates.resolveStackedCardDimensions(stageW, stageH, ratio)
+        }
+
+        // Every ratio stays within stage bounds and matches its exact aspect ratio
+        dims.forEach { (preset, d) ->
+            val expected = preset.width.toFloat() / preset.height.toFloat()
+            assertEquals("Aspect ratio mismatch for ${preset.label}", expected, d.widthDp / d.heightDp, 0.02f)
+            assertTrue("Width exceeded stage for ${preset.label}", d.widthDp <= stageW)
+            assertTrue("Height exceeded stage for ${preset.label}", d.heightDp <= stageH)
+        }
+
+        // Portrait 9:16 is narrower & taller than 16:9 landscape; 1:1 is square; 4:3 sits between 1:1 and 16:9
+        val d9x16 = dims.getValue(AspectRatioPreset.PORTRAIT_9_16)
+        val d3x4 = dims.getValue(AspectRatioPreset.PORTRAIT_3_4)
+        val d1x1 = dims.getValue(AspectRatioPreset.SQUARE_1_1)
+        val d4x3 = dims.getValue(AspectRatioPreset.LANDSCAPE_4_3)
+        val d16x9 = dims.getValue(AspectRatioPreset.LANDSCAPE_16_9)
+
+        assertTrue(d9x16.widthDp < d3x4.widthDp)
+        assertTrue(d3x4.widthDp < d1x1.widthDp)
+        assertEquals(d1x1.widthDp, d1x1.heightDp, 0.5f)
+        assertTrue(d4x3.heightDp < d1x1.heightDp)
+        assertTrue(d16x9.heightDp < d4x3.heightDp)
+    }
+
+    @Test
+    fun canvasHitTest_prioritizesCaptionsTextOverlaysAndDepthTitleOverBackgroundVideo() {
+        val videoLayer = com.kimo.features.studio.CanvasLayerClip(
+            trackId = "t_video",
+            trackType = TrackType.VIDEO,
+            clip = EditorClip(id = "c_video", assetId = "a1", label = "Main Video", timelineStartUs = 0L, sourceStartUs = 0L, sourceEndUs = 5_000_000L),
+            asset = null
+        )
+        val textLayer = com.kimo.features.studio.CanvasLayerClip(
+            trackId = "t_text",
+            trackType = TrackType.TEXT,
+            clip = EditorClip(id = "c_text", assetId = "text_1", label = "Hero Headline", timelineStartUs = 0L, sourceStartUs = 0L, sourceEndUs = 5_000_000L),
+            asset = null
+        )
+        val overlayLayer = com.kimo.features.studio.CanvasLayerClip(
+            trackId = "t_sticker",
+            trackType = TrackType.STICKER,
+            clip = EditorClip(id = "c_sticker", assetId = "st_1", label = "Spark Sticker", timelineStartUs = 0L, sourceStartUs = 0L, sourceEndUs = 5_000_000L),
+            asset = null
+        )
+        val layersTopToBottom = listOf(
+            textLayer to com.kimo.core.model.TransformSpec(translateX = 0f, translateY = 0f),
+            overlayLayer to com.kimo.core.model.TransformSpec(translateX = 0.25f, translateY = -0.20f),
+            videoLayer to com.kimo.core.model.TransformSpec()
+        )
+        val subtitleStyle = com.kimo.core.model.SubtitleStyleSpec(
+            horizontalPosition = 0.50f,
+            verticalPosition = 0.80f,
+            fontSizeSp = 18f
+        )
+        val depthSpec = com.kimo.core.model.DepthTypographySpec(
+            enabled = true,
+            headline = "KIMO STUDIO",
+            horizontalBias = 0.50f,
+            verticalBias = 0.24f,
+            scaleFactor = 1.0f
+        )
+
+        // 1. Touch on caption area must hit SubtitleTarget, never background video
+        val hitSub = com.kimo.features.studio.hitTestCanvasTarget(
+            pointPx = androidx.compose.ui.geometry.Offset(540f, 1536f),
+            canvasWidthPx = 1080f,
+            canvasHeightPx = 1920f,
+            layersTopToBottom = layersTopToBottom,
+            hasActiveSubtitle = true,
+            subtitleStyle = subtitleStyle,
+            subtitleTrackId = "t_sub",
+            subtitleClipId = "c_sub",
+            hasActiveDepthTitle = true,
+            depthSpec = depthSpec
+        )
+        assertTrue("Expected SubtitleTarget, got $hitSub", hitSub is com.kimo.features.studio.CanvasInteractiveTarget.SubtitleTarget)
+
+        // 2. Touch on text area must hit TextTarget
+        val hitText = com.kimo.features.studio.hitTestCanvasTarget(
+            pointPx = androidx.compose.ui.geometry.Offset(540f, 960f),
+            canvasWidthPx = 1080f,
+            canvasHeightPx = 1920f,
+            layersTopToBottom = layersTopToBottom,
+            hasActiveSubtitle = true,
+            subtitleStyle = subtitleStyle,
+            subtitleTrackId = "t_sub",
+            subtitleClipId = "c_sub",
+            hasActiveDepthTitle = true,
+            depthSpec = depthSpec
+        )
+        assertTrue("Expected TextTarget, got $hitText", hitText is com.kimo.features.studio.CanvasInteractiveTarget.TextTarget)
+
+        // 3. Touch on depth title area must hit DepthTitleTarget
+        val hitDepth = com.kimo.features.studio.hitTestCanvasTarget(
+            pointPx = androidx.compose.ui.geometry.Offset(540f, 460f),
+            canvasWidthPx = 1080f,
+            canvasHeightPx = 1920f,
+            layersTopToBottom = layersTopToBottom,
+            hasActiveSubtitle = true,
+            subtitleStyle = subtitleStyle,
+            subtitleTrackId = "t_sub",
+            subtitleClipId = "c_sub",
+            hasActiveDepthTitle = true,
+            depthSpec = depthSpec
+        )
+        assertTrue("Expected DepthTitleTarget, got $hitDepth", hitDepth is com.kimo.features.studio.CanvasInteractiveTarget.DepthTitleTarget)
+
+        // 4. Touch on empty background area falls through to BaseVideoTarget
+        val hitBg = com.kimo.features.studio.hitTestCanvasTarget(
+            pointPx = androidx.compose.ui.geometry.Offset(40f, 40f),
+            canvasWidthPx = 1080f,
+            canvasHeightPx = 1920f,
+            layersTopToBottom = layersTopToBottom,
+            hasActiveSubtitle = true,
+            subtitleStyle = subtitleStyle,
+            subtitleTrackId = "t_sub",
+            subtitleClipId = "c_sub",
+            hasActiveDepthTitle = true,
+            depthSpec = depthSpec
+        )
+        assertTrue("Expected BaseVideoTarget, got $hitBg", hitBg is com.kimo.features.studio.CanvasInteractiveTarget.BaseVideoTarget)
+    }
 }
