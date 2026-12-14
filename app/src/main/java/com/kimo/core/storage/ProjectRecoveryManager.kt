@@ -44,6 +44,8 @@ class ProjectRecoveryManager(private val context: Context) {
         prettyPrint = false
         ignoreUnknownKeys = true
         encodeDefaults = true
+        isLenient = true
+        coerceInputValues = true
     }
 
     private val recoveryDir: File by lazy {

@@ -1,6 +1,7 @@
 package com.kimo.core.storage
 
 import android.content.Context
+import android.util.Log
 import com.kimo.core.database.ProjectDao
 import com.kimo.core.database.ProjectEntity
 import com.kimo.core.model.AspectRatioPreset
@@ -37,6 +38,8 @@ class ProjectRepository(
         prettyPrint = true
         ignoreUnknownKeys = true
         encodeDefaults = true
+        isLenient = true
+        coerceInputValues = true
     }
 
     private val projectsDir: File by lazy {
@@ -254,12 +257,45 @@ class ProjectRepository(
 
     private suspend fun loadProjectLocked(projectId: String): EditorProject? {
         val entity = projectDao.getProjectById(projectId)
-        val file = entity?.let { File(it.projectFilePath) } ?: File(projectsDir, "$projectId.json")
-        if (!file.exists()) return null
-        return runCatching {
-            val loaded = json.decodeFromString<EditorProject>(file.readText())
-            migrateIfNeeded(loaded)
+        val candidates = listOfNotNull(
+            entity?.projectFilePath?.takeIf { it.isNotBlank() }?.let(::File),
+            File(projectsDir, "$projectId.json"),
+            File(projectsDir, "$projectId.json.tmp")
+        ).distinctBy { it.absolutePath }
+
+        for (candidate in candidates) {
+            if (!candidate.exists() || candidate.length() == 0L) continue
+            val decoded = runCatching {
+                val loaded = json.decodeFromString<EditorProject>(candidate.readText())
+                migrateIfNeeded(loaded)
+            }.onFailure { err ->
+                Log.e("ProjectRepository", "Failed to decode project $projectId from ${candidate.absolutePath}", err)
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
+
+        val recoveredDraft = runCatching {
+            recoveryManager?.readDraft(projectId)?.project?.let(::migrateIfNeeded)
+        }.onFailure { err ->
+            Log.e("ProjectRepository", "Failed to recover draft for $projectId", err)
         }.getOrNull()
+        if (recoveredDraft != null) {
+            Log.w("ProjectRepository", "Recovered project $projectId from crash-recovery draft")
+            return recoveredDraft
+        }
+
+        val recoveredCheckpoint = runCatching {
+            recoveryManager?.listCheckpoints(projectId)?.firstOrNull()?.project?.let(::migrateIfNeeded)
+        }.onFailure { err ->
+            Log.e("ProjectRepository", "Failed to recover checkpoint for $projectId", err)
+        }.getOrNull()
+        if (recoveredCheckpoint != null) {
+            Log.w("ProjectRepository", "Recovered project $projectId from latest checkpoint")
+            return recoveredCheckpoint
+        }
+
+        Log.e("ProjectRepository", "Could not open project $projectId; no valid file, draft, or checkpoint found")
+        return null
     }
 
     suspend fun renameProject(projectId: String, newName: String) = withContext(Dispatchers.IO) {

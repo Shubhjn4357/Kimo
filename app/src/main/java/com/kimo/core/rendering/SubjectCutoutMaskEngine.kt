@@ -40,11 +40,15 @@ private const val TAG = "SubjectCutoutMaskEngine"
 class SubjectCutoutMaskEngine(
     private val context: Context
 ) {
-    private val segmenter: Segmenter by lazy {
-        val options = SelfieSegmenterOptions.Builder()
-            .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
-            .build()
-        Segmentation.getClient(options)
+    private val segmenter: Segmenter? by lazy {
+        runCatching {
+            val options = SelfieSegmenterOptions.Builder()
+                .setDetectorMode(SelfieSegmenterOptions.STREAM_MODE)
+                .build()
+            Segmentation.getClient(options)
+        }.onFailure { err ->
+            Log.w(TAG, "ML Kit Selfie Segmenter unavailable on this device", err)
+        }.getOrNull()
     }
 
     // Reusable per-source retriever protected by a Mutex so we never open/close codec sessions per frame
@@ -113,6 +117,11 @@ class SubjectCutoutMaskEngine(
                 cutoutCache.put(cacheKey, cutout)
             }
             cutout
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(TAG, "Cutout extraction from media failed", t)
+            null
         } finally {
             if (!sourceBitmap.isRecycled) sourceBitmap.recycle()
         }
@@ -159,7 +168,7 @@ class SubjectCutoutMaskEngine(
                     )
                 } catch (ce: CancellationException) {
                     throw ce
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                     // Best-effort prefetch only
                 }
                 yield()
@@ -298,8 +307,10 @@ class SubjectCutoutMaskEngine(
             }
 
             Bitmap.createBitmap(outPixels, w, h, Bitmap.Config.ARGB_8888)
-        } catch (e: Exception) {
-            Log.w(TAG, "Cutout compositing failed", e)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(TAG, "Cutout compositing failed", t)
             null
         }
     }
@@ -327,8 +338,13 @@ class SubjectCutoutMaskEngine(
     private suspend fun runSegmentationMask(bitmap: Bitmap): MaskData? =
         suspendCancellableCoroutine { cont ->
             try {
+                val activeSegmenter = segmenter
+                if (activeSegmenter == null) {
+                    if (cont.isActive) cont.resume(null)
+                    return@suspendCancellableCoroutine
+                }
                 val input = InputImage.fromBitmap(bitmap, 0)
-                segmenter.process(input)
+                activeSegmenter.process(input)
                     .addOnSuccessListener { result ->
                         if (cont.isActive) {
                             cont.resume(
@@ -344,8 +360,8 @@ class SubjectCutoutMaskEngine(
                         Log.w(TAG, "ML Kit Selfie Segmentation failed: ${err.message}")
                         if (cont.isActive) cont.resume(null)
                     }
-            } catch (e: Exception) {
-                Log.w(TAG, "Segmentation invocation failed", e)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Segmentation invocation failed", t)
                 if (cont.isActive) cont.resume(null)
             }
         }
@@ -394,7 +410,10 @@ class SubjectCutoutMaskEngine(
 
                     val safeUs = timestampUs.coerceAtLeast(0L)
                     decodeFrameExactWithFallback(retriever, safeUs, maxDimension)
-                } catch (_: Exception) {
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Frame decode for cutout failed", t)
                     // Reset broken retriever session on error so next request recovers cleanly
                     runCatching { pooledRetriever?.release() }
                     pooledRetriever = null

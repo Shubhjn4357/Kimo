@@ -850,7 +850,6 @@ fun StudioInteractiveCanvas(
                                                 liveSubtitleStyle = nextStyle
                                                 snappedGuideX = if (snappedX == 0.5f) 0f else null
                                                 snappedGuideY = if (abs(rawY - 0.5f) < 0.022f) 0f else null
-                                                latestOnUpdateSubtitleStyle?.invoke(nextStyle)
                                             }
                                             is CanvasInteractiveTarget.DepthTitleTarget -> {
                                                 val cur = workingDepthSpec ?: latestLiveDepthSpec
@@ -870,7 +869,6 @@ fun StudioInteractiveCanvas(
                                                 liveDepthSpec = nextDepth
                                                 snappedGuideX = if (snappedX == 0.5f) 0f else null
                                                 snappedGuideY = if (abs(rawY - 0.5f) < 0.022f) 0f else null
-                                                latestOnUpdateDepthTypography?.invoke(nextDepth)
                                             }
                                             is CanvasInteractiveTarget.TextTarget,
                                             is CanvasInteractiveTarget.OverlayTarget,
@@ -1341,8 +1339,12 @@ fun StudioInteractiveCanvas(
                         )
                     }
 
-                    var liveVideoTextureView by remember { mutableStateOf<android.view.TextureView?>(null) }
-                    val latestTextureViewForCutout by rememberUpdatedState(liveVideoTextureView)
+                    val liveVideoTextureViewRef = remember {
+                        java.util.concurrent.atomic.AtomicReference<android.view.TextureView?>(null)
+                    }
+                    val boundPlayerRef = remember {
+                        java.util.concurrent.atomic.AtomicReference<Player?>(null)
+                    }
                     var syncedCutoutBitmap by remember(cutoutSourceAsset?.id) {
                         mutableStateOf<android.graphics.Bitmap?>(null)
                     }
@@ -1364,15 +1366,21 @@ fun StudioInteractiveCanvas(
                             return@LaunchedEffect
                         }
                         if (baseIsImage) {
-                            val imgCutout = cutoutMaskEngine.extractForegroundCutoutFromMedia(
-                                uriString = cutoutSourceAsset.uri,
-                                localPath = preferredCutoutPath,
-                                isImage = true,
-                                timestampUs = 0L,
-                                confidenceThreshold = cutoutConfidence,
-                                edgeFeather = cutoutFeather,
-                                maxDimension = 320
-                            )
+                            val imgCutout = try {
+                                cutoutMaskEngine.extractForegroundCutoutFromMedia(
+                                    uriString = cutoutSourceAsset.uri,
+                                    localPath = preferredCutoutPath,
+                                    isImage = true,
+                                    timestampUs = 0L,
+                                    confidenceThreshold = cutoutConfidence,
+                                    edgeFeather = cutoutFeather,
+                                    maxDimension = 320
+                                )
+                            } catch (ce: kotlinx.coroutines.CancellationException) {
+                                throw ce
+                            } catch (_: Throwable) {
+                                null
+                            }
                             syncedCutoutBitmap = imgCutout
                             syncedCutoutCapturedFromTexture = false
                             return@LaunchedEffect
@@ -1382,8 +1390,8 @@ fun StudioInteractiveCanvas(
                         // Conflated real-time loop: captures exact on-screen TextureView frame (~2ms) + ML Kit (~18ms)
                         // Zero MediaMetadataRetriever calls => zero ExoPlayer decoder starvation or stutter!
                         while (true) {
-                            val tv = latestTextureViewForCutout
-                            if (tv != null && tv.isAvailable && tv.width > 8 && tv.height > 8) {
+                            val tv = liveVideoTextureViewRef.get()
+                            if (tv != null && tv.isAttachedToWindow && tv.isAvailable && tv.surfaceTexture != null && tv.width > 8 && tv.height > 8) {
                                 val maxDim = 224
                                 val scale = maxDim.toFloat() / maxOf(tv.width, tv.height).toFloat()
                                 val cw = (tv.width * scale).roundToInt().coerceAtLeast(32)
@@ -1396,6 +1404,10 @@ fun StudioInteractiveCanvas(
                                             confidenceThreshold = cutoutConfidence,
                                             edgeFeather = cutoutFeather
                                         )
+                                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                                        throw ce
+                                    } catch (_: Throwable) {
+                                        null
                                     } finally {
                                         if (!captured.isRecycled) captured.recycle()
                                     }
@@ -1431,8 +1443,8 @@ fun StudioInteractiveCanvas(
                         }
                         // Allow ExoPlayer a brief settle window to present the exact seeked frame to TextureView
                         kotlinx.coroutines.delay(55L)
-                        val tv = latestTextureViewForCutout
-                        if (tv != null && tv.isAvailable && tv.width > 8 && tv.height > 8 && hasRenderedVideoFrame) {
+                        val tv = liveVideoTextureViewRef.get()
+                        if (tv != null && tv.isAttachedToWindow && tv.isAvailable && tv.surfaceTexture != null && tv.width > 8 && tv.height > 8 && hasRenderedVideoFrame) {
                             val maxDim = 288
                             val scale = maxDim.toFloat() / maxOf(tv.width, tv.height).toFloat()
                             val cw = (tv.width * scale).roundToInt().coerceAtLeast(32)
@@ -1445,6 +1457,10 @@ fun StudioInteractiveCanvas(
                                         confidenceThreshold = cutoutConfidence,
                                         edgeFeather = cutoutFeather
                                     )
+                                } catch (ce: kotlinx.coroutines.CancellationException) {
+                                    throw ce
+                                } catch (_: Throwable) {
+                                    null
                                 } finally {
                                     if (!captured.isRecycled) captured.recycle()
                                 }
@@ -1454,16 +1470,22 @@ fun StudioInteractiveCanvas(
                             }
                         }
                         // Static paused fallback ONLY when TextureView hasn't rendered a frame yet
-                        val fallback = cutoutMaskEngine.extractForegroundCutoutFromMedia(
-                            uriString = cutoutSourceAsset.uri,
-                            localPath = preferredCutoutPath,
-                            isImage = false,
-                            timestampUs = pausedCutoutBucketUs,
-                            confidenceThreshold = cutoutConfidence,
-                            edgeFeather = cutoutFeather,
-                            maxDimension = 288,
-                            bucketIntervalUs = com.kimo.core.rendering.SubjectCutoutMaskEngine.PAUSED_BUCKET_INTERVAL_US
-                        )
+                        val fallback = try {
+                            cutoutMaskEngine.extractForegroundCutoutFromMedia(
+                                uriString = cutoutSourceAsset.uri,
+                                localPath = preferredCutoutPath,
+                                isImage = false,
+                                timestampUs = pausedCutoutBucketUs,
+                                confidenceThreshold = cutoutConfidence,
+                                edgeFeather = cutoutFeather,
+                                maxDimension = 288,
+                                bucketIntervalUs = com.kimo.core.rendering.SubjectCutoutMaskEngine.PAUSED_BUCKET_INTERVAL_US
+                            )
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            null
+                        }
                         if (fallback != null && !fallback.isRecycled) {
                             syncedCutoutBitmap = fallback
                             syncedCutoutCapturedFromTexture = false
@@ -1635,35 +1657,52 @@ fun StudioInteractiveCanvas(
                                 } else {
                                     fittedMod.then(blurModifier)
                                 }
-                                DisposableEffect(player, liveVideoTextureView) {
-                                    val tv = liveVideoTextureView
-                                    if (tv != null) {
-                                        runCatching { player.setVideoTextureView(tv) }
+                                DisposableEffect(player) {
+                                    liveVideoTextureViewRef.get()?.let { existingTv ->
+                                        val prev = boundPlayerRef.getAndSet(player)
+                                        if (prev != null && prev !== player) {
+                                            runCatching { prev.clearVideoTextureView(existingTv) }
+                                        }
+                                        if (prev !== player) {
+                                            runCatching { player.setVideoTextureView(existingTv) }
+                                        }
                                     }
                                     onDispose {
+                                        val tv = liveVideoTextureViewRef.get()
                                         if (tv != null) {
                                             runCatching { player.clearVideoTextureView(tv) }
                                         }
+                                        boundPlayerRef.compareAndSet(player, null)
                                     }
                                 }
                                 AndroidView(
                                     factory = { ctx ->
                                         android.view.TextureView(ctx).apply {
                                             isOpaque = false
-                                            liveVideoTextureView = this
+                                            liveVideoTextureViewRef.set(this)
+                                            boundPlayerRef.set(player)
                                             runCatching { player.setVideoTextureView(this) }
                                         }
                                     },
                                     update = { tv ->
-                                        if (liveVideoTextureView !== tv) {
-                                            liveVideoTextureView = tv
+                                        if (liveVideoTextureViewRef.get() !== tv) {
+                                            liveVideoTextureViewRef.set(tv)
+                                        }
+                                        val prev = boundPlayerRef.get()
+                                        if (prev !== player) {
+                                            if (prev != null) {
+                                                runCatching { prev.clearVideoTextureView(tv) }
+                                            }
+                                            boundPlayerRef.set(player)
+                                            runCatching { player.setVideoTextureView(tv) }
                                         }
                                     },
                                     onRelease = { tv ->
-                                        runCatching { player.clearVideoTextureView(tv) }
-                                        if (liveVideoTextureView === tv) {
-                                            liveVideoTextureView = null
+                                        boundPlayerRef.getAndSet(null)?.let { bound ->
+                                            runCatching { bound.clearVideoTextureView(tv) }
                                         }
+                                        runCatching { player.clearVideoTextureView(tv) }
+                                        liveVideoTextureViewRef.compareAndSet(tv, null)
                                     },
                                     modifier = surfaceModifier
                                 )
@@ -3342,7 +3381,7 @@ internal fun hitTestCanvasTarget(
         val localX = dx * cosR - dy * sinR
         val localY = dx * sinR + dy * cosR
         val scale = depthSpec.scaleFactor.coerceIn(0.55f, 1.85f)
-        val halfW = (canvasWidthPx * 0.44f * scale).coerceIn(72f, canvasWidthPx * 0.48f)
+        val halfW = (canvasWidthPx * 0.44f * scale).coerceIn(72f, (canvasWidthPx * 0.48f).coerceAtLeast(72f))
         val halfH = (canvasHeightPx * 0.13f * scale).coerceAtLeast(52f)
         if (abs(localX) <= halfW && abs(localY) <= halfH) {
             return CanvasInteractiveTarget.DepthTitleTarget
@@ -3486,7 +3525,7 @@ private fun buildCanvasVisualLook(
     restylePresetId: String? = null,
     restyleIntensity: Float = 0.85f,
     cutout: com.kimo.core.model.ClipCutoutSpec? = null
-): CanvasVisualLook {
+): CanvasVisualLook = runCatching {
     val cached = com.kimo.core.rendering.HardwarePreviewBuffer.getOrBuildVisualLook(
         effects = effects,
         colorGrade = colorGrade,
@@ -3495,14 +3534,14 @@ private fun buildCanvasVisualLook(
         restyleIntensity = restyleIntensity,
         cutout = cutout
     )
-    return CanvasVisualLook(
+    CanvasVisualLook(
         composeColorFilter = cached.composeColorFilter,
         renderEffect = cached.renderEffect,
         blurDp = cached.blurDp,
         vignetteAlpha = cached.vignetteAlpha,
         fallbackOverlayColor = cached.fallbackOverlayColor
     )
-}
+}.getOrElse { CanvasVisualLook() }
 
 /**
  * Chains Android 13+ AGSL 8-Band Selective HSL + Chroma Key + Parametric Video Masking on top
@@ -3516,11 +3555,11 @@ private fun chainLiveCompositingRenderEffect(
     heightPx: Float,
     colorGrade: com.kimo.core.model.ColorGradeSpec? = null,
     privacyBlurRegions: List<com.kimo.core.model.PrivacyBlurRegion> = emptyList()
-): RenderEffect? {
+): RenderEffect? = runCatching {
     val hasHsl = colorGrade != null && com.kimo.core.color.HslSecondaryShaderEngine.hasActiveHslBands(colorGrade)
     val hasPrivacyBlur = privacyBlurRegions.any { it.enabled }
-    if (!hasHsl && !chromaKey.enabled && !mask.isActive && !hasPrivacyBlur) return baseEffect
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return baseEffect
+    if (!hasHsl && !chromaKey.enabled && !mask.isActive && !hasPrivacyBlur) return@runCatching baseEffect
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@runCatching baseEffect
 
     var currentAndroid: AndroidRenderEffect? = baseEffect?.asAndroidRenderEffect()
     if (hasPrivacyBlur) {
@@ -3562,8 +3601,8 @@ private fun chainLiveCompositingRenderEffect(
             }
         }
     }
-    return currentAndroid?.asComposeRenderEffect() ?: baseEffect
-}
+    currentAndroid?.asComposeRenderEffect() ?: baseEffect
+}.getOrElse { baseEffect }
 
 @Composable
 private fun StudioCanvasBackgroundBackdropLayer(

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -103,12 +104,23 @@ fun StudioShellScreen(
                         color = KimoDesign.colors.destructive
                     )
                     Spacer(modifier = Modifier.height(KimoSpacing.md))
-                    StudioSelectableChip(
-                        label = "Back to Create Hub",
-                        selected = true,
-                        onClick = projectActions.onBack,
-                        testTag = "studio_error_back"
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(KimoSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StudioSelectableChip(
+                            label = "Retry",
+                            selected = true,
+                            onClick = { projectActions.onLoadProject(state.projectId) },
+                            testTag = "studio_error_retry"
+                        )
+                        StudioSelectableChip(
+                            label = "Back to Create Hub",
+                            selected = false,
+                            onClick = projectActions.onBack,
+                            testTag = "studio_error_back"
+                        )
+                    }
                 }
             }
 
