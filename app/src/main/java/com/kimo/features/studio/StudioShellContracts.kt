@@ -459,6 +459,8 @@ internal class StudioShellUiState {
     var showStudioCoachmarkOverride by mutableStateOf(false)
     var isScreenDemoFocusPickMode by mutableStateOf(false)
     var showScreenRecorderDialog by mutableStateOf(false)
+    var cutoutBrushIsAdd by mutableStateOf(true)
+    var cutoutBrushRadiusNorm by mutableStateOf(0.065f)
 }
 
 @Composable

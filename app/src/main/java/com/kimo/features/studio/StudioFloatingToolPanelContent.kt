@@ -216,6 +216,10 @@ internal fun StudioFloatingToolPanelBody(
     doodleAnimationSpeed: Float,
     doodleLoopAnimation: Boolean,
     doodleEditClipId: String?,
+    cutoutBrushIsAdd: Boolean = true,
+    cutoutBrushRadiusNorm: Float = 0.065f,
+    onCutoutBrushIsAddChange: (Boolean) -> Unit = {},
+    onCutoutBrushRadiusChange: (Float) -> Unit = {},
     onPausePlayback: () -> Unit,
     onSeekToUs: (Long) -> Unit,
     onStartPreviewClipPlayback: (Long) -> Unit,
@@ -1640,7 +1644,23 @@ internal fun StudioFloatingToolPanelBody(
                 clip = effectiveVisualClip,
                 hapticsEnabled = hapticsEnabled,
                 onUpdateCutout = onUpdateClipCutout,
-                onOpenDepthText = { onSwitchTool(StudioToolOption.DEPTH_TEXT) }
+                onOpenDepthText = { onSwitchTool(StudioToolOption.DEPTH_TEXT) },
+                manualBrushIsAdd = cutoutBrushIsAdd,
+                manualBrushRadiusNorm = cutoutBrushRadiusNorm,
+                onManualBrushIsAddChange = onCutoutBrushIsAddChange,
+                onManualBrushRadiusChange = onCutoutBrushRadiusChange,
+                onUndoManualStroke = {
+                    val c = effectiveVisualClip?.cutout ?: return@StudioCutoutsPanel
+                    if (c.manualStrokes.isNotEmpty()) {
+                        onUpdateClipCutout(c.copy(manualStrokes = c.manualStrokes.dropLast(1)))
+                    }
+                },
+                onClearManualStrokes = {
+                    val c = effectiveVisualClip?.cutout ?: return@StudioCutoutsPanel
+                    if (c.manualStrokes.isNotEmpty()) {
+                        onUpdateClipCutout(c.copy(manualStrokes = emptyList()))
+                    }
+                }
             )
         }
 

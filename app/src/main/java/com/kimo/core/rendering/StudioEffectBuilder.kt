@@ -362,9 +362,7 @@ object StudioEffectBuilder {
         if (clip.cutout.enabled && clip.cutout.mode != CutoutMode.NONE) {
             val sens = clip.cutout.sensitivity.coerceIn(0.1f, 1f)
             when (clip.cutout.mode) {
-                CutoutMode.AUTO_SUBJECT -> {
-                    effects.add(Contrast(0.12f * sens))
-                }
+                CutoutMode.AUTO_SUBJECT, CutoutMode.MANUAL_BRUSH, CutoutMode.NONE -> Unit
                 CutoutMode.CHROMA_GREEN -> {
                     effects.add(
                         RgbAdjustment.Builder()
@@ -387,7 +385,6 @@ object StudioEffectBuilder {
                     effects.add(Contrast(0.28f * sens))
                     effects.add(Brightness(-0.10f * sens))
                 }
-                CutoutMode.NONE -> Unit
             }
         }
 

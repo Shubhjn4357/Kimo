@@ -608,15 +608,8 @@ object HardwarePreviewBuffer {
 
         if (hasCutout) {
             val sens = cutout.sensitivity.coerceIn(0.1f, 1f)
-            val mat = when (cutout.mode) {
-                CutoutMode.AUTO_SUBJECT -> AndroidColorMatrix(
-                    floatArrayOf(
-                        1f + 0.12f * sens, 0f, 0f, 0f, -6f * sens,
-                        0f, 1f + 0.12f * sens, 0f, 0f, -6f * sens,
-                        0f, 0f, 1f + 0.14f * sens, 0f, -4f * sens,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
+            val mat: AndroidColorMatrix? = when (cutout.mode) {
+                CutoutMode.AUTO_SUBJECT, CutoutMode.MANUAL_BRUSH, CutoutMode.NONE -> null
                 CutoutMode.CHROMA_GREEN -> AndroidColorMatrix(
                     floatArrayOf(
                         1f + 0.14f * sens, 0f, 0f, 0f, 4f * sens,
@@ -641,10 +634,11 @@ object HardwarePreviewBuffer {
                         0f, 0f, 0f, 1f, 0f
                     )
                 )
-                CutoutMode.NONE -> AndroidColorMatrix()
             }
-            combined.postConcat(mat)
-            hasColorMatrix = true
+            if (mat != null) {
+                combined.postConcat(mat)
+                hasColorMatrix = true
+            }
         }
 
         val composeFilter = if (hasColorMatrix) {

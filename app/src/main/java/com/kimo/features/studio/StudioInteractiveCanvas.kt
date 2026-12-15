@@ -285,6 +285,11 @@ fun StudioInteractiveCanvas(
     onUpdateSubtitleStyle: ((com.kimo.core.model.SubtitleStyleSpec) -> Unit)? = null,
     isScreenDemoFocusPickMode: Boolean = false,
     onScreenDemoCanvasTap: ((Float, Float) -> Unit)? = null,
+    isManualCutoutBrushMode: Boolean = false,
+    cutoutBrushIsAdd: Boolean = true,
+    cutoutBrushRadiusNorm: Float = 0.065f,
+    onCommitManualCutoutStroke: ((com.kimo.core.model.CutoutBrushStroke) -> Unit)? = null,
+    onCutoutBrushIsAddChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -700,8 +705,8 @@ fun StudioInteractiveCanvas(
                     // Unified strict-hierarchy canvas gesture controller:
                     // Priority: 1. Caption -> 2. Text -> 3. Overlay/Sticker -> 4. Depth Title -> 5. Background Video
                     // Supports 1-finger drag, 2-finger pinch-zoom, and 2-finger rotate on EVERY layer type.
-                    .pointerInput(isDoodleDrawMode, isMaskEditMode, isChromaEyedropperActive, isScreenDemoFocusPickMode) {
-                        if (isDoodleDrawMode || isMaskEditMode || isChromaEyedropperActive || isScreenDemoFocusPickMode) return@pointerInput
+                    .pointerInput(isDoodleDrawMode, isMaskEditMode, isChromaEyedropperActive, isScreenDemoFocusPickMode, isManualCutoutBrushMode) {
+                        if (isDoodleDrawMode || isMaskEditMode || isChromaEyedropperActive || isScreenDemoFocusPickMode || isManualCutoutBrushMode) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             showLayerHierarchyMenu = false
@@ -1292,30 +1297,50 @@ fun StudioInteractiveCanvas(
                         }
                     }
 
-                    // Zero-decoder live TextureView cutout capture:
-                    // Reads the exact GPU-rendered frame directly from ExoPlayer's TextureView (~2ms) so
-                    // ExoPlayer NEVER contends with MediaMetadataRetriever, background video NEVER freezes,
-                    // and Layer 3 cutout matches Layer 1's exact rotation, aspect ratio, scale, and timestamp 1:1.
+                    // Zero-lag, frame-synced TextureView cutout + DstOut depth mask pipeline:
+                    // 1) TextureView ALWAYS stays at alpha = 1f (never culled by HardwareRenderer -> never freezes!).
+                    // 2) Uses a single reusable 160px capture bitmap (zero per-frame GC allocation!).
+                    // 3) Depth Text uses BlendMode.DstOut on Layer 2 so live 60fps HD video shines straight through!
+                    // 4) Standalone Auto / Manual (+/-) Cutout covers Layer 1 with an opaque backdrop at zIndex(1.5f)
+                    //    and renders the exact-sized subject cutout at zIndex(3f) inside the identical fitted video rect.
                     val depthSpec = liveDepthSpec
                     val activeDepthWindowEnd = depthSpec.endUs.coerceAtLeast(depthSpec.startUs + 500_000L)
                     val isDepthTextActive = depthSpec.enabled &&
                         depthSpec.headline.isNotBlank() &&
                         playheadUs in depthSpec.startUs..activeDepthWindowEnd
-                    val isClipCutoutActive = baseClip?.cutout?.enabled == true &&
-                        baseClip.cutout.mode != com.kimo.core.model.CutoutMode.NONE
+                    val activeClipCutout = baseClip?.cutout
+                    val isClipCutoutActive = activeClipCutout?.enabled == true &&
+                        activeClipCutout.mode != com.kimo.core.model.CutoutMode.NONE
+                    val isManualCutoutActive = isClipCutoutActive &&
+                        activeClipCutout?.mode == com.kimo.core.model.CutoutMode.MANUAL_BRUSH
+                    val manualStrokesForEngine = if (isManualCutoutActive) {
+                        activeClipCutout?.manualStrokes.orEmpty()
+                    } else {
+                        emptyList()
+                    }
+                    val manualBaseOnAuto = if (isManualCutoutActive) {
+                        activeClipCutout?.baseOnAutoMask ?: true
+                    } else {
+                        true
+                    }
+                    val manualTrackMotion = if (isManualCutoutActive) {
+                        activeClipCutout?.trackSubjectMotion ?: true
+                    } else {
+                        false
+                    }
                     val needsForegroundCutout = (isDepthTextActive && depthSpec.cutoutOcclusionEnabled) || isClipCutoutActive
                     val cutoutSourceAsset = baseAsset ?: activeAsset
                     val preferredCutoutPath = remember(cutoutSourceAsset?.proxyPath, cutoutSourceAsset?.localPath) {
                         cutoutSourceAsset?.proxyPath?.takeIf { File(it).exists() }
                             ?: cutoutSourceAsset?.localPath
                     }
-                    val cutoutConfidence = if (isClipCutoutActive && baseClip != null) {
-                        (1f - baseClip.cutout.sensitivity.coerceIn(0.1f, 0.9f) * 0.65f).coerceIn(0.25f, 0.85f)
+                    val cutoutConfidence = if (isClipCutoutActive && activeClipCutout != null) {
+                        (1f - activeClipCutout.sensitivity.coerceIn(0.1f, 0.9f) * 0.65f).coerceIn(0.25f, 0.85f)
                     } else {
                         depthSpec.confidenceThreshold
                     }
-                    val cutoutFeather = if (isClipCutoutActive && baseClip != null) {
-                        baseClip.cutout.feather.coerceIn(0f, 0.5f)
+                    val cutoutFeather = if (isClipCutoutActive && activeClipCutout != null) {
+                        activeClipCutout.feather.coerceIn(0f, 0.6f)
                     } else {
                         depthSpec.edgeFeather
                     }
@@ -1345,81 +1370,138 @@ fun StudioInteractiveCanvas(
                     val boundPlayerRef = remember {
                         java.util.concurrent.atomic.AtomicReference<Player?>(null)
                     }
-                    var syncedCutoutBitmap by remember(cutoutSourceAsset?.id) {
-                        mutableStateOf<android.graphics.Bitmap?>(null)
+                    val reusableCaptureBmpRef = remember {
+                        java.util.concurrent.atomic.AtomicReference<android.graphics.Bitmap?>(null)
+                    }
+                    var syncedCutoutResult by remember(cutoutSourceAsset?.id) {
+                        mutableStateOf<com.kimo.core.rendering.CutoutFrameResult?>(null)
                     }
                     var syncedCutoutCapturedFromTexture by remember(cutoutSourceAsset?.id) {
                         mutableStateOf(false)
                     }
+                    // Active finger drag stroke while painting in Manual +/- Cutout mode
+                    var activeManualBrushPoints by remember(baseClip?.id, isManualCutoutBrushMode) {
+                        mutableStateOf<List<com.kimo.core.model.CutoutBrushPoint>>(emptyList())
+                    }
+                    var isActivelyPaintingManualCutout by remember(baseClip?.id, isManualCutoutBrushMode) {
+                        mutableStateOf(false)
+                    }
+                    var manualStrokeCommitNonce by remember { mutableStateOf(0) }
 
-                    // 1) Continuous zero-contention live playback cutout tracking straight from TextureView
+                    val latestManualStrokes by rememberUpdatedState(manualStrokesForEngine)
+                    val latestManualBaseOnAuto by rememberUpdatedState(manualBaseOnAuto)
+                    val latestManualTrackMotion by rememberUpdatedState(manualTrackMotion)
+                    val latestCutoutBrushIsAdd by rememberUpdatedState(cutoutBrushIsAdd)
+                    val latestCutoutBrushRadius by rememberUpdatedState(cutoutBrushRadiusNorm)
+                    val latestOnCommitManualStroke by rememberUpdatedState(onCommitManualCutoutStroke)
+                    val latestPlayheadForCutout by rememberUpdatedState(playheadUs)
+
+                    DisposableEffect(cutoutSourceAsset?.id) {
+                        onDispose {
+                            reusableCaptureBmpRef.getAndSet(null)?.let { bmp ->
+                                if (!bmp.isRecycled) bmp.recycle()
+                            }
+                            cutoutMaskEngine.resetManualTracker()
+                        }
+                    }
+
+                    fun captureTextureFrameReuse(
+                        tv: android.view.TextureView,
+                        maxDim: Int
+                    ): android.graphics.Bitmap? {
+                        if (!tv.isAttachedToWindow || !tv.isAvailable || tv.surfaceTexture == null ||
+                            tv.width <= 8 || tv.height <= 8
+                        ) return null
+                        val scale = maxDim.toFloat() / maxOf(tv.width, tv.height).toFloat()
+                        val cw = (tv.width * scale).roundToInt().coerceAtLeast(32)
+                        val ch = (tv.height * scale).roundToInt().coerceAtLeast(32)
+                        var reuse = reusableCaptureBmpRef.get()
+                        if (reuse == null || reuse.isRecycled || reuse.width != cw || reuse.height != ch) {
+                            reuse?.takeIf { !it.isRecycled }?.recycle()
+                            reuse = runCatching {
+                                android.graphics.Bitmap.createBitmap(cw, ch, android.graphics.Bitmap.Config.ARGB_8888)
+                            }.getOrNull() ?: return null
+                            reusableCaptureBmpRef.set(reuse)
+                        }
+                        return runCatching { tv.getBitmap(reuse) }.getOrNull()
+                    }
+
+                    // 1) Continuous zero-contention live playback cutout & mask tracking straight from TextureView
                     LaunchedEffect(
                         needsForegroundCutout,
                         cutoutSourceAsset?.id,
                         baseIsImage,
                         isPlaying,
                         cutoutConfidence,
-                        cutoutFeather
+                        cutoutFeather,
+                        manualStrokesForEngine,
+                        manualBaseOnAuto,
+                        manualTrackMotion,
+                        manualStrokeCommitNonce
                     ) {
                         if (!needsForegroundCutout || cutoutSourceAsset == null || cutoutSourceAsset.mediaType == MediaType.AUDIO) {
-                            syncedCutoutBitmap = null
+                            syncedCutoutResult = null
                             return@LaunchedEffect
                         }
                         if (baseIsImage) {
-                            val imgCutout = try {
-                                cutoutMaskEngine.extractForegroundCutoutFromMedia(
+                            val imgResult = try {
+                                cutoutMaskEngine.extractCutoutAndMaskFromMedia(
                                     uriString = cutoutSourceAsset.uri,
                                     localPath = preferredCutoutPath,
                                     isImage = true,
                                     timestampUs = 0L,
                                     confidenceThreshold = cutoutConfidence,
                                     edgeFeather = cutoutFeather,
-                                    maxDimension = 320
+                                    maxDimension = 320,
+                                    manualStrokes = latestManualStrokes,
+                                    baseOnAutoMask = latestManualBaseOnAuto,
+                                    trackSubjectMotion = false
                                 )
                             } catch (ce: kotlinx.coroutines.CancellationException) {
                                 throw ce
                             } catch (_: Throwable) {
                                 null
                             }
-                            syncedCutoutBitmap = imgCutout
+                            syncedCutoutResult = imgResult
                             syncedCutoutCapturedFromTexture = false
                             return@LaunchedEffect
                         }
                         if (!isPlaying) return@LaunchedEffect
 
-                        // Conflated real-time loop: captures exact on-screen TextureView frame (~2ms) + ML Kit (~18ms)
-                        // Zero MediaMetadataRetriever calls => zero ExoPlayer decoder starvation or stutter!
+                        // Smooth ~22fps conflated loop using reusable 160px capture bitmap (zero GC stalls, zero MMR contention)
                         while (true) {
                             val tv = liveVideoTextureViewRef.get()
-                            if (tv != null && tv.isAttachedToWindow && tv.isAvailable && tv.surfaceTexture != null && tv.width > 8 && tv.height > 8) {
-                                val maxDim = 224
-                                val scale = maxDim.toFloat() / maxOf(tv.width, tv.height).toFloat()
-                                val cw = (tv.width * scale).roundToInt().coerceAtLeast(32)
-                                val ch = (tv.height * scale).roundToInt().coerceAtLeast(32)
-                                val captured = runCatching { tv.getBitmap(cw, ch) }.getOrNull()
+                            if (tv != null) {
+                                val captured = captureTextureFrameReuse(
+                                    tv = tv,
+                                    maxDim = com.kimo.core.rendering.SubjectCutoutMaskEngine.LIVE_PLAYBACK_MAX_DIM
+                                )
                                 if (captured != null) {
-                                    val segmented = try {
-                                        cutoutMaskEngine.extractForegroundCutout(
+                                    val result = try {
+                                        cutoutMaskEngine.extractCutoutAndMask(
                                             source = captured,
                                             confidenceThreshold = cutoutConfidence,
-                                            edgeFeather = cutoutFeather
+                                            edgeFeather = cutoutFeather,
+                                            manualStrokes = latestManualStrokes,
+                                            baseOnAutoMask = latestManualBaseOnAuto,
+                                            trackSubjectMotion = latestManualTrackMotion
                                         )
                                     } catch (ce: kotlinx.coroutines.CancellationException) {
                                         throw ce
                                     } catch (_: Throwable) {
                                         null
-                                    } finally {
-                                        if (!captured.isRecycled) captured.recycle()
                                     }
-                                    syncedCutoutBitmap = segmented
-                                    syncedCutoutCapturedFromTexture = true
+                                    if (result != null) {
+                                        syncedCutoutResult = result
+                                        syncedCutoutCapturedFromTexture = true
+                                    }
                                 }
                             }
-                            kotlinx.coroutines.delay(24L)
+                            kotlinx.coroutines.delay(45L)
                         }
                     }
 
-                    // 2) Paused / post-scrub exact frame cutout capture (hides stale cutout during active drag scrub)
+                    // 2) Paused / post-scrub / post-brush-stroke crisp cutout capture
                     LaunchedEffect(
                         needsForegroundCutout,
                         cutoutSourceAsset?.id,
@@ -1429,7 +1511,11 @@ fun StudioInteractiveCanvas(
                         pausedCutoutBucketUs,
                         hasRenderedVideoFrame,
                         cutoutConfidence,
-                        cutoutFeather
+                        cutoutFeather,
+                        manualStrokesForEngine,
+                        manualBaseOnAuto,
+                        manualTrackMotion,
+                        manualStrokeCommitNonce
                     ) {
                         if (!needsForegroundCutout || baseIsImage || isPlaying || cutoutSourceAsset == null ||
                             cutoutSourceAsset.mediaType == MediaType.AUDIO
@@ -1437,57 +1523,62 @@ fun StudioInteractiveCanvas(
                             return@LaunchedEffect
                         }
                         if (isScrubbing) {
-                            // Never float an outdated frozen cutout while user scrubs the timeline
-                            syncedCutoutBitmap = null
+                            // Never hold a stale cutout frame while dragging the timeline scrubber
+                            syncedCutoutResult = null
                             return@LaunchedEffect
                         }
-                        // Allow ExoPlayer a brief settle window to present the exact seeked frame to TextureView
-                        kotlinx.coroutines.delay(55L)
+                        // Allow ExoPlayer a brief settle window to present the exact seeked frame
+                        kotlinx.coroutines.delay(45L)
                         val tv = liveVideoTextureViewRef.get()
-                        if (tv != null && tv.isAttachedToWindow && tv.isAvailable && tv.surfaceTexture != null && tv.width > 8 && tv.height > 8 && hasRenderedVideoFrame) {
-                            val maxDim = 288
-                            val scale = maxDim.toFloat() / maxOf(tv.width, tv.height).toFloat()
-                            val cw = (tv.width * scale).roundToInt().coerceAtLeast(32)
-                            val ch = (tv.height * scale).roundToInt().coerceAtLeast(32)
-                            val captured = runCatching { tv.getBitmap(cw, ch) }.getOrNull()
+                        if (tv != null && hasRenderedVideoFrame) {
+                            val captured = captureTextureFrameReuse(
+                                tv = tv,
+                                maxDim = com.kimo.core.rendering.SubjectCutoutMaskEngine.DEFAULT_PREVIEW_MAX_DIM
+                            )
                             if (captured != null) {
-                                val segmented = try {
-                                    cutoutMaskEngine.extractForegroundCutout(
+                                val result = try {
+                                    cutoutMaskEngine.extractCutoutAndMask(
                                         source = captured,
                                         confidenceThreshold = cutoutConfidence,
-                                        edgeFeather = cutoutFeather
+                                        edgeFeather = cutoutFeather,
+                                        manualStrokes = latestManualStrokes,
+                                        baseOnAutoMask = latestManualBaseOnAuto,
+                                        trackSubjectMotion = latestManualTrackMotion
                                     )
                                 } catch (ce: kotlinx.coroutines.CancellationException) {
                                     throw ce
                                 } catch (_: Throwable) {
                                     null
-                                } finally {
-                                    if (!captured.isRecycled) captured.recycle()
                                 }
-                                syncedCutoutBitmap = segmented
-                                syncedCutoutCapturedFromTexture = true
-                                return@LaunchedEffect
+                                if (result != null) {
+                                    syncedCutoutResult = result
+                                    syncedCutoutCapturedFromTexture = true
+                                    return@LaunchedEffect
+                                }
                             }
                         }
                         // Static paused fallback ONLY when TextureView hasn't rendered a frame yet
                         val fallback = try {
-                            cutoutMaskEngine.extractForegroundCutoutFromMedia(
+                            cutoutMaskEngine.extractCutoutAndMaskFromMedia(
                                 uriString = cutoutSourceAsset.uri,
                                 localPath = preferredCutoutPath,
                                 isImage = false,
                                 timestampUs = pausedCutoutBucketUs,
                                 confidenceThreshold = cutoutConfidence,
                                 edgeFeather = cutoutFeather,
-                                maxDimension = 288,
-                                bucketIntervalUs = com.kimo.core.rendering.SubjectCutoutMaskEngine.PAUSED_BUCKET_INTERVAL_US
+                                maxDimension = com.kimo.core.rendering.SubjectCutoutMaskEngine.DEFAULT_PREVIEW_MAX_DIM,
+                                bucketIntervalUs = com.kimo.core.rendering.SubjectCutoutMaskEngine.PAUSED_BUCKET_INTERVAL_US,
+                                manualStrokes = latestManualStrokes,
+                                baseOnAutoMask = latestManualBaseOnAuto,
+                                trackSubjectMotion = latestManualTrackMotion
                             )
                         } catch (ce: kotlinx.coroutines.CancellationException) {
                             throw ce
                         } catch (_: Throwable) {
                             null
                         }
-                        if (fallback != null && !fallback.isRecycled) {
-                            syncedCutoutBitmap = fallback
+                        if (fallback != null && !fallback.cutoutBitmap.isRecycled) {
+                            syncedCutoutResult = fallback
                             syncedCutoutCapturedFromTexture = false
                         }
                     }
@@ -1539,23 +1630,29 @@ fun StudioInteractiveCanvas(
                                 Modifier
                             }
                         )
-                    val effectiveVideoRatio = (liveVideoAspectRatio ?: assetNaturalAspectRatio)?.coerceIn(0.35f, 3.0f)
+
+                    val activeCutoutResult = syncedCutoutResult
+                    val cutoutBitmapAspect = activeCutoutResult?.let {
+                        it.width.toFloat() / it.height.toFloat().coerceAtLeast(1f)
+                    }
+                    // Single source of truth for video/cutout/mask/brush aspect ratio so all layers stay 100% locked in size
+                    val effectiveVideoRatio = (liveVideoAspectRatio ?: assetNaturalAspectRatio ?: cutoutBitmapAspect)
+                        ?.coerceIn(0.35f, 3.0f)
 
                     // LAYER 1: Base Video Surface + Color Grade + Clip Transitions
-                    val hideRawVideoForStandaloneCutout = isClipCutoutActive && syncedCutoutBitmap != null
+                    // CRITICAL: Never set alpha = 0f on TextureView during standalone cutout, because Android culls
+                    // alpha=0 views and stops updating SurfaceTexture! Instead, Layer 1.5 draws the opaque backdrop on top.
+                    val showStandaloneCutoutBackdrop = isClipCutoutActive &&
+                        activeCutoutResult != null &&
+                        !activeCutoutResult.cutoutBitmap.isRecycled
+
                     Box(
                         modifier = sharedBaseTransformModifier
                             .zIndex(1f)
                             .then(
-                                when {
-                                    isClipCutoutActive && baseClip?.cutout?.backgroundColorHex != null -> {
-                                        Modifier.background(Color(baseClip.cutout.backgroundColorHex))
-                                    }
-                                    baseIsImage && baseClip?.backgroundColorHex != null -> {
-                                        Modifier.background(Color(baseClip.backgroundColorHex))
-                                    }
-                                    else -> Modifier
-                                }
+                                if (baseIsImage && baseClip?.backgroundColorHex != null) {
+                                    Modifier.background(Color(baseClip.backgroundColorHex))
+                                } else Modifier
                             )
                             .then(
                                 if (baseIsImage && baseClip != null && baseClip.borderWidthDp > 0.2f) {
@@ -1594,8 +1691,8 @@ fun StudioInteractiveCanvas(
                             }
                         }
 
-                        // 1a. Poster/thumbnail beneath TextureView until first video frame renders
-                        if (!hideRawVideoForStandaloneCutout &&
+                        // 1a. Poster/thumbnail beneath TextureView until first video frame renders (uses exact same fitted box!)
+                        if (!showStandaloneCutoutBackdrop &&
                             baseVideoLayer != null &&
                             (baseIsImage || !hasPlayableComposition || player == null || !hasRenderedVideoFrame)
                         ) {
@@ -1607,42 +1704,29 @@ fun StudioInteractiveCanvas(
                                 fallbackThumb ?: liveVideoPosterBitmap
                             }
                             if (model != null) {
-                                AsyncImage(
-                                    model = model,
-                                    contentDescription = baseVideoLayer.clip.label,
-                                    contentScale = ContentScale.Fit,
-                                    colorFilter = baseVisualLook.composeColorFilter,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(blurModifier)
-                                )
+                                BoxWithConstraints(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val fittedImgMod = computeFittedVideoBoxModifier(maxWidth, maxHeight, effectiveVideoRatio)
+                                    AsyncImage(
+                                        model = model,
+                                        contentDescription = baseVideoLayer.clip.label,
+                                        contentScale = ContentScale.Fit,
+                                        colorFilter = baseVisualLook.composeColorFilter,
+                                        modifier = fittedImgMod.then(blurModifier)
+                                    )
+                                }
                             }
                         }
 
-                        // 1b. Hardware / Software ExoPlayer live video surface — strictly aspect-ratio preserved
+                        // 1b. Hardware / Software ExoPlayer live video surface — ALWAYS alpha = 1f, strictly aspect-ratio locked
                         if (hasPlayableComposition && player != null && !baseIsImage) {
                             BoxWithConstraints(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        alpha = if (hideRawVideoForStandaloneCutout) 0f else 1f
-                                    },
+                                modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                val fittedMod = if (effectiveVideoRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
-                                    val boxRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
-                                    if (effectiveVideoRatio >= boxRatio) {
-                                        Modifier
-                                            .width(maxWidth)
-                                            .height((maxWidth / effectiveVideoRatio).coerceAtMost(maxHeight))
-                                    } else {
-                                        Modifier
-                                            .height(maxHeight)
-                                            .width((maxHeight * effectiveVideoRatio).coerceAtMost(maxWidth))
-                                    }
-                                } else {
-                                    Modifier.fillMaxSize()
-                                }
+                                val fittedMod = computeFittedVideoBoxModifier(maxWidth, maxHeight, effectiveVideoRatio)
                                 val activeBaseSurfaceEffect = if (baseChromaKey.enabled || baseEvaluatedMask.isActive || baseHasHslBands) {
                                     null
                                 } else {
@@ -1710,7 +1794,7 @@ fun StudioInteractiveCanvas(
                         }
 
                         // 1c. Cross-clip scrub bridge
-                        val isCrossClipDecodePending = !hideRawVideoForStandaloneCutout &&
+                        val isCrossClipDecodePending = !showStandaloneCutoutBackdrop &&
                             isScrubbing &&
                             hasPlayableComposition &&
                             player != null &&
@@ -1794,7 +1878,66 @@ fun StudioInteractiveCanvas(
                         }
                     }
 
-                    // LAYER 2: Behind-Subject Depth Typography (sits cleanly between Layer 1 video and Layer 3 subject cutout)
+                    // LAYER 1.5: Opaque Standalone Cutout Backdrop (keeps Layer 1 TextureView at alpha = 1f underneath
+                    // so ExoPlayer NEVER freezes! Drops to 52% opacity while actively painting manual +/- strokes so
+                    // you can clearly see the underlying video subject as you draw.)
+                    if (showStandaloneCutoutBackdrop) {
+                        val backdropAlpha = if (isManualCutoutBrushMode && isActivelyPaintingManualCutout) 0.52f else 1f
+                        val explicitBackdropHex = activeClipCutout?.backgroundColorHex
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(1.5f)
+                                .graphicsLayer { alpha = backdropAlpha }
+                        ) {
+                            when {
+                                explicitBackdropHex != null -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color(explicitBackdropHex))
+                                    )
+                                }
+                                canvasBg.mode != com.kimo.core.model.CanvasBackgroundMode.BLACK -> {
+                                    val cutoutBgFrameModel = remember(baseVideoLayer?.clip?.assetId, thumbnailsByAssetId) {
+                                        baseVideoLayer?.clip?.assetId?.let { aid ->
+                                            thumbnailsByAssetId[aid]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
+                                        }
+                                    }
+                                    StudioCanvasBackgroundBackdropLayer(
+                                        background = canvasBg,
+                                        frameModel = cutoutBgFrameModel,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                else -> {
+                                    // Crisp dark transparency studio stage
+                                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                        drawRect(color = Color(0xFF0C0E14))
+                                        val tile = 18.dp.toPx().coerceAtLeast(10f)
+                                        val cols = (size.width / tile).toInt() + 1
+                                        val rows = (size.height / tile).toInt() + 1
+                                        for (r in 0 until rows) {
+                                            for (c in 0 until cols) {
+                                                if ((r + c) % 2 == 0) {
+                                                    drawRect(
+                                                        color = Color(0xFF161923),
+                                                        topLeft = Offset(c * tile, r * tile),
+                                                        size = androidx.compose.ui.geometry.Size(tile, tile)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // LAYER 2: Behind-Subject Depth Typography
+                    // When live video background is visible (!showStandaloneCutoutBackdrop), uses an Offscreen
+                    // BlendMode.DstOut subject alpha mask aligned 1:1 to the exact video rect & transform so the
+                    // crisp 60fps full-HD video subject shines straight through with ZERO lag or double-ghosting!
                     if (isDepthTextActive) {
                         val revealSpeed = depthSpec.revealSpeed.coerceIn(0.4f, 2.5f)
                         val revealDurationUs = (1_150_000f / revealSpeed).toLong().coerceAtLeast(250_000L)
@@ -1803,26 +1946,68 @@ fun StudioInteractiveCanvas(
                         val depthHighlighted = !isFullscreen &&
                             (specialCanvasSelection == "DEPTH_TITLE" || isDepthTitleEditMode) &&
                             onUpdateDepthTypography != null
-                        BehindSubjectTypographyOverlay(
-                            spec = depthSpec,
-                            revealProgress = revealProgress,
-                            foregroundCutout = null,
-                            interactiveEditEnabled = depthHighlighted,
-                            hapticsEnabled = hapticsEnabled,
-                            onUpdateSpec = null,
-                            renderCutoutLayer = false,
-                            renderGestureLayer = false,
+                        val useDstOutMask = !showStandaloneCutoutBackdrop &&
+                            depthSpec.cutoutOcclusionEnabled &&
+                            activeCutoutResult != null &&
+                            !activeCutoutResult.maskBitmap.isRecycled
+
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .zIndex(2f)
-                        )
+                                .then(
+                                    if (useDstOutMask) {
+                                        Modifier.graphicsLayer {
+                                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        ) {
+                            BehindSubjectTypographyOverlay(
+                                spec = depthSpec,
+                                revealProgress = revealProgress,
+                                foregroundCutout = null,
+                                interactiveEditEnabled = depthHighlighted,
+                                hapticsEnabled = hapticsEnabled,
+                                onUpdateSpec = null,
+                                renderCutoutLayer = false,
+                                renderGestureLayer = false,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            if (useDstOutMask && activeCutoutResult != null) {
+                                val maskImageBitmap = remember(activeCutoutResult.maskBitmap) {
+                                    activeCutoutResult.maskBitmap.asImageBitmap()
+                                }
+                                Box(modifier = sharedBaseTransformModifier) {
+                                    BoxWithConstraints(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val fittedMaskMod = computeFittedVideoBoxModifier(maxWidth, maxHeight, effectiveVideoRatio)
+                                        androidx.compose.foundation.Canvas(modifier = fittedMaskMod) {
+                                            drawImage(
+                                                image = maskImageBitmap,
+                                                dstSize = androidx.compose.ui.unit.IntSize(
+                                                    size.width.roundToInt().coerceAtLeast(1),
+                                                    size.height.roundToInt().coerceAtLeast(1)
+                                                ),
+                                                blendMode = androidx.compose.ui.graphics.BlendMode.DstOut
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
-                    // LAYER 3: Pixel-Locked Foreground Subject Cutout
-                    // Uses the EXACT same fittedMod, sharedBaseTransformModifier, color grade, and ContentScale.FillBounds
-                    // when captured from TextureView so cutout & video stay 1:1 locked in size, rotation, and playback sync.
-                    val activeCutout = syncedCutoutBitmap
-                    if (needsForegroundCutout && activeCutout != null && !activeCutout.isRecycled) {
+                    // LAYER 3: Pixel-Locked Standalone Subject Cutout (Auto or Manual +/-)
+                    // Rendered inside the IDENTICAL sharedBaseTransformModifier + fittedVideoBoxModifier so size,
+                    // aspect ratio, rotation, and position are 100% locked to the underlying video frame.
+                    if (showStandaloneCutoutBackdrop && activeCutoutResult != null) {
+                        val activeCutout = activeCutoutResult.cutoutBitmap
                         Box(
                             modifier = sharedBaseTransformModifier
                                 .zIndex(3f)
@@ -1831,22 +2016,7 @@ fun StudioInteractiveCanvas(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                val cutoutAspect = effectiveVideoRatio
-                                    ?: (activeCutout.width.toFloat() / activeCutout.height.toFloat().coerceAtLeast(1f))
-                                val fittedCutoutMod = if (maxWidth > 0.dp && maxHeight > 0.dp) {
-                                    val boxRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
-                                    if (cutoutAspect >= boxRatio) {
-                                        Modifier
-                                            .width(maxWidth)
-                                            .height((maxWidth / cutoutAspect).coerceAtMost(maxHeight))
-                                    } else {
-                                        Modifier
-                                            .height(maxHeight)
-                                            .width((maxHeight * cutoutAspect).coerceAtMost(maxWidth))
-                                    }
-                                } else {
-                                    Modifier.fillMaxSize()
-                                }
+                                val fittedCutoutMod = computeFittedVideoBoxModifier(maxWidth, maxHeight, effectiveVideoRatio)
                                 val cutoutImageBitmap = remember(activeCutout) { activeCutout.asImageBitmap() }
                                 val activeCutoutEffect = if (baseChromaKey.enabled || baseEvaluatedMask.isActive || baseHasHslBands) {
                                     null
@@ -1863,6 +2033,236 @@ fun StudioInteractiveCanvas(
                                             Modifier.graphicsLayer { renderEffect = activeCutoutEffect }
                                         } else Modifier
                                     )
+                                )
+                            }
+                        }
+                    }
+
+                    // LAYER 4: Direct On-Canvas Manual +/- Cutout Brush Painting Overlay
+                    // Sits inside the EXACT same sharedBaseTransformModifier + fittedVideoBoxModifier so painted
+                    // strokes map 1:1 onto video frame pixels across every aspect ratio and track smoothly!
+                    if (isManualCutoutBrushMode && !isFullscreen && onCommitManualCutoutStroke != null) {
+                        Box(
+                            modifier = sharedBaseTransformModifier
+                                .zIndex(40f)
+                        ) {
+                            BoxWithConstraints(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val fittedBrushMod = computeFittedVideoBoxModifier(maxWidth, maxHeight, effectiveVideoRatio)
+                                val trackedDx = activeCutoutResult?.trackedOffsetX ?: 0f
+                                val trackedDy = activeCutoutResult?.trackedOffsetY ?: 0f
+                                val latestTrackedDx by rememberUpdatedState(trackedDx)
+                                val latestTrackedDy by rememberUpdatedState(trackedDy)
+                                Box(
+                                    modifier = fittedBrushMod
+                                        .testTag("canvas_manual_cutout_brush_surface")
+                                        .pointerInput(baseClip?.id, isManualCutoutBrushMode) {
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                down.consume()
+                                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                                isActivelyPaintingManualCutout = true
+                                                val startPt = com.kimo.core.model.CutoutBrushPoint(
+                                                    x = (down.position.x / w).coerceIn(0f, 1f),
+                                                    y = (down.position.y / h).coerceIn(0f, 1f)
+                                                )
+                                                var strokePts = listOf(startPt)
+                                                activeManualBrushPoints = strokePts
+                                                val pointerId = down.id
+                                                while (true) {
+                                                    val event = awaitPointerEvent()
+                                                    val change = event.changes.firstOrNull { it.id == pointerId }
+                                                        ?: event.changes.firstOrNull()
+                                                        ?: break
+                                                    if (!change.pressed) {
+                                                        change.consume()
+                                                        break
+                                                    }
+                                                    change.consume()
+                                                    val nx = (change.position.x / w).coerceIn(0f, 1f)
+                                                    val ny = (change.position.y / h).coerceIn(0f, 1f)
+                                                    val prev = strokePts.lastOrNull()
+                                                    if (prev == null ||
+                                                        hypot((nx - prev.x).toDouble(), (ny - prev.y).toDouble()) >= 0.008
+                                                    ) {
+                                                        strokePts = strokePts + com.kimo.core.model.CutoutBrushPoint(nx, ny)
+                                                        activeManualBrushPoints = strokePts
+                                                    }
+                                                }
+                                                isActivelyPaintingManualCutout = false
+                                                activeManualBrushPoints = emptyList()
+                                                if (strokePts.isNotEmpty()) {
+                                                    val dx = latestTrackedDx
+                                                    val dy = latestTrackedDy
+                                                    val hasPriorStrokes = latestManualStrokes.isNotEmpty()
+                                                    // If painting a refinement on an already-tracked frame, align into anchor coordinates
+                                                    val alignedPts = if (hasPriorStrokes && (kotlin.math.abs(dx) > 0.001f || kotlin.math.abs(dy) > 0.001f)) {
+                                                        strokePts.map { pt ->
+                                                            com.kimo.core.model.CutoutBrushPoint(
+                                                                x = (pt.x - dx).coerceIn(0f, 1f),
+                                                                y = (pt.y - dy).coerceIn(0f, 1f)
+                                                            )
+                                                        }
+                                                    } else {
+                                                        strokePts
+                                                    }
+                                                    val newStroke = com.kimo.core.model.CutoutBrushStroke(
+                                                        id = "cut_${System.nanoTime()}",
+                                                        isAdd = latestCutoutBrushIsAdd,
+                                                        radiusNorm = latestCutoutBrushRadius.coerceIn(0.025f, 0.16f),
+                                                        points = alignedPts,
+                                                        timestampUs = latestPlayheadForCutout
+                                                    )
+                                                    val updatedStrokes = latestManualStrokes + newStroke
+                                                    // Anchor optical motion tracker on first stroke or when currently unshifted
+                                                    if (!hasPriorStrokes || (kotlin.math.abs(dx) <= 0.001f && kotlin.math.abs(dy) <= 0.001f)) {
+                                                        liveVideoTextureViewRef.get()?.let { tv ->
+                                                            captureTextureFrameReuse(
+                                                                tv = tv,
+                                                                maxDim = com.kimo.core.rendering.SubjectCutoutMaskEngine.LIVE_PLAYBACK_MAX_DIM
+                                                            )?.let { snap ->
+                                                                cutoutMaskEngine.anchorManualTrackerToFrame(snap, updatedStrokes)
+                                                            }
+                                                        }
+                                                    }
+                                                    latestOnCommitManualStroke?.invoke(newStroke)
+                                                    manualStrokeCommitNonce++
+                                                }
+                                            }
+                                        }
+                                ) {
+                                    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val minDim = size.minDimension.coerceAtLeast(1f)
+                                        // 1) Faint tracked preview of committed +/- strokes
+                                        manualStrokesForEngine.forEach { stroke ->
+                                            val strokeColor = if (stroke.isAdd) {
+                                                Color(0xFF34D399).copy(alpha = 0.22f)
+                                            } else {
+                                                Color(0xFFF87171).copy(alpha = 0.22f)
+                                            }
+                                            val strokeW = (stroke.radiusNorm * minDim * 2f).coerceAtLeast(8f)
+                                            if (stroke.points.size == 1) {
+                                                val p = stroke.points.first()
+                                                drawCircle(
+                                                    color = strokeColor,
+                                                    radius = strokeW * 0.5f,
+                                                    center = Offset((p.x + trackedDx) * size.width, (p.y + trackedDy) * size.height)
+                                                )
+                                            } else if (stroke.points.size >= 2) {
+                                                val path = androidx.compose.ui.graphics.Path().apply {
+                                                    val first = stroke.points.first()
+                                                    moveTo((first.x + trackedDx) * size.width, (first.y + trackedDy) * size.height)
+                                                    for (i in 1 until stroke.points.size) {
+                                                        val pt = stroke.points[i]
+                                                        lineTo((pt.x + trackedDx) * size.width, (pt.y + trackedDy) * size.height)
+                                                    }
+                                                }
+                                                drawPath(
+                                                    path = path,
+                                                    color = strokeColor,
+                                                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                                        width = strokeW,
+                                                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                                                    )
+                                                )
+                                            }
+                                        }
+
+                                        // 2) Live glowing active finger stroke + brush ring cursor
+                                        if (activeManualBrushPoints.isNotEmpty()) {
+                                            val liveColor = if (cutoutBrushIsAdd) Color(0xFF34D399) else Color(0xFFF87171)
+                                            val liveRadiusPx = (cutoutBrushRadiusNorm * minDim).coerceAtLeast(6f)
+                                            if (activeManualBrushPoints.size >= 2) {
+                                                val livePath = androidx.compose.ui.graphics.Path().apply {
+                                                    val p0 = activeManualBrushPoints.first()
+                                                    moveTo(p0.x * size.width, p0.y * size.height)
+                                                    for (i in 1 until activeManualBrushPoints.size) {
+                                                        val p = activeManualBrushPoints[i]
+                                                        lineTo(p.x * size.width, p.y * size.height)
+                                                    }
+                                                }
+                                                drawPath(
+                                                    path = livePath,
+                                                    color = liveColor.copy(alpha = 0.48f),
+                                                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                                        width = liveRadiusPx * 2f,
+                                                        cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                                        join = androidx.compose.ui.graphics.StrokeJoin.Round
+                                                    )
+                                                )
+                                            }
+                                            val tip = activeManualBrushPoints.last()
+                                            val tipOffset = Offset(tip.x * size.width, tip.y * size.height)
+                                            drawCircle(
+                                                color = liveColor.copy(alpha = 0.24f),
+                                                radius = liveRadiusPx,
+                                                center = tipOffset
+                                            )
+                                            drawCircle(
+                                                color = liveColor,
+                                                radius = liveRadiusPx,
+                                                center = tipOffset,
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Compact floating +/- quick switcher pill while painting in Manual Cutout mode
+                if (isManualCutoutBrushMode && !isFullscreen) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xDD0D1017),
+                        border = BorderStroke(
+                            1.dp,
+                            if (cutoutBrushIsAdd) Color(0xFF34D399).copy(alpha = 0.7f)
+                            else Color(0xFFF87171).copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .zIndex(206f)
+                            .padding(top = 8.dp)
+                            .testTag("canvas_manual_cutout_hud")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                onClick = { onCutoutBrushIsAddChange?.invoke(true) },
+                                shape = CircleShape,
+                                color = if (cutoutBrushIsAdd) Color(0xFF10B981).copy(alpha = 0.28f) else Color.Transparent,
+                                modifier = Modifier.testTag("canvas_manual_hud_add")
+                            ) {
+                                Text(
+                                    text = "+ Add",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (cutoutBrushIsAdd) Color(0xFF6EE7B7) else Color.White.copy(alpha = 0.7f),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = { onCutoutBrushIsAddChange?.invoke(false) },
+                                shape = CircleShape,
+                                color = if (!cutoutBrushIsAdd) Color(0xFFEF4444).copy(alpha = 0.28f) else Color.Transparent,
+                                modifier = Modifier.testTag("canvas_manual_hud_remove")
+                            ) {
+                                Text(
+                                    text = "− Remove",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (!cutoutBrushIsAdd) Color(0xFFFCA5A5) else Color.White.copy(alpha = 0.7f),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }
@@ -3320,6 +3720,26 @@ internal fun resolveOverlayVisualModel(
     return asset?.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
         ?: validThumbs.firstOrNull()
         ?: asset?.uri?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+}
+
+internal fun computeFittedVideoBoxModifier(
+    maxWidth: androidx.compose.ui.unit.Dp,
+    maxHeight: androidx.compose.ui.unit.Dp,
+    aspectRatio: Float?
+): Modifier {
+    if (aspectRatio == null || aspectRatio <= 0.05f || maxWidth <= 0.dp || maxHeight <= 0.dp) {
+        return Modifier.fillMaxSize()
+    }
+    val boxRatio = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
+    return if (aspectRatio >= boxRatio) {
+        Modifier
+            .width(maxWidth)
+            .height((maxWidth / aspectRatio).coerceAtMost(maxHeight))
+    } else {
+        Modifier
+            .height(maxHeight)
+            .width((maxHeight * aspectRatio).coerceAtMost(maxWidth))
+    }
 }
 
 internal fun hitTestCanvasTarget(

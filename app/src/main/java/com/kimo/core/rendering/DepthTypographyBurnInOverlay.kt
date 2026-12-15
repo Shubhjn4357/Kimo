@@ -273,6 +273,7 @@ class DepthTypographyBurnInOverlay(
         )
         val preferredPath = asset.proxyPath?.takeIf { File(it).exists() } ?: asset.localPath
 
+        val isManual = clip.cutout.enabled && clip.cutout.mode == com.kimo.core.model.CutoutMode.MANUAL_BRUSH
         return cutoutMaskEngine.extractForegroundCutoutBlocking(
             uriString = asset.uri,
             localPath = preferredPath,
@@ -280,7 +281,10 @@ class DepthTypographyBurnInOverlay(
             timestampUs = localSourceUs,
             confidenceThreshold = spec.confidenceThreshold,
             edgeFeather = spec.edgeFeather,
-            maxDimension = 420
+            maxDimension = 420,
+            manualStrokes = if (isManual) clip.cutout.manualStrokes else emptyList(),
+            baseOnAutoMask = if (isManual) clip.cutout.baseOnAutoMask else true,
+            trackSubjectMotion = if (isManual) clip.cutout.trackSubjectMotion else false
         )
     }
 
@@ -290,18 +294,17 @@ class DepthTypographyBurnInOverlay(
         val dstW = targetWidth.toFloat()
         val dstH = targetHeight.toFloat()
 
-        val scale = maxOf(dstW / srcW, dstH / srcH)
-        val cropW = dstW / scale
-        val cropH = dstH / scale
-        val left = ((srcW - cropW) / 2f).roundToInt().coerceIn(0, src.width - 1)
-        val top = ((srcH - cropH) / 2f).roundToInt().coerceIn(0, src.height - 1)
-        val right = (left + cropW).roundToInt().coerceIn(left + 1, src.width)
-        val bottom = (top + cropH).roundToInt().coerceIn(top + 1, src.height)
+        // Match Media3 Transformer's scale-to-fit presentation so cutout aligns 1:1 with video
+        val scale = minOf(dstW / srcW, dstH / srcH)
+        val fittedW = srcW * scale
+        val fittedH = srcH * scale
+        val left = (dstW - fittedW) * 0.5f
+        val top = (dstH - fittedH) * 0.5f
 
         canvas.drawBitmap(
             src,
-            Rect(left, top, right, bottom),
-            RectF(0f, 0f, dstW, dstH),
+            Rect(0, 0, src.width, src.height),
+            RectF(left, top, left + fittedW, top + fittedH),
             cutoutPaint
         )
     }

@@ -460,7 +460,7 @@ class Phase17FullWorkflowVerificationTest {
     }
 
     @Test
-    fun phase17_cutoutsPanelSelectsChromaGreenMode() {
+    fun phase17_cutoutsPanelSelectsManualBrushMode() {
         var updatedCutout: ClipCutoutSpec? = null
         val clip = sampleClip()
         composeRule.setContent {
@@ -473,11 +473,11 @@ class Phase17FullWorkflowVerificationTest {
             }
         }
         composeRule.waitForIdle()
-        // selectableModes = [AUTO_SUBJECT (0), CHROMA_GREEN (1), CHROMA_BLUE (2), LUMA_DARK (3)]
+        // Simplified 2-mode selector: [AUTO_SUBJECT (0), MANUAL_BRUSH (1)]
         composeRule.onNodeWithTag("cutouts_mode_1").performClick()
         composeRule.waitForIdle()
         assertTrue(updatedCutout?.enabled == true)
-        assertEquals(CutoutMode.CHROMA_GREEN, updatedCutout?.mode)
+        assertEquals(CutoutMode.MANUAL_BRUSH, updatedCutout?.mode)
     }
 
     @Test

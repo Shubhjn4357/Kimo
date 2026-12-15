@@ -256,8 +256,15 @@ fun StudioCutoutsPanel(
     clip: EditorClip?,
     hapticsEnabled: Boolean,
     onUpdateCutout: (ClipCutoutSpec) -> Unit,
-    onOpenDepthText: (() -> Unit)? = null
+    onOpenDepthText: (() -> Unit)? = null,
+    manualBrushIsAdd: Boolean = true,
+    manualBrushRadiusNorm: Float = 0.065f,
+    onManualBrushIsAddChange: (Boolean) -> Unit = {},
+    onManualBrushRadiusChange: (Float) -> Unit = {},
+    onUndoManualStroke: () -> Unit = {},
+    onClearManualStrokes: () -> Unit = {}
 ) {
+    val view = LocalView.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -266,7 +273,7 @@ fun StudioCutoutsPanel(
     ) {
         if (clip == null) {
             Text(
-                text = "Select a video or photo clip to isolate the subject or remove the background.",
+                text = "Select a video or photo clip to cut out the subject.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -283,6 +290,11 @@ fun StudioCutoutsPanel(
         }
 
         val cutout = clip.cutout
+        val activeSimpleMode = when (cutout.mode) {
+            CutoutMode.MANUAL_BRUSH -> CutoutMode.MANUAL_BRUSH
+            else -> CutoutMode.AUTO_SUBJECT
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -307,7 +319,7 @@ fun StudioCutoutsPanel(
             if (cutout.enabled) {
                 Spacer(modifier = Modifier.width(6.dp))
                 StudioBorderlessButton(
-                    text = "Reset",
+                    text = "Off",
                     leadingIcon = AppIcons.Reset,
                     onClick = { onUpdateCutout(ClipCutoutSpec()) },
                     hapticsEnabled = hapticsEnabled,
@@ -316,50 +328,211 @@ fun StudioCutoutsPanel(
             }
         }
 
-        val selectableModes = remember {
-            CutoutMode.entries.filter { it != CutoutMode.NONE }
-        }
+        // ONLY 2 clean options: Auto (instant AI subject cutout) & Manual (+/- brush draw with tracking)
+        val simpleModes = remember { listOf(CutoutMode.AUTO_SUBJECT, CutoutMode.MANUAL_BRUSH) }
         StudioExpressiveButtonGroup(
-            items = selectableModes,
-            selectedItem = if (cutout.mode == CutoutMode.NONE) CutoutMode.AUTO_SUBJECT else cutout.mode,
-            labelFor = { it.label },
+            items = simpleModes,
+            selectedItem = activeSimpleMode,
+            labelFor = { mode ->
+                when (mode) {
+                    CutoutMode.MANUAL_BRUSH -> "Manual (+/-)"
+                    else -> "Auto"
+                }
+            },
             onSelect = { mode ->
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
                 onUpdateCutout(cutout.copy(enabled = true, mode = mode))
             },
             hapticsEnabled = hapticsEnabled,
             testTagPrefix = "cutouts_mode"
         )
 
-        StudioSlider(
-            label = "Sensitivity",
-            valueText = "${(cutout.sensitivity * 100f).roundToInt()}%",
-            value = cutout.sensitivity.coerceIn(0.1f, 1f),
-            onValueChange = { sens ->
-                onUpdateCutout(cutout.copy(enabled = true, sensitivity = sens))
-            },
-            valueRange = 0.1f..1f,
-            compact = true,
-            hapticsEnabled = hapticsEnabled,
-            testTag = "cutouts_sensitivity_slider"
-        )
+        if (activeSimpleMode == CutoutMode.MANUAL_BRUSH) {
+            // Manual +/- Gesture Brush Controls
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("cutout_manual_controls_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // + Add to Subject brush
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onManualBrushIsAddChange(true)
+                                if (!cutout.enabled || cutout.mode != CutoutMode.MANUAL_BRUSH) {
+                                    onUpdateCutout(cutout.copy(enabled = true, mode = CutoutMode.MANUAL_BRUSH))
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (manualBrushIsAdd) Color(0xFF10B981).copy(alpha = 0.22f)
+                            else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                width = if (manualBrushIsAdd) 1.4.dp else 0.8.dp,
+                                color = if (manualBrushIsAdd) Color(0xFF34D399)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("cutout_manual_brush_add")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "+  Add",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (manualBrushIsAdd) Color(0xFF6EE7B7)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
 
-        StudioSlider(
-            label = "Edge Feather",
-            valueText = "${(cutout.feather * 100f).roundToInt()}%",
-            value = cutout.feather.coerceIn(0f, 1f),
-            onValueChange = { feather ->
-                onUpdateCutout(cutout.copy(enabled = true, feather = feather))
-            },
-            valueRange = 0f..1f,
-            compact = true,
-            hapticsEnabled = hapticsEnabled,
-            testTag = "cutouts_feather_slider"
-        )
+                        // - Remove from Subject brush
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onManualBrushIsAddChange(false)
+                                if (!cutout.enabled || cutout.mode != CutoutMode.MANUAL_BRUSH) {
+                                    onUpdateCutout(cutout.copy(enabled = true, mode = CutoutMode.MANUAL_BRUSH))
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (!manualBrushIsAdd) Color(0xFFEF4444).copy(alpha = 0.22f)
+                            else MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(
+                                width = if (!manualBrushIsAdd) 1.4.dp else 0.8.dp,
+                                color = if (!manualBrushIsAdd) Color(0xFFF87171)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("cutout_manual_brush_remove")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "−  Remove",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (!manualBrushIsAdd) Color(0xFFFCA5A5)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (manualBrushIsAdd) {
+                            "Draw on the video to add subject areas — tracks automatically during playback."
+                        } else {
+                            "Draw on the video to erase background areas — tracks automatically during playback."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    StudioSlider(
+                        label = "Brush Size",
+                        valueText = "${(manualBrushRadiusNorm * 1000f).roundToInt()}",
+                        value = manualBrushRadiusNorm.coerceIn(0.025f, 0.16f),
+                        onValueChange = { onManualBrushRadiusChange(it) },
+                        valueRange = 0.025f..0.16f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "cutout_manual_brush_size_slider"
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StudioSettingSwitchRow(
+                            title = "Auto-Track Subject",
+                            checked = cutout.trackSubjectMotion,
+                            onCheckedChange = { track ->
+                                onUpdateCutout(cutout.copy(enabled = true, mode = CutoutMode.MANUAL_BRUSH, trackSubjectMotion = track))
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            modifier = Modifier.weight(1f),
+                            testTag = "cutout_manual_track_switch"
+                        )
+                        if (cutout.manualStrokes.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                StudioBorderlessButton(
+                                    text = "Undo",
+                                    onClick = onUndoManualStroke,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "cutout_manual_undo_btn"
+                                )
+                                StudioBorderlessButton(
+                                    text = "Clear (${cutout.manualStrokes.size})",
+                                    onClick = onClearManualStrokes,
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "cutout_manual_clear_btn"
+                                )
+                            }
+                        }
+                    }
+
+                    StudioSettingSwitchRow(
+                        title = "Start from Auto Cutout",
+                        checked = cutout.baseOnAutoMask,
+                        onCheckedChange = { useAuto ->
+                            onUpdateCutout(cutout.copy(enabled = true, mode = CutoutMode.MANUAL_BRUSH, baseOnAutoMask = useAuto))
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "cutout_manual_auto_base_switch"
+                    )
+                }
+            }
+        } else {
+            // Simple Auto mode: just clean edge softness
+            StudioSlider(
+                label = "Edge Softness",
+                valueText = "${(cutout.feather * 100f).roundToInt()}%",
+                value = cutout.feather.coerceIn(0f, 0.6f),
+                onValueChange = { feather ->
+                    onUpdateCutout(cutout.copy(enabled = true, mode = CutoutMode.AUTO_SUBJECT, feather = feather))
+                },
+                valueRange = 0f..0.6f,
+                compact = true,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "cutouts_feather_slider"
+            )
+        }
 
         KimoColorPaletteRow(
             selectedHex = cutout.backgroundColorHex,
             onSelectHex = { hex ->
-                onUpdateCutout(cutout.copy(enabled = true, backgroundColorHex = hex))
+                onUpdateCutout(cutout.copy(enabled = true, mode = activeSimpleMode, backgroundColorHex = hex))
             },
             allowNone = true,
             onClearNone = {

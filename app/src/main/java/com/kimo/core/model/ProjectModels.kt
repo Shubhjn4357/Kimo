@@ -756,19 +756,38 @@ data class ProjectLinkSpec(
 @Serializable
 enum class CutoutMode(val label: String) {
     NONE("Off"),
-    AUTO_SUBJECT("Subject"),
+    AUTO_SUBJECT("Auto"),
+    MANUAL_BRUSH("Manual"),
     CHROMA_GREEN("Green Key"),
     CHROMA_BLUE("Blue Key"),
     LUMA_DARK("Dark Key")
 }
 
 @Serializable
+data class CutoutBrushPoint(
+    val x: Float,
+    val y: Float
+)
+
+@Serializable
+data class CutoutBrushStroke(
+    val id: String = "",
+    val isAdd: Boolean = true,
+    val radiusNorm: Float = 0.065f,
+    val points: List<CutoutBrushPoint> = emptyList(),
+    val timestampUs: Long = 0L
+)
+
+@Serializable
 data class ClipCutoutSpec(
     val enabled: Boolean = false,
     val mode: CutoutMode = CutoutMode.NONE,
     val sensitivity: Float = 0.45f,
-    val feather: Float = 0.25f,
-    val backgroundColorHex: Long? = null
+    val feather: Float = 0.22f,
+    val backgroundColorHex: Long? = null,
+    val manualStrokes: List<CutoutBrushStroke> = emptyList(),
+    val trackSubjectMotion: Boolean = true,
+    val baseOnAutoMask: Boolean = true
 )
 
 @Serializable

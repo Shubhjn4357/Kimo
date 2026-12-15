@@ -720,7 +720,12 @@ internal fun StudioMainWorkspacePane(
     onMoveBeatMarker: ((String, String, Int, Long) -> Unit)? = null,
     simpleStudioMode: Boolean = false,
     isScreenDemoFocusPickMode: Boolean = false,
-    onScreenDemoCanvasTap: ((Float, Float) -> Unit)? = null
+    onScreenDemoCanvasTap: ((Float, Float) -> Unit)? = null,
+    isManualCutoutBrushMode: Boolean = false,
+    cutoutBrushIsAdd: Boolean = true,
+    cutoutBrushRadiusNorm: Float = 0.065f,
+    onCommitManualCutoutStroke: ((com.kimo.core.model.CutoutBrushStroke) -> Unit)? = null,
+    onCutoutBrushIsAddChange: ((Boolean) -> Unit)? = null
 ) {
     val isTimelineHidden = timelineHeightFraction <= 0.01f
     val timelineWeight = timelineHeightFraction.coerceIn(0.14f, TIMELINE_MAX_FRACTION)
@@ -872,6 +877,11 @@ internal fun StudioMainWorkspacePane(
                 onUpdateSubtitleStyle = onUpdateSubtitleStyle,
                 isScreenDemoFocusPickMode = isScreenDemoFocusPickMode && activeTool == StudioToolOption.SCREEN_DEMO,
                 onScreenDemoCanvasTap = onScreenDemoCanvasTap,
+                isManualCutoutBrushMode = isManualCutoutBrushMode,
+                cutoutBrushIsAdd = cutoutBrushIsAdd,
+                cutoutBrushRadiusNorm = cutoutBrushRadiusNorm,
+                onCommitManualCutoutStroke = onCommitManualCutoutStroke,
+                onCutoutBrushIsAddChange = onCutoutBrushIsAddChange,
                 modifier = canvasModifier
             )
         }

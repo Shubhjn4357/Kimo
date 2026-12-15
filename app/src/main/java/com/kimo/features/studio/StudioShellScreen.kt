@@ -657,7 +657,27 @@ private fun StudioShellReadyBody(
                         playback.onPausePlayback()
                         timelineActions.onPickScreenDemoFocusAtPlayhead(playback.playheadUs, nx, ny)
                         ui.isScreenDemoFocusPickMode = false
-                    }
+                    },
+                    isManualCutoutBrushMode = ui.activeTool == StudioToolOption.CUTOUTS &&
+                        playback.effectiveVisualClip?.cutout?.enabled == true &&
+                        playback.effectiveVisualClip?.cutout?.mode == com.kimo.core.model.CutoutMode.MANUAL_BRUSH,
+                    cutoutBrushIsAdd = ui.cutoutBrushIsAdd,
+                    cutoutBrushRadiusNorm = ui.cutoutBrushRadiusNorm,
+                    onCommitManualCutoutStroke = { stroke ->
+                        val currentCutout = playback.effectiveVisualClip?.cutout
+                            ?: com.kimo.core.model.ClipCutoutSpec(
+                                enabled = true,
+                                mode = com.kimo.core.model.CutoutMode.MANUAL_BRUSH
+                            )
+                        timelineActions.onUpdateClipCutout(
+                            currentCutout.copy(
+                                enabled = true,
+                                mode = com.kimo.core.model.CutoutMode.MANUAL_BRUSH,
+                                manualStrokes = currentCutout.manualStrokes + stroke
+                            )
+                        )
+                    },
+                    onCutoutBrushIsAddChange = { isAdd -> ui.cutoutBrushIsAdd = isAdd }
                 )
             }
         }
@@ -809,6 +829,10 @@ private fun BoxScope.StudioFloatingToolHost(
             doodleAnimationSpeed = ui.doodleAnimationSpeed,
             doodleLoopAnimation = ui.doodleLoopAnimation,
             doodleEditClipId = ui.doodleEditClipId,
+            cutoutBrushIsAdd = ui.cutoutBrushIsAdd,
+            cutoutBrushRadiusNorm = ui.cutoutBrushRadiusNorm,
+            onCutoutBrushIsAddChange = { ui.cutoutBrushIsAdd = it },
+            onCutoutBrushRadiusChange = { ui.cutoutBrushRadiusNorm = it },
             onPausePlayback = playback.onPausePlayback,
             onSeekToUs = { targetUs -> playback.onSeekToUs(targetUs, true) },
             onStartPreviewClipPlayback = playback.onStartPreviewClipPlayback,
