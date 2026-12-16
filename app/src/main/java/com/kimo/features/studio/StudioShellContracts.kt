@@ -266,6 +266,8 @@ data class StudioTimelineActions(
     val onCopySelectedClipAttributes: () -> Unit = {},
     val onPasteClipAttributes: (Set<ClipAttributeCategory>, Boolean) -> Unit = { _, _ -> },
     val onTrackOverlayTarget: (TrackingReticleDraft) -> Unit = {},
+    val onAutoDetectTrackingBox: (com.kimo.core.model.TrackingTargetType, Long, (com.kimo.domain.analysis.NormalizedRect) -> Unit) -> Unit = { _, _, _ -> },
+    val onTrackTargetFromTool: (TrackingReticleDraft, Long) -> Unit = { _, _ -> },
     val onUpdateMotionTrackSmoothness: (Float) -> Unit = {},
     val onClearClipMotionTrack: () -> Unit = {},
     val onRunAutoReframeOnClip: (com.kimo.core.model.AutoReframePacing) -> Unit = {},

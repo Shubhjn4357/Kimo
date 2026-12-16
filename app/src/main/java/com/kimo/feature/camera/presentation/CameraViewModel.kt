@@ -185,6 +185,13 @@ class CameraViewModel(
 
     init {
         observePersistedData()
+        viewModelScope.launch {
+            cameraController.trackedFaces.collect { boxes ->
+                _uiState.update { cur ->
+                    if (cur.trackedTargets == boxes) cur else cur.copy(trackedTargets = boxes)
+                }
+            }
+        }
     }
 
     private fun ensureLocationStampObserverStarted() {
@@ -1628,6 +1635,53 @@ class CameraViewModel(
         }
     }
 
+    fun toggleFaceTracking() {
+        _uiState.update { cur ->
+            val next = !cur.faceTrackingEnabled
+            cur.copy(
+                faceTrackingEnabled = next,
+                statusBanner = if (next) "Face Tracking On" else "Face Tracking Off"
+            )
+        }
+    }
+
+    fun toggleWideAngleMode() {
+        val state = _uiState.value
+        val caps = state.capabilities
+        val turningOn = !state.isWideAngleMode
+        if (turningOn) {
+            val wideTarget = if (caps.minZoomRatio < 0.92f) {
+                minOf(caps.minZoomRatio, 0.5f).coerceAtLeast(caps.minZoomRatio)
+            } else {
+                caps.minZoomRatio
+            }
+            val wideLabel = String.format(java.util.Locale.US, "%.1f×", wideTarget)
+            _uiState.update { cur ->
+                cur.copy(
+                    isWideAngleMode = true,
+                    preWideAngleZoomSnapshot = cur.zoomRatio,
+                    statusBanner = if (caps.hasUltraWideLens || caps.minZoomRatio < 0.92f) {
+                        "Wide Angle · $wideLabel"
+                    } else {
+                        "Wide Angle Mode"
+                    }
+                )
+            }
+            animateZoomTo(wideTarget)
+        } else {
+            val restoreZoom = (state.preWideAngleZoomSnapshot ?: 1.0f)
+                .coerceIn(caps.minZoomRatio.coerceAtLeast(1.0f), caps.maxZoomRatio)
+            _uiState.update { cur ->
+                cur.copy(
+                    isWideAngleMode = false,
+                    preWideAngleZoomSnapshot = null,
+                    statusBanner = "Wide Angle Off"
+                )
+            }
+            animateZoomTo(restoreZoom)
+        }
+    }
+
     private fun dispatchZoomImmediate(ratio: Float, playTick: Boolean) {
         val caps = _uiState.value.capabilities
         val clamped = ratio.coerceIn(caps.minZoomRatio, caps.maxZoomRatio)
@@ -1642,8 +1696,20 @@ class CameraViewModel(
             lastZoomTickStep = (clamped * 10f).roundToInt()
         }
         cameraController.setZoomRatio(clamped)
-        if (kotlin.math.abs(_uiState.value.zoomRatio - clamped) > 0.003f) {
-            _uiState.update { it.copy(zoomRatio = clamped) }
+        _uiState.update { cur ->
+            val wideSynced = if (caps.minZoomRatio < 0.92f) {
+                clamped < 0.85f
+            } else {
+                cur.isWideAngleMode && clamped <= caps.minZoomRatio + 0.08f
+            }
+            if (kotlin.math.abs(cur.zoomRatio - clamped) > 0.003f || cur.isWideAngleMode != wideSynced) {
+                cur.copy(
+                    zoomRatio = clamped,
+                    isWideAngleMode = wideSynced
+                )
+            } else {
+                cur
+            }
         }
     }
 
@@ -1651,9 +1717,20 @@ class CameraViewModel(
         // Ignore echo callbacks during user-driven gestures/animations to prevent redundant recompositions & double ticks
         val now = android.os.SystemClock.uptimeMillis()
         if (zoomAnimJob?.isActive == true || (now - lastUserZoomDispatchMs) < 160L) return
+        val caps = _uiState.value.capabilities
         if (kotlin.math.abs(_uiState.value.zoomRatio - ratio) > 0.008f) {
             lastZoomTickStep = (ratio * 10f).roundToInt()
-            _uiState.update { it.copy(zoomRatio = ratio) }
+            _uiState.update { cur ->
+                val wideSynced = if (caps.minZoomRatio < 0.92f) {
+                    ratio < 0.85f
+                } else {
+                    cur.isWideAngleMode && ratio <= caps.minZoomRatio + 0.08f
+                }
+                cur.copy(
+                    zoomRatio = ratio,
+                    isWideAngleMode = wideSynced
+                )
+            }
         }
     }
 

@@ -879,6 +879,18 @@ enum class TrackingMode(val label: String) {
 }
 
 @Serializable
+enum class TrackingTargetType(val label: String) {
+    FACE("Face"),
+    SUBJECT("Subject")
+}
+
+@Serializable
+enum class TrackingSelectionMode(val label: String) {
+    AUTO("Auto"),
+    MANUAL("Manual")
+}
+
+@Serializable
 enum class AutoReframePacing(
     val label: String,
     val smoothingAlpha: Float,
@@ -899,7 +911,9 @@ data class MotionTrackBinding(
     val targetBoxBottom: Float = 0.62f,
     val smoothness: Float = 0.55f,
     val pinPosition: Boolean = true,
-    val pinScale: Boolean = true
+    val pinScale: Boolean = true,
+    val targetType: TrackingTargetType = TrackingTargetType.FACE,
+    val selectionMode: TrackingSelectionMode = TrackingSelectionMode.MANUAL
 )
 
 @Serializable

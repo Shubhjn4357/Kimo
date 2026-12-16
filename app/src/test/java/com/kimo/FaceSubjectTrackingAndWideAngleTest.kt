@@ -1,0 +1,237 @@
+package com.kimo
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import com.kimo.core.model.EditorClip
+import com.kimo.core.model.KeyframeProperty
+import com.kimo.core.model.TrackType
+import com.kimo.core.model.TrackingMode
+import com.kimo.core.model.TrackingSelectionMode
+import com.kimo.core.model.TrackingTargetType
+import com.kimo.core.model.TransformSpec
+import com.kimo.core.motion.MotionTrackerEngine
+import com.kimo.core.motion.TrackSamplePoint
+import com.kimo.feature.camera.domain.model.CameraCaptureMode
+import com.kimo.feature.camera.domain.model.CameraFlashMode
+import com.kimo.feature.camera.domain.model.CameraQualityConfig
+import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.CameraTrackedTargetBox
+import com.kimo.feature.camera.domain.model.CameraUiState
+import com.kimo.feature.camera.domain.model.TimerCountdownMode
+import com.kimo.feature.camera.presentation.components.CameraFaceTrackingOverlay
+import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
+import com.kimo.features.studio.StudioContextualTools
+import com.kimo.features.studio.StudioDockHierarchy
+import com.kimo.features.studio.StudioGlobalHub
+import com.kimo.features.studio.StudioToolOption
+import com.kimo.features.studio.StudioTrackingPanel
+import com.kimo.features.studio.TrackingReticleDraft
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class FaceSubjectTrackingAndWideAngleTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `tracking tool is exposed across video overlay text global and effects hub`() {
+        val globalTools = StudioContextualTools.resolveTools(null, forceGlobalTools = false, simpleMode = false)
+        val videoTools = StudioContextualTools.resolveTools(TrackType.VIDEO, forceGlobalTools = false, simpleMode = false)
+        val overlayTools = StudioContextualTools.resolveTools(TrackType.OVERLAY, forceGlobalTools = false, simpleMode = false)
+        val textTools = StudioContextualTools.resolveTools(TrackType.TEXT, forceGlobalTools = false, simpleMode = true)
+
+        assertTrue(StudioToolOption.TRACKING in globalTools)
+        assertTrue(StudioToolOption.TRACKING in videoTools)
+        assertTrue(StudioToolOption.TRACKING in overlayTools)
+        assertTrue(StudioToolOption.TRACKING in textTools)
+        assertTrue(StudioToolOption.TRACKING in StudioGlobalHub.EFFECTS.tools)
+        assertTrue(StudioToolOption.TRACKING in StudioDockHierarchy.resolvePrimaryClipTools(TrackType.VIDEO))
+
+        assertEquals(StudioToolOption.TRANSFORM, overlayTools.first())
+        assertEquals(StudioToolOption.EDIT_TEXT, textTools.first())
+    }
+
+    @Test
+    fun `bakeVideoFollowTrackingKeyframes centers moving face and subject`() {
+        val points = listOf(
+            TrackSamplePoint(0L, 0.25f, 0.30f, 0.18f, 0.22f),
+            TrackSamplePoint(500_000L, 0.50f, 0.44f, 0.16f, 0.20f),
+            TrackSamplePoint(1_000_000L, 0.72f, 0.58f, 0.14f, 0.18f)
+        )
+
+        val faceKfs = MotionTrackerEngine.bakeVideoFollowTrackingKeyframes(
+            points = points,
+            initialTransform = TransformSpec(),
+            targetType = TrackingTargetType.FACE,
+            pinPosition = true,
+            pinScale = true
+        )
+        val subjectKfs = MotionTrackerEngine.bakeVideoFollowTrackingKeyframes(
+            points = points,
+            initialTransform = TransformSpec(),
+            targetType = TrackingTargetType.SUBJECT,
+            pinPosition = true,
+            pinScale = false
+        )
+
+        val faceTx = faceKfs.filter { it.property == KeyframeProperty.TRANSLATE_X }
+        val faceScale = faceKfs.filter { it.property == KeyframeProperty.SCALE }
+        assertEquals(3, faceTx.size)
+        assertTrue("Expected positive shift when face starts left of center", faceTx.first().value > 0.1f)
+        assertTrue("Expected negative shift when face moves right of center", faceTx.last().value < -0.1f)
+        assertTrue(faceScale.isNotEmpty())
+        assertTrue("Expected dynamic scale adaptation when pinScale is enabled", faceScale.last().value > faceScale.first().value)
+
+        val subjectScale = subjectKfs.filter { it.property == KeyframeProperty.SCALE }
+        assertTrue(subjectKfs.any { it.property == KeyframeProperty.TRANSLATE_Y })
+        assertTrue(subjectScale.all { kotlin.math.abs(it.value - subjectScale.first().value) < 0.001f })
+    }
+
+    @Test
+    fun `studioTrackingPanel switches face subject and auto manual modes`() {
+        var draftState by mutableStateOf(
+            TrackingReticleDraft(
+                targetType = TrackingTargetType.FACE,
+                selectionMode = TrackingSelectionMode.AUTO
+            )
+        )
+        var rescanCount = 0
+        var startedDraft: TrackingReticleDraft? = null
+
+        val sampleClip = EditorClip(
+            id = "clip_v1",
+            assetId = "asset_v1",
+            label = "Main Video",
+            timelineStartUs = 0L,
+            sourceStartUs = 0L,
+            sourceEndUs = 3_000_000L
+        )
+
+        composeRule.setContent {
+            MaterialTheme {
+                StudioTrackingPanel(
+                    effectiveVisualClip = sampleClip,
+                    selectedTrackType = TrackType.VIDEO,
+                    draft = draftState,
+                    isTrackingReticleOpen = true,
+                    trackingProgress = null,
+                    hapticsEnabled = false,
+                    onDraftChange = { draftState = it },
+                    onToggleReticle = {},
+                    onAutoRescan = { rescanCount++ },
+                    onStartTrack = { startedDraft = it },
+                    onUpdateTrackSmoothness = {},
+                    onClearTrack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("studio_tracking_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("tracking_auto_start_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("tracking_auto_rescan_button").performClick()
+        assertEquals(1, rescanCount)
+
+        composeRule.onNodeWithTag("tracking_target_subject").performClick()
+        assertEquals(TrackingTargetType.SUBJECT, draftState.targetType)
+        assertEquals(TrackingMode.PATCH_2D, draftState.mode)
+
+        composeRule.onNodeWithTag("tracking_mode_manual").performClick()
+        assertEquals(TrackingSelectionMode.MANUAL, draftState.selectionMode)
+
+        composeRule.onNodeWithTag("tracking_manual_start_button").assertIsDisplayed().performClick()
+        assertEquals(TrackingTargetType.SUBJECT, startedDraft?.targetType)
+        assertEquals(TrackingSelectionMode.MANUAL, startedDraft?.selectionMode)
+    }
+
+    @Test
+    fun `cameraUiState defaults faceTracking on and tools window toggles wide angle and face track`() {
+        val defaults = CameraUiState()
+        assertTrue(defaults.faceTrackingEnabled)
+        assertFalse(defaults.isWideAngleMode)
+
+        var wideAngleToggled = 0
+        var faceTrackToggled = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                CameraToolsOptionWindow(
+                    visible = true,
+                    captureMode = CameraCaptureMode.VIDEO,
+                    flashMode = CameraFlashMode.OFF,
+                    quality = CameraQualityConfig(),
+                    timerMode = TimerCountdownMode.OFF,
+                    supportedResolutions = listOf(CameraResolution.FHD_1080P),
+                    supportedFps = listOf(30),
+                    supportsHdr = false,
+                    hapticsEnabled = false,
+                    onCycleFlash = {},
+                    onToggleHorizontalLock = {},
+                    onCycleTimer = {},
+                    onCycleResolution = {},
+                    onCycleFps = {},
+                    onToggleGrid = {},
+                    onToggleLevel = {},
+                    onToggleHdr = {},
+                    onToggleAudio = {},
+                    onOpenFullSettings = {},
+                    onDismiss = {},
+                    isWideAngleMode = true,
+                    faceTrackingEnabled = true,
+                    onToggleWideAngleMode = { wideAngleToggled++ },
+                    onToggleFaceTracking = { faceTrackToggled++ }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("camera_tools_opt_wide_angle").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("camera_tools_opt_face_track").assertIsDisplayed().performClick()
+        assertEquals(1, wideAngleToggled)
+        assertEquals(1, faceTrackToggled)
+    }
+
+    @Test
+    fun `cameraFaceTrackingOverlay renders default bounding box for detected faces`() {
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(300.dp, 500.dp)) {
+                    CameraFaceTrackingOverlay(
+                        targets = listOf(
+                            CameraTrackedTargetBox(
+                                id = "face_0",
+                                left = 0.25f,
+                                top = 0.20f,
+                                right = 0.72f,
+                                bottom = 0.58f,
+                                confidence = 0.96f,
+                                isFace = true
+                            )
+                        )
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("camera_face_tracking_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_face_tracking_box_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_face_tracking_label").assertIsDisplayed()
+    }
+}

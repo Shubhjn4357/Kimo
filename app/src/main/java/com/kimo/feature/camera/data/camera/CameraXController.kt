@@ -60,6 +60,7 @@ import com.kimo.feature.camera.domain.model.CameraFlashMode
 import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
+import com.kimo.feature.camera.domain.model.CameraTrackedTargetBox
 import com.kimo.feature.camera.domain.model.ManualProConfig
 import com.kimo.feature.camera.sensors.HorizonGyroBuffer
 import java.io.File
@@ -228,8 +229,14 @@ class CameraXController(
     private val _dslrTelemetry = MutableStateFlow(HardwareDslrTelemetry())
     val dslrTelemetry: StateFlow<HardwareDslrTelemetry> = _dslrTelemetry.asStateFlow()
 
+    private val _trackedFaces = MutableStateFlow<List<CameraTrackedTargetBox>>(emptyList())
+    val trackedFaces: StateFlow<List<CameraTrackedTargetBox>> = _trackedFaces.asStateFlow()
+
     @Volatile
     private var lastTelemetryEmitMs: Long = 0L
+
+    @Volatile
+    private var lastTrackedFacesEmitMs: Long = 0L
 
     @Volatile
     private var smoothedFaceX: Float = 0.5f
@@ -1319,53 +1326,74 @@ class CameraXController(
                         val now = SystemClock.uptimeMillis()
                         // 1. Hardware Face Detection -> lock-free 60fps OpenGL portrait anchor sync
                         val faces = result.get(CaptureResult.STATISTICS_FACES)
-                        val primaryFace = faces?.maxByOrNull { f ->
-                            val b = f.bounds
-                            b.width().toLong() * b.height().toLong()
-                        }
-                        if (primaryFace != null && activeArray != null && activeArray.width() > 0 && activeArray.height() > 0) {
-                            val b = primaryFace.bounds
-                            val sx = ((b.exactCenterX() - activeArray.left) / activeArray.width().toFloat()).coerceIn(0.05f, 0.95f)
-                            val sy = ((b.exactCenterY() - activeArray.top) / activeArray.height().toFloat()).coerceIn(0.05f, 0.95f)
-                            val sw = (b.width().toFloat() / activeArray.width().toFloat()).coerceIn(0.08f, 0.72f)
-                            val sh = (b.height().toFloat() / activeArray.height().toFloat()).coerceIn(0.08f, 0.72f)
-
-                            // Map sensor normalized coordinates to Portrait display (x: left->right, y: top->bottom)
-                            val dispXRaw: Float
-                            val dispYTopDown: Float
-                            val dispW: Float
-                            val dispH: Float
-                            when (sensorOrientation) {
-                                90 -> {
-                                    dispXRaw = 1f - sy
-                                    dispYTopDown = sx
-                                    dispW = sh
-                                    dispH = sw
-                                }
-                                270 -> {
-                                    dispXRaw = sy
-                                    dispYTopDown = 1f - sx
-                                    dispW = sh
-                                    dispH = sw
-                                }
-                                180 -> {
-                                    dispXRaw = 1f - sx
-                                    dispYTopDown = 1f - sy
-                                    dispW = sw
-                                    dispH = sh
-                                }
-                                else -> {
-                                    dispXRaw = sx
-                                    dispYTopDown = sy
-                                    dispW = sw
-                                    dispH = sh
-                                }
+                        val refRegion = result.get(CaptureResult.SCALER_CROP_REGION)?.takeIf {
+                            it.width() > 0 && it.height() > 0
+                        } ?: activeArray
+                        val sortedFaces = faces
+                            ?.sortedByDescending { f ->
+                                val b = f.bounds
+                                b.width().toLong() * b.height().toLong()
                             }
-                            val glX = (if (isFront) 1f - dispXRaw else dispXRaw).coerceIn(0.08f, 0.92f)
-                            // OpenGL quad UV Y is bottom-up (0 = bottom, 1 = top)
-                            val glY = (1f - dispYTopDown).coerceIn(0.12f, 0.92f)
-                            val glRx = (dispW * 0.56f).coerceIn(0.09f, 0.34f)
-                            val glRy = (dispH * 0.56f).coerceIn(0.11f, 0.36f)
+                            ?.take(3)
+                            .orEmpty()
+                        val primaryFace = sortedFaces.firstOrNull()
+                        if (primaryFace != null && refRegion != null && refRegion.width() > 0 && refRegion.height() > 0) {
+                            fun mapFaceToDisplayNorm(
+                                b: android.graphics.Rect
+                            ): Pair<android.graphics.RectF, FloatArray> {
+                                val sx = ((b.exactCenterX() - refRegion.left) / refRegion.width().toFloat()).coerceIn(0.03f, 0.97f)
+                                val sy = ((b.exactCenterY() - refRegion.top) / refRegion.height().toFloat()).coerceIn(0.03f, 0.97f)
+                                val sw = (b.width().toFloat() / refRegion.width().toFloat()).coerceIn(0.06f, 0.80f)
+                                val sh = (b.height().toFloat() / refRegion.height().toFloat()).coerceIn(0.06f, 0.80f)
+                                val dispXRaw: Float
+                                val dispYTopDown: Float
+                                val dispW: Float
+                                val dispH: Float
+                                when (sensorOrientation) {
+                                    90 -> {
+                                        dispXRaw = 1f - sy
+                                        dispYTopDown = sx
+                                        dispW = sh
+                                        dispH = sw
+                                    }
+                                    270 -> {
+                                        dispXRaw = sy
+                                        dispYTopDown = 1f - sx
+                                        dispW = sh
+                                        dispH = sw
+                                    }
+                                    180 -> {
+                                        dispXRaw = 1f - sx
+                                        dispYTopDown = 1f - sy
+                                        dispW = sw
+                                        dispH = sh
+                                    }
+                                    else -> {
+                                        dispXRaw = sx
+                                        dispYTopDown = sy
+                                        dispW = sw
+                                        dispH = sh
+                                    }
+                                }
+                                val cx = (if (isFront) 1f - dispXRaw else dispXRaw).coerceIn(0.05f, 0.95f)
+                                val cy = dispYTopDown.coerceIn(0.05f, 0.95f)
+                                val hw = (dispW * 0.56f).coerceIn(0.06f, 0.38f)
+                                val hh = (dispH * 0.58f).coerceIn(0.07f, 0.40f)
+                                val rect = android.graphics.RectF(
+                                    (cx - hw).coerceIn(0.02f, 0.92f),
+                                    (cy - hh).coerceIn(0.02f, 0.92f),
+                                    (cx + hw).coerceIn(0.08f, 0.98f),
+                                    (cy + hh).coerceIn(0.08f, 0.98f)
+                                )
+                                return rect to floatArrayOf(cx, 1f - cy, dispW, dispH)
+                            }
+
+                            val mappedPrimary = mapFaceToDisplayNorm(primaryFace.bounds)
+                            val primaryVec = mappedPrimary.second
+                            val glX = primaryVec[0].coerceIn(0.08f, 0.92f)
+                            val glY = primaryVec[1].coerceIn(0.12f, 0.92f)
+                            val glRx = (primaryVec[2] * 0.56f).coerceIn(0.09f, 0.34f)
+                            val glRy = (primaryVec[3] * 0.56f).coerceIn(0.11f, 0.36f)
 
                             val smoothAlpha = if (now - lastFaceSeenMs > 500L) 0.55f else 0.24f
                             smoothedFaceX += (glX - smoothedFaceX) * smoothAlpha
@@ -1380,6 +1408,23 @@ class CameraXController(
                                 radiusX = smoothedFaceRx,
                                 radiusY = smoothedFaceRy
                             )
+                            if (now - lastTrackedFacesEmitMs >= 32L) {
+                                lastTrackedFacesEmitMs = now
+                                _trackedFaces.value = sortedFaces.mapIndexed { idx, face ->
+                                    val (rect, _) = if (idx == 0) mappedPrimary else mapFaceToDisplayNorm(face.bounds)
+                                    val rawId = face.id.takeIf { it >= 0 }?.toString() ?: "slot_$idx"
+                                    CameraTrackedTargetBox(
+                                        id = "face_$rawId",
+                                        left = rect.left,
+                                        top = rect.top,
+                                        right = rect.right,
+                                        bottom = rect.bottom,
+                                        label = if (idx == 0) "FACE" else "FACE ${idx + 1}",
+                                        isFace = true,
+                                        confidence = (face.score.coerceIn(0, 100) / 100f).takeIf { it > 0f } ?: 1f
+                                    )
+                                }
+                            }
                         } else if (now - lastFaceSeenMs > 750L) {
                             liveGlProcessor.updateHardwarePortraitFace(
                                 hasFace = false,
@@ -1388,6 +1433,9 @@ class CameraXController(
                                 radiusX = 0.16f,
                                 radiusY = 0.20f
                             )
+                            if (_trackedFaces.value.isNotEmpty()) {
+                                _trackedFaces.value = emptyList()
+                            }
                         }
 
                         // 2. Live physical focus/aperture depth modulation for GPU optical bokeh + throttled DSLR telemetry
@@ -2697,6 +2745,7 @@ class CameraXController(
         videoCapture = null
         imageCapture = null
         lastBindSignature = null
+        _trackedFaces.value = emptyList()
     }
 
     fun shutdown() {

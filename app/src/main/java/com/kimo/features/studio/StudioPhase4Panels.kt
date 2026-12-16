@@ -26,6 +26,9 @@ import com.kimo.core.model.PrivacyBlurRegion
 import com.kimo.core.model.PrivacyBlurShape
 import com.kimo.core.model.PrivacyBlurStyle
 import com.kimo.core.model.TrackType
+import com.kimo.core.model.TrackingMode
+import com.kimo.core.model.TrackingSelectionMode
+import com.kimo.core.model.TrackingTargetType
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.components.EditsCustomActionPill
 import com.kimo.design.components.EditsCustomChip
@@ -128,6 +131,262 @@ fun StudioMotionTrackingCard(
                 onValueChange = onUpdateTrackSmoothness,
                 hapticsEnabled = hapticsEnabled,
                 testTag = "motion_track_smoothness_slider"
+            )
+        }
+    }
+}
+
+/**
+ * Dedicated Face & Subject Tracking panel with selectable Face / Subject target type and
+ * Auto / Manual tracking workflows for both Video follow-cam and Text/Overlay pinning.
+ */
+@Composable
+fun StudioTrackingPanel(
+    effectiveVisualClip: EditorClip?,
+    selectedTrackType: TrackType?,
+    draft: TrackingReticleDraft,
+    isTrackingReticleOpen: Boolean,
+    trackingProgress: Float?,
+    hapticsEnabled: Boolean,
+    onDraftChange: (TrackingReticleDraft) -> Unit,
+    onToggleReticle: (Boolean) -> Unit,
+    onAutoRescan: () -> Unit,
+    onStartTrack: (TrackingReticleDraft) -> Unit,
+    onUpdateTrackSmoothness: (Float) -> Unit,
+    onClearTrack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val binding = effectiveVisualClip?.motionTrackBinding
+    val trackAccent = KimoDesign.colors.success
+    val isOverlayClip = effectiveVisualClip != null &&
+        selectedTrackType != TrackType.VIDEO &&
+        selectedTrackType?.isVisualTrack == true
+    val canTrack = effectiveVisualClip != null && trackingProgress == null
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("studio_tracking_panel")
+    ) {
+        EditsCustomSectionContainer(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isOverlayClip) "Pin Layer to Target" else "Face & Subject Tracking",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = when {
+                            trackingProgress != null -> "Tracking ${draft.targetType.label.lowercase()} ${(trackingProgress * 100f).roundToInt()}%…"
+                            binding != null -> "${binding.targetType.label} • ${binding.selectionMode.label} active"
+                            draft.selectionMode == TrackingSelectionMode.AUTO ->
+                                "Auto-detects ${draft.targetType.label.lowercase()} and locks smoothly across frames"
+                            else -> "Drag & pinch the green reticle on canvas to select your target"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (binding != null) trackAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (binding != null) {
+                    EditsCustomChip(
+                        label = "Clear",
+                        selected = false,
+                        onClick = onClearTrack,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "tracking_clear_button"
+                    )
+                }
+            }
+
+            // Target selector: Face vs Subject
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "Target",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TrackingTargetType.entries.forEach { target ->
+                    val selected = draft.targetType == target
+                    EditsCustomChip(
+                        label = target.label,
+                        selected = selected,
+                        onClick = {
+                            val nextMode = if (target == TrackingTargetType.FACE) {
+                                TrackingMode.FACE_LOCK
+                            } else {
+                                TrackingMode.PATCH_2D
+                            }
+                            onDraftChange(draft.copy(targetType = target, mode = nextMode))
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = if (target == TrackingTargetType.FACE) {
+                            "tracking_target_face"
+                        } else {
+                            "tracking_target_subject"
+                        }
+                    )
+                }
+            }
+
+            // Selection mode: Auto vs Manual
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "Mode",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TrackingSelectionMode.entries.forEach { selMode ->
+                    val selected = draft.selectionMode == selMode
+                    EditsCustomChip(
+                        label = selMode.label,
+                        selected = selected,
+                        onClick = {
+                            onDraftChange(draft.copy(selectionMode = selMode))
+                            onToggleReticle(true)
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = if (selMode == TrackingSelectionMode.AUTO) {
+                            "tracking_mode_auto"
+                        } else {
+                            "tracking_mode_manual"
+                        }
+                    )
+                }
+            }
+
+            // Primary action bar tailored to Auto vs Manual
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                if (draft.selectionMode == TrackingSelectionMode.AUTO) {
+                    EditsCustomActionPill(
+                        text = "Auto-Track ${draft.targetType.label}",
+                        leadingIcon = AppIcons.Sparkle,
+                        selected = true,
+                        enabled = canTrack,
+                        onClick = {
+                            KimoHaptics.performConfirm(view, hapticsEnabled)
+                            onStartTrack(draft)
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "tracking_auto_start_button"
+                    )
+                    EditsCustomChip(
+                        label = "Re-Scan",
+                        selected = false,
+                        enabled = canTrack,
+                        onClick = {
+                            onToggleReticle(true)
+                            onAutoRescan()
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "tracking_auto_rescan_button"
+                    )
+                } else {
+                    EditsCustomChip(
+                        label = if (isTrackingReticleOpen) "Box ON" else "Show Box",
+                        selected = isTrackingReticleOpen,
+                        enabled = canTrack,
+                        onClick = { onToggleReticle(!isTrackingReticleOpen) },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "tracking_manual_reticle_toggle"
+                    )
+                    EditsCustomActionPill(
+                        text = "Track Selected Box",
+                        leadingIcon = AppIcons.Sparkle,
+                        selected = true,
+                        enabled = canTrack,
+                        onClick = {
+                            KimoHaptics.performConfirm(view, hapticsEnabled)
+                            onStartTrack(draft)
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "tracking_manual_start_button"
+                    )
+                }
+            }
+
+            if (trackingProgress != null) {
+                LinearProgressIndicator(
+                    progress = { trackingProgress.coerceIn(0f, 1f) },
+                    color = trackAccent,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                )
+            }
+        }
+
+        // Behavior & smoothness fine-tuning
+        EditsCustomSectionContainer(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                EditsCustomChip(
+                    label = if (isOverlayClip) "Follow Position" else "Center Subject",
+                    selected = draft.pinPosition,
+                    onClick = { onDraftChange(draft.copy(pinPosition = !draft.pinPosition)) },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "tracking_pin_position_chip"
+                )
+                EditsCustomChip(
+                    label = if (isOverlayClip) "Match Scale" else "Dynamic Zoom",
+                    selected = draft.pinScale,
+                    onClick = { onDraftChange(draft.copy(pinScale = !draft.pinScale)) },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "tracking_pin_scale_chip"
+                )
+            }
+
+            val smoothValue = binding?.smoothness ?: draft.smoothness
+            EditsCustomSlider(
+                label = "Track Smooth",
+                value = smoothValue,
+                valueRange = 0f..1f,
+                valueText = "${(smoothValue * 100f).roundToInt()}%",
+                onValueChange = { next ->
+                    onDraftChange(draft.copy(smoothness = next))
+                    if (binding != null) {
+                        onUpdateTrackSmoothness(next)
+                    }
+                },
+                hapticsEnabled = hapticsEnabled,
+                testTag = "tracking_smoothness_slider"
             )
         }
     }

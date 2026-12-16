@@ -55,6 +55,8 @@ import com.kimo.core.model.PrivacyBlurRegion
 import com.kimo.core.model.PrivacyBlurShape
 import com.kimo.core.model.PrivacyBlurStyle
 import com.kimo.core.model.TrackingMode
+import com.kimo.core.model.TrackingSelectionMode
+import com.kimo.core.model.TrackingTargetType
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.tokens.KimoHaptics
 import kotlin.math.abs
@@ -69,7 +71,9 @@ data class TrackingReticleDraft(
     val mode: TrackingMode = TrackingMode.FACE_LOCK,
     val pinPosition: Boolean = true,
     val pinScale: Boolean = true,
-    val smoothness: Float = 0.55f
+    val smoothness: Float = 0.55f,
+    val targetType: TrackingTargetType = TrackingTargetType.FACE,
+    val selectionMode: TrackingSelectionMode = TrackingSelectionMode.AUTO
 ) {
     val centerX: Float get() = (left + right) * 0.5f
     val centerY: Float get() = (top + bottom) * 0.5f
@@ -289,8 +293,17 @@ fun StudioMotionTrackingReticleOverlay(
                 Surface(
                     onClick = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        val nextMode = if (draft.mode == TrackingMode.FACE_LOCK) TrackingMode.PATCH_2D else TrackingMode.FACE_LOCK
-                        onDraftChange(draft.copy(mode = nextMode))
+                        val nextTarget = if (draft.targetType == TrackingTargetType.FACE) {
+                            TrackingTargetType.SUBJECT
+                        } else {
+                            TrackingTargetType.FACE
+                        }
+                        val nextMode = if (nextTarget == TrackingTargetType.FACE) {
+                            TrackingMode.FACE_LOCK
+                        } else {
+                            TrackingMode.PATCH_2D
+                        }
+                        onDraftChange(draft.copy(targetType = nextTarget, mode = nextMode))
                     },
                     shape = CircleShape,
                     color = Color(0xDD141821),
@@ -300,7 +313,7 @@ fun StudioMotionTrackingReticleOverlay(
                         .testTag("tracking_reticle_mode_pill")
                 ) {
                     Text(
-                        text = draft.mode.label,
+                        text = "${draft.targetType.label} · ${draft.selectionMode.label}",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,

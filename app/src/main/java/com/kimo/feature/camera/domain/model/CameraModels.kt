@@ -916,6 +916,18 @@ fun evaluateThermalBatteryGuardrail(
     )
 }
 
+@androidx.compose.runtime.Immutable
+data class CameraTrackedTargetBox(
+    val id: String,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+    val label: String = "FACE",
+    val isFace: Boolean = true,
+    val confidence: Float = 1f
+)
+
 data class CameraUiState(
     val cameraPermissionGranted: Boolean = false,
     val cameraPermissionPermanentlyDenied: Boolean = false,
@@ -1012,7 +1024,11 @@ data class CameraUiState(
     val locationPermissionGranted: Boolean = false,
     val liveStampData: CameraLiveStampData = CameraLiveStampData(),
     val activeRecordingMarkersMs: List<Long> = emptyList(),
-    val showDepthMapOverlay: Boolean = false
+    val showDepthMapOverlay: Boolean = false,
+    val faceTrackingEnabled: Boolean = true,
+    val trackedTargets: List<CameraTrackedTargetBox> = emptyList(),
+    val isWideAngleMode: Boolean = false,
+    val preWideAngleZoomSnapshot: Float? = null
 ) {
     val isDualOrMultiPanelActive: Boolean
         get() = captureMode == CameraCaptureMode.DUAL

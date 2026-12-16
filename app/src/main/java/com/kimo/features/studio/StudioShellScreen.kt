@@ -295,6 +295,33 @@ private fun StudioShellReadyBody(
         }
     }
 
+    LaunchedEffect(
+        ui.activeTool,
+        ui.trackingReticleDraft.selectionMode,
+        ui.trackingReticleDraft.targetType,
+        playback.effectiveVisualClip?.id
+    ) {
+        if (ui.activeTool == StudioToolOption.TRACKING) {
+            playback.onPausePlayback()
+            ui.isMotionTrackMode = true
+            if (ui.trackingReticleDraft.selectionMode == com.kimo.core.model.TrackingSelectionMode.AUTO) {
+                timelineActions.onAutoDetectTrackingBox(
+                    ui.trackingReticleDraft.targetType,
+                    playback.playheadUs
+                ) { rect ->
+                    ui.trackingReticleDraft = ui.trackingReticleDraft.copy(
+                        left = rect.left,
+                        top = rect.top,
+                        right = rect.right,
+                        bottom = rect.bottom
+                    )
+                }
+            }
+        } else if (ui.activeTool != StudioToolOption.MOTION) {
+            ui.isMotionTrackMode = false
+        }
+    }
+
     val workspaceBottomClearance = 66.dp
     var isTimelineClipDragging by remember(project.id) { mutableStateOf(false) }
     var isCanvasAssetDragging by remember(project.id) { mutableStateOf(false) }
@@ -561,7 +588,14 @@ private fun StudioShellReadyBody(
                     onTrackingReticleChange = { next -> ui.trackingReticleDraft = next },
                     onStartMotionTrack = { draft ->
                         playback.onPausePlayback()
-                        timelineActions.onTrackOverlayTarget(draft)
+                        if (ui.activeTool == StudioToolOption.TRACKING ||
+                            playback.selectedTrackType == null ||
+                            playback.selectedTrackType == com.kimo.core.model.TrackType.VIDEO
+                        ) {
+                            timelineActions.onTrackTargetFromTool(draft, playback.playheadUs)
+                        } else {
+                            timelineActions.onTrackOverlayTarget(draft)
+                        }
                     },
                     onDismissMotionTrack = { ui.isMotionTrackMode = false },
                     isPrivacyBlurEditMode = ui.activeTool == StudioToolOption.COMPOSITE &&
@@ -995,10 +1029,30 @@ private fun BoxScope.StudioFloatingToolHost(
                 timelineActions.onMatchCanvasBackgroundToFrame(playback.playheadUs)
             },
             isMotionTrackMode = ui.isMotionTrackMode,
+            trackingReticleDraft = ui.trackingReticleDraft,
             trackingProgressByClipId = state.trackingProgressByClipId,
+            onTrackingReticleDraftChange = { ui.trackingReticleDraft = it },
             onToggleMotionTrackReticle = { enabled ->
                 if (enabled) playback.onPausePlayback()
                 ui.isMotionTrackMode = enabled
+            },
+            onAutoDetectTrackingBox = {
+                playback.onPausePlayback()
+                timelineActions.onAutoDetectTrackingBox(
+                    ui.trackingReticleDraft.targetType,
+                    playback.playheadUs
+                ) { rect ->
+                    ui.trackingReticleDraft = ui.trackingReticleDraft.copy(
+                        left = rect.left,
+                        top = rect.top,
+                        right = rect.right,
+                        bottom = rect.bottom
+                    )
+                }
+            },
+            onStartTrackingTool = { draft ->
+                playback.onPausePlayback()
+                timelineActions.onTrackTargetFromTool(draft, playback.playheadUs)
             },
             onUpdateMotionTrackSmoothness = timelineActions.onUpdateMotionTrackSmoothness,
             onClearClipMotionTrack = timelineActions.onClearClipMotionTrack,

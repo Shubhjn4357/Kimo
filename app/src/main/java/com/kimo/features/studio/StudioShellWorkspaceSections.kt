@@ -1409,6 +1409,9 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
                 ) {
                     add(StudioToolOption.MOTION)
                 }
+                if (effectiveVisualClip?.motionTrackBinding != null) {
+                    add(StudioToolOption.TRACKING)
+                }
                 if (project.links.isNotEmpty()) add(StudioToolOption.LINKS)
                 if (project.subtitles.isNotEmpty()) add(StudioToolOption.SUBTITLES)
                 if (project.tracks.any { t -> t.clips.any { it.doodleSpec?.strokes?.isNotEmpty() == true } }) {

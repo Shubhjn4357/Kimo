@@ -90,7 +90,7 @@ enum class StudioGlobalHub(
         label = "Effects",
         icon = AppIcons.Sparkle,
         testTag = "hub_effects",
-        tools = setOf(StudioToolOption.LOOKS, StudioToolOption.RESTYLE, StudioToolOption.MOTION, StudioToolOption.TRANSITIONS)
+        tools = setOf(StudioToolOption.LOOKS, StudioToolOption.RESTYLE, StudioToolOption.MOTION, StudioToolOption.TRACKING, StudioToolOption.TRANSITIONS)
     ),
     ADJUST(
         label = "Adjust",
@@ -114,6 +114,7 @@ internal object StudioDockHierarchy {
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.LOOKS,
                 StudioToolOption.COLOR,
+                StudioToolOption.TRACKING,
                 StudioToolOption.AUDIO,
                 StudioToolOption.MOTION
             )
@@ -121,12 +122,14 @@ internal object StudioDockHierarchy {
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.COMPOSITE,
                 StudioToolOption.CUTOUTS,
+                StudioToolOption.TRACKING,
                 StudioToolOption.MOTION,
                 StudioToolOption.COLOR,
                 StudioToolOption.CUT
             )
             TrackType.TEXT -> listOf(
                 StudioToolOption.EDIT_TEXT,
+                StudioToolOption.TRACKING,
                 StudioToolOption.MOTION,
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.CUT,
@@ -295,6 +298,9 @@ private fun StudioGlobalHubDock(
                 },
                 HubSubToolEntry("Animate", EditorIcons.Motion, "hub_sub_animate", StudioToolOption.MOTION) {
                     onSelectTool(StudioToolOption.MOTION)
+                },
+                HubSubToolEntry("Track", EditorIcons.Cutout, "hub_sub_tracking", StudioToolOption.TRACKING) {
+                    onSelectTool(StudioToolOption.TRACKING)
                 },
                 HubSubToolEntry("Blend", AppIcons.Swap, "hub_sub_transitions", StudioToolOption.TRANSITIONS) {
                     onSelectTool(StudioToolOption.TRANSITIONS)

@@ -8180,6 +8180,145 @@ class MainViewModel(
     // Phase 4: 2D Motion Tracking, 1-Tap Auto-Reframe & Tracked Privacy Blur
     // -------------------------------------------------------------------------
 
+    fun autoDetectTrackingTargetBox(
+        targetType: com.kimo.core.model.TrackingTargetType,
+        playheadUs: Long,
+        onDetected: (com.kimo.domain.analysis.NormalizedRect) -> Unit
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val videoTrack = current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.visible }
+            ?: current.tracks.firstOrNull { it.type.isVisualTrack && it.visible && it.clips.isNotEmpty() }
+            ?: return
+        val videoClip = videoTrack.clips.firstOrNull { v ->
+            val end = v.timelineStartUs + TimelineEngine.clipDurationUs(v)
+            playheadUs in v.timelineStartUs..end
+        } ?: videoTrack.clips.firstOrNull() ?: return
+        val asset = current.assets.firstOrNull { it.id == videoClip.assetId } ?: return
+        val localUs = (playheadUs - videoClip.timelineStartUs).coerceAtLeast(0L)
+        viewModelScope.launch {
+            val detected = com.kimo.core.motion.MotionTrackerEngine.autoDetectTrackingTargetAtTime(
+                context = container.appContext,
+                clip = videoClip,
+                asset = asset,
+                localUs = localUs,
+                targetType = targetType
+            ) ?: if (targetType == com.kimo.core.model.TrackingTargetType.FACE) {
+                com.kimo.domain.analysis.NormalizedRect(0.34f, 0.24f, 0.66f, 0.60f)
+            } else {
+                com.kimo.domain.analysis.NormalizedRect(0.32f, 0.28f, 0.68f, 0.72f)
+            }
+            onDetected(detected)
+        }
+    }
+
+    fun trackTargetFromTrackingTool(
+        draft: com.kimo.features.studio.TrackingReticleDraft,
+        playheadUs: Long
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val tid = _selectedTrackId.value
+        val cid = _selectedClipId.value
+        val selectedTrack = tid?.let { id -> current.tracks.firstOrNull { it.id == id } }
+        val selectedClip = cid?.let { id -> selectedTrack?.clips?.firstOrNull { it.id == id } }
+
+        if (selectedTrack != null && selectedClip != null &&
+            selectedTrack.type != TrackType.VIDEO && selectedTrack.type.isVisualTrack
+        ) {
+            val effectiveMode = if (draft.targetType == com.kimo.core.model.TrackingTargetType.FACE) {
+                com.kimo.core.model.TrackingMode.FACE_LOCK
+            } else {
+                com.kimo.core.model.TrackingMode.PATCH_2D
+            }
+            trackOverlayToVideoTarget(draft.copy(mode = effectiveMode))
+            return
+        }
+
+        val targetPair = if (selectedTrack != null && selectedClip != null && selectedTrack.type == TrackType.VIDEO) {
+            selectedTrack.id to selectedClip.id
+        } else {
+            val videoTrack = current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.visible && it.clips.isNotEmpty() }
+                ?: current.tracks.firstOrNull { it.type.isVisualTrack && it.visible && it.clips.isNotEmpty() }
+                ?: run {
+                    showStudioNotification("Add a video clip on the timeline to track a face or subject.", StudioNotificationType.WARNING)
+                    return
+                }
+            val clipAtPlayhead = videoTrack.clips.firstOrNull { v ->
+                val end = v.timelineStartUs + TimelineEngine.clipDurationUs(v)
+                playheadUs in v.timelineStartUs..end
+            } ?: videoTrack.clips.firstOrNull() ?: return
+            videoTrack.id to clipAtPlayhead.id
+        }
+
+        val (targetTrackId, targetClipId) = targetPair
+        val targetTrack = current.tracks.firstOrNull { it.id == targetTrackId } ?: return
+        if (targetTrack.locked) {
+            showStudioNotification("${targetTrack.name} is locked.", StudioNotificationType.WARNING)
+            return
+        }
+        val targetClip = targetTrack.clips.firstOrNull { it.id == targetClipId } ?: return
+        val targetAsset = current.assets.firstOrNull { it.id == targetClip.assetId } ?: return
+
+        val effectiveMode = if (draft.targetType == com.kimo.core.model.TrackingTargetType.FACE) {
+            com.kimo.core.model.TrackingMode.FACE_LOCK
+        } else {
+            com.kimo.core.model.TrackingMode.PATCH_2D
+        }
+        val binding = com.kimo.core.model.MotionTrackBinding(
+            sourceVideoClipId = targetClip.id,
+            mode = effectiveMode,
+            targetBoxLeft = draft.left.coerceIn(0f, 0.94f),
+            targetBoxTop = draft.top.coerceIn(0f, 0.94f),
+            targetBoxRight = draft.right.coerceIn(0.06f, 1f),
+            targetBoxBottom = draft.bottom.coerceIn(0.06f, 1f),
+            smoothness = draft.smoothness.coerceIn(0f, 1f),
+            pinPosition = draft.pinPosition,
+            pinScale = draft.pinScale,
+            targetType = draft.targetType,
+            selectionMode = draft.selectionMode
+        )
+
+        _trackingProgressByClipId.value = _trackingProgressByClipId.value + (targetClip.id to 0.05f)
+        viewModelScope.launch {
+            try {
+                val trackedKfs = com.kimo.core.motion.MotionTrackerEngine.trackVideoSubjectFollowKeyframes(
+                    context = container.appContext,
+                    videoClip = targetClip,
+                    videoAsset = targetAsset,
+                    binding = binding,
+                    onProgress = { pct ->
+                        _trackingProgressByClipId.value =
+                            _trackingProgressByClipId.value + (targetClip.id to pct.coerceIn(0.05f, 0.99f))
+                    }
+                )
+                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
+                if (trackedKfs.isEmpty()) {
+                    showStudioNotification("Could not lock ${draft.targetType.label.lowercase()} across frames.", StudioNotificationType.WARNING)
+                    return@launch
+                }
+                val updated = TimelineEngine.applyMotionTrackedKeyframes(
+                    project = latest,
+                    trackId = targetTrackId,
+                    clipId = targetClipId,
+                    binding = binding,
+                    trackedKeyframes = trackedKfs
+                )
+                val label = "${draft.targetType.label} Track (${draft.selectionMode.label})"
+                commandStack.pushBeforeEdit(latest, label)
+                syncUndoRedoFlags()
+                _activeProjectState.value = ProjectLoadState.Ready(updated)
+                scheduleDebouncedProjectSave(updated, actionLabel = label)
+                val banner = if (draft.targetType == com.kimo.core.model.TrackingTargetType.FACE) {
+                    "Face Track locked onto subject."
+                } else {
+                    "Subject Track locked."
+                }
+                showStudioNotification(banner, StudioNotificationType.SUCCESS)
+            } finally {
+                _trackingProgressByClipId.value = _trackingProgressByClipId.value - targetClip.id
+            }
+        }
+    }
+
     fun trackOverlayToVideoTarget(draft: com.kimo.features.studio.TrackingReticleDraft) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val tid = _selectedTrackId.value ?: return
@@ -8211,7 +8350,9 @@ class MainViewModel(
             targetBoxBottom = draft.bottom.coerceIn(0.06f, 1f),
             smoothness = draft.smoothness.coerceIn(0f, 1f),
             pinPosition = draft.pinPosition,
-            pinScale = draft.pinScale
+            pinScale = draft.pinScale,
+            targetType = draft.targetType,
+            selectionMode = draft.selectionMode
         )
         _trackingProgressByClipId.value = _trackingProgressByClipId.value + (overlayClip.id to 0.05f)
         viewModelScope.launch {
@@ -8252,30 +8393,55 @@ class MainViewModel(
 
     fun updateMotionTrackSmoothness(smoothness: Float) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val tid = _selectedTrackId.value ?: return
-        val cid = _selectedClipId.value ?: return
-        val clip = current.tracks.firstOrNull { it.id == tid }?.clips?.firstOrNull { it.id == cid } ?: return
+        val tid = _selectedTrackId.value
+        val cid = _selectedClipId.value
+        val track = if (tid != null && cid != null) {
+            current.tracks.firstOrNull { it.id == tid }
+        } else {
+            current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.clips.any { c -> c.motionTrackBinding != null } }
+        } ?: return
+        val clip = (if (cid != null) track.clips.firstOrNull { it.id == cid } else null)
+            ?: track.clips.firstOrNull { it.motionTrackBinding != null }
+            ?: return
         val binding = clip.motionTrackBinding ?: return
-        val nextBinding = binding.copy(smoothness = smoothness.coerceIn(0f, 1f))
-        trackOverlayToVideoTarget(
-            com.kimo.features.studio.TrackingReticleDraft(
-                left = nextBinding.targetBoxLeft,
-                top = nextBinding.targetBoxTop,
-                right = nextBinding.targetBoxRight,
-                bottom = nextBinding.targetBoxBottom,
-                mode = nextBinding.mode,
-                pinPosition = nextBinding.pinPosition,
-                pinScale = nextBinding.pinScale,
-                smoothness = nextBinding.smoothness
-            )
+        val draft = com.kimo.features.studio.TrackingReticleDraft(
+            left = binding.targetBoxLeft,
+            top = binding.targetBoxTop,
+            right = binding.targetBoxRight,
+            bottom = binding.targetBoxBottom,
+            mode = binding.mode,
+            pinPosition = binding.pinPosition,
+            pinScale = binding.pinScale,
+            smoothness = smoothness.coerceIn(0f, 1f),
+            targetType = binding.targetType,
+            selectionMode = binding.selectionMode
         )
+        if (track.type == TrackType.VIDEO) {
+            trackTargetFromTrackingTool(draft, playheadUs = studioPlayheadUs)
+        } else {
+            trackOverlayToVideoTarget(draft)
+        }
     }
 
     fun clearClipMotionTrack() {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val tid = _selectedTrackId.value ?: return
-        val cid = _selectedClipId.value ?: return
-        val updated = TimelineEngine.clearMotionTrackBinding(current, tid, cid, clearTrackedKeyframes = true)
+        val tid = _selectedTrackId.value
+        val cid = _selectedClipId.value
+        val targetPair = if (tid != null && cid != null) {
+            tid to cid
+        } else {
+            val videoTrack = current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.clips.any { c -> c.motionTrackBinding != null } }
+                ?: current.tracks.firstOrNull { it.type.isVisualTrack && it.clips.any { c -> c.motionTrackBinding != null } }
+                ?: return
+            val clip = videoTrack.clips.firstOrNull { it.motionTrackBinding != null } ?: return
+            videoTrack.id to clip.id
+        }
+        val updated = TimelineEngine.clearMotionTrackBinding(
+            current,
+            targetPair.first,
+            targetPair.second,
+            clearTrackedKeyframes = true
+        )
         if (updated != current) {
             commandStack.pushBeforeEdit(current, "Clear Motion Track")
             syncUndoRedoFlags()

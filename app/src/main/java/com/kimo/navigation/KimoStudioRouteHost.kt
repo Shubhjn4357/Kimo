@@ -271,6 +271,8 @@ private fun buildStudioTimelineActions(viewModel: MainViewModel): StudioTimeline
         onCopySelectedClipAttributes = viewModel::copySelectedClipAttributes,
         onPasteClipAttributes = viewModel::pasteClipAttributes,
         onTrackOverlayTarget = viewModel::trackOverlayToVideoTarget,
+        onAutoDetectTrackingBox = viewModel::autoDetectTrackingTargetBox,
+        onTrackTargetFromTool = viewModel::trackTargetFromTrackingTool,
         onUpdateMotionTrackSmoothness = viewModel::updateMotionTrackSmoothness,
         onClearClipMotionTrack = viewModel::clearClipMotionTrack,
         onRunAutoReframeOnClip = viewModel::runAutoReframeOnSelectedClip,

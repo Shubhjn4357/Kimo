@@ -139,6 +139,10 @@ fun CameraToolsOptionWindow(
     onToggleAudio: () -> Unit,
     onOpenFullSettings: () -> Unit,
     onDismiss: () -> Unit,
+    isWideAngleMode: Boolean = false,
+    faceTrackingEnabled: Boolean = true,
+    onToggleWideAngleMode: () -> Unit = {},
+    onToggleFaceTracking: () -> Unit = {},
     sensorUiRotationDeg: Float = 0f,
     modifier: Modifier = Modifier
 ) {
@@ -314,10 +318,34 @@ fun CameraToolsOptionWindow(
                 onToggleNightBoost()
             }
         )
+        val wideAngleCell = CameraToolGridCell(
+            icon = EditorIcons.Fullscreen,
+            label = "Wide",
+            active = isWideAngleMode,
+            accentColor = KimoPalette.FocusGold,
+            testTag = "camera_tools_opt_wide_angle",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onToggleWideAngleMode()
+            }
+        )
+        val faceTrackCell = CameraToolGridCell(
+            icon = EditorIcons.Cutout,
+            label = "Face Track",
+            active = faceTrackingEnabled,
+            accentColor = KimoPalette.FocusGold,
+            testTag = "camera_tools_opt_face_track",
+            onClick = {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onToggleFaceTracking()
+            }
+        )
 
         val hardwareCells: List<CameraToolGridCell> = when (captureMode) {
             CameraCaptureMode.ACTION -> buildList {
                 add(flashCell)
+                add(wideAngleCell)
+                add(faceTrackCell)
                 add(nightBoostCell)
                 add(hLockCell)
                 add(resCell)
@@ -331,6 +359,8 @@ fun CameraToolsOptionWindow(
             }
             CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.STUDIO -> buildList {
                 add(flashCell)
+                add(wideAngleCell)
+                add(faceTrackCell)
                 add(nightBoostCell)
                 add(timerCell)
                 if (supportsHdr) add(hdrCell)
@@ -339,6 +369,8 @@ fun CameraToolsOptionWindow(
             }
             CameraCaptureMode.PRO, CameraCaptureMode.DUAL -> buildList {
                 add(flashCell)
+                add(wideAngleCell)
+                add(faceTrackCell)
                 add(timerCell)
                 add(resCell)
                 add(fpsCell)
@@ -350,6 +382,8 @@ fun CameraToolsOptionWindow(
             }
             CameraCaptureMode.SLOW_MO -> listOf(
                 flashCell,
+                wideAngleCell,
+                faceTrackCell,
                 hLockCell,
                 timerCell,
                 resCell,
@@ -358,6 +392,8 @@ fun CameraToolsOptionWindow(
             )
             CameraCaptureMode.VIDEO -> buildList {
                 add(flashCell)
+                add(wideAngleCell)
+                add(faceTrackCell)
                 add(nightBoostCell)
                 add(timerCell)
                 add(hLockCell)

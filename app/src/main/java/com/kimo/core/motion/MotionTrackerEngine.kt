@@ -23,6 +23,8 @@ import com.kimo.core.model.PrivacyBlurRegion
 import com.kimo.core.model.PrivacyBlurShape
 import com.kimo.core.model.PrivacyBlurStyle
 import com.kimo.core.model.TrackingMode
+import com.kimo.core.model.TrackingSelectionMode
+import com.kimo.core.model.TrackingTargetType
 import com.kimo.core.model.TransformSpec
 import com.kimo.core.timeline.TimelineEngine
 import com.kimo.domain.analysis.AssetIntelligenceBundle
@@ -444,6 +446,203 @@ object MotionTrackerEngine {
             pinPosition = binding.pinPosition,
             pinScale = binding.pinScale
         )
+    }
+
+    /**
+     * Auto-detects either the primary Face (via ML Kit Face Detection) or primary Subject
+     * (via edge-energy visual saliency) at [localUs] so the dedicated Tracking tool can
+     * immediately snap its tracking box onto the target in Auto mode.
+     */
+    suspend fun autoDetectTrackingTargetAtTime(
+        context: Context,
+        clip: EditorClip,
+        asset: MediaAsset,
+        localUs: Long,
+        targetType: TrackingTargetType
+    ): NormalizedRect? = withContext(Dispatchers.Default) {
+        val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+        val faceDetector = if (targetType == TrackingTargetType.FACE) {
+            runCatching {
+                FaceDetection.getClient(
+                    FaceDetectorOptions.Builder()
+                        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                        .setMinFaceSize(0.08f)
+                        .build()
+                )
+            }.getOrNull()
+        } else null
+
+        val bmp: Bitmap? = if (asset.mediaType == MediaType.IMAGE) {
+            runCatching {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                if (localFile != null) BitmapFactory.decodeFile(localFile.absolutePath, opts)
+                else context.contentResolver.openInputStream(Uri.parse(asset.uri))?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                }
+            }.getOrNull()
+        } else {
+            val retriever = MediaMetadataRetriever()
+            try {
+                if (localFile != null) retriever.setDataSource(localFile.absolutePath)
+                else retriever.setDataSource(context, Uri.parse(asset.uri))
+                val sourceUs = (clip.sourceStartUs + (localUs.coerceAtLeast(0L) * clip.speed).toLong()).coerceAtLeast(0L)
+                retriever.getFrameAtTime(sourceUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(sourceUs)
+            } catch (_: Throwable) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+
+        if (bmp == null) {
+            runCatching { faceDetector?.close() }
+            return@withContext null
+        }
+
+        return@withContext try {
+            val detected = if (targetType == TrackingTargetType.FACE && faceDetector != null) {
+                detectFacesNormalized(faceDetector, bmp).maxByOrNull { it.width * it.height }
+            } else {
+                null
+            }
+            if (detected != null) {
+                detected
+            } else {
+                val targetW = 128
+                val targetH = ((bmp.height.toFloat() / bmp.width.coerceAtLeast(1).toFloat()) * targetW)
+                    .roundToInt().coerceIn(72, 160)
+                val scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
+                val luma = extractLumaArray(scaled)
+                if (scaled !== bmp) scaled.recycle()
+                estimateSalientRegion(LumaFrame(localUs, targetW, targetH, luma))
+            }
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+            runCatching { faceDetector?.close() }
+        }
+    }
+
+    /**
+     * Tracks a Face or Subject on a primary [videoClip] and bakes smooth camera-follow centering
+     * keyframes (`TRANSLATE_X`, `TRANSLATE_Y`, and optional headroom `SCALE`) so the tracked subject
+     * stays centered throughout playback & export.
+     */
+    suspend fun trackVideoSubjectFollowKeyframes(
+        context: Context,
+        videoClip: EditorClip,
+        videoAsset: MediaAsset,
+        binding: MotionTrackBinding,
+        onProgress: (Float) -> Unit = {}
+    ): List<Keyframe> = withContext(Dispatchers.Default) {
+        val wantsFace = binding.targetType == TrackingTargetType.FACE || binding.mode == TrackingMode.FACE_LOCK
+        val frames = sampleLumaFramesForClip(
+            context = context,
+            clip = videoClip,
+            asset = videoAsset,
+            runFaceDetector = wantsFace,
+            sampleCount = 18,
+            onProgress = { p -> onProgress(p * 0.75f) }
+        )
+        if (frames.isEmpty()) return@withContext emptyList()
+
+        val firstFrame = frames.first()
+        val initialBox = if (binding.selectionMode == TrackingSelectionMode.AUTO) {
+            when {
+                wantsFace -> firstFrame.detectedFaces.maxByOrNull { it.width * it.height }
+                    ?: estimateSalientRegion(firstFrame)
+                else -> estimateSalientRegion(firstFrame)
+                    ?: firstFrame.detectedFaces.maxByOrNull { it.width * it.height }
+            } ?: NormalizedRect(
+                left = binding.targetBoxLeft.coerceIn(0f, 0.94f),
+                top = binding.targetBoxTop.coerceIn(0f, 0.94f),
+                right = binding.targetBoxRight.coerceIn(0.06f, 1f),
+                bottom = binding.targetBoxBottom.coerceIn(0.06f, 1f)
+            )
+        } else {
+            NormalizedRect(
+                left = binding.targetBoxLeft.coerceIn(0f, 0.94f),
+                top = binding.targetBoxTop.coerceIn(0f, 0.94f),
+                right = binding.targetBoxRight.coerceIn(0.06f, 1f),
+                bottom = binding.targetBoxBottom.coerceIn(0.06f, 1f)
+            )
+        }
+
+        val raw = trackPatchSequence(
+            frames = frames,
+            initialBox = initialBox,
+            mode = if (wantsFace) TrackingMode.FACE_LOCK else TrackingMode.PATCH_2D,
+            allowScaleAdaptation = binding.pinScale
+        )
+        onProgress(0.90f)
+        val smoothed = smoothTrajectory(raw, binding.smoothness)
+        val simplified = simplifyTrajectoryRdp(
+            points = smoothed,
+            epsilon = if (binding.smoothness > 0.6f) 0.011f else 0.007f
+        )
+        onProgress(1f)
+        bakeVideoFollowTrackingKeyframes(
+            points = simplified,
+            initialTransform = videoClip.transform,
+            targetType = binding.targetType,
+            pinPosition = binding.pinPosition,
+            pinScale = binding.pinScale
+        )
+    }
+
+    fun bakeVideoFollowTrackingKeyframes(
+        points: List<TrackSamplePoint>,
+        initialTransform: TransformSpec,
+        targetType: TrackingTargetType,
+        pinPosition: Boolean,
+        pinScale: Boolean
+    ): List<Keyframe> {
+        if (points.isEmpty()) return emptyList()
+        val anchor = points.first()
+        val baseArea = sqrt((anchor.width * anchor.height).coerceAtLeast(1e-4f))
+        val targetAnchorY = if (targetType == TrackingTargetType.FACE) 0.44f else 0.50f
+        val followZoom = initialTransform.scaleX.coerceAtLeast(1.18f).coerceAtMost(2.2f)
+        val ease = EasingSpec(type = EasingType.EASE_IN_OUT, p1x = 0.35f, p1y = 0f, p2x = 0.65f, p2y = 1f)
+        val out = mutableListOf<Keyframe>()
+        points.forEach { pt ->
+            val curArea = sqrt((pt.width * pt.height).coerceAtLeast(1e-4f))
+            val relScale = if (pinScale) (baseArea / curArea).coerceIn(0.88f, 1.35f) else 1f
+            val effectiveScale = (followZoom * relScale).coerceIn(1.05f, 2.4f)
+            if (pinPosition) {
+                val tx = ((0.50f - pt.centerX) * effectiveScale * 0.72f).coerceIn(-0.48f, 0.48f)
+                val ty = ((targetAnchorY - pt.centerY) * effectiveScale * 0.72f).coerceIn(-0.48f, 0.48f)
+                out.add(
+                    Keyframe(
+                        id = "kf_ftrk_x_${UUID.randomUUID().toString().take(8)}",
+                        timeOffsetUs = pt.timeOffsetUs.coerceAtLeast(0L),
+                        property = KeyframeProperty.TRANSLATE_X,
+                        value = tx,
+                        easing = ease
+                    )
+                )
+                out.add(
+                    Keyframe(
+                        id = "kf_ftrk_y_${UUID.randomUUID().toString().take(8)}",
+                        timeOffsetUs = pt.timeOffsetUs.coerceAtLeast(0L),
+                        property = KeyframeProperty.TRANSLATE_Y,
+                        value = ty,
+                        easing = ease
+                    )
+                )
+            }
+            if (pinScale || pinPosition) {
+                out.add(
+                    Keyframe(
+                        id = "kf_ftrk_s_${UUID.randomUUID().toString().take(8)}",
+                        timeOffsetUs = pt.timeOffsetUs.coerceAtLeast(0L),
+                        property = KeyframeProperty.SCALE,
+                        value = effectiveScale,
+                        easing = ease
+                    )
+                )
+            }
+        }
+        return out.sortedBy { it.timeOffsetUs }
     }
 
     suspend fun trackPrivacyBlurRegionOnClip(

@@ -79,6 +79,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -112,6 +113,7 @@ import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraLookRecipe
 import com.kimo.feature.camera.domain.model.CameraTool
+import com.kimo.feature.camera.domain.model.CameraTrackedTargetBox
 import com.kimo.feature.camera.domain.model.CameraUiState
 import com.kimo.feature.camera.domain.model.DualCameraMode
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
@@ -1768,6 +1770,17 @@ fun CameraPreview(
                 )
             }
 
+            // Default hardware Face Tracking Box overlay (enabled by default in CameraUiState)
+            if (state.faceTrackingEnabled &&
+                state.trackedTargets.isNotEmpty() &&
+                !state.isDualOrMultiPanelActive
+            ) {
+                CameraFaceTrackingOverlay(
+                    targets = state.trackedTargets,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
             // Spring-animated Tap-to-Focus + Long-Press AE/AF Lock + coupled vertical EV sun drag (-5..+5)
             FocusReticleOverlay(
                 focusIndicator = state.focusIndicator,
@@ -2635,3 +2648,113 @@ private fun CameraUnavailablePlaceholder(title: String, body: String) {
         )
     }
 }
+
+/**
+ * Live corner-bracket tracking boxes rendered over detected faces/subjects in the Camera viewfinder.
+ */
+@Composable
+fun CameraFaceTrackingOverlay(
+    targets: List<CameraTrackedTargetBox>,
+    modifier: Modifier = Modifier
+) {
+    if (targets.isEmpty()) return
+    val density = LocalDensity.current
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("camera_face_tracking_overlay")
+    ) {
+        targets.take(3).forEachIndexed { idx, target ->
+            val animLeft by animateFloatAsState(
+                targetValue = target.left.coerceIn(0.01f, 0.94f),
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+                label = "face_box_l_$idx"
+            )
+            val animTop by animateFloatAsState(
+                targetValue = target.top.coerceIn(0.01f, 0.94f),
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+                label = "face_box_t_$idx"
+            )
+            val animRight by animateFloatAsState(
+                targetValue = target.right.coerceIn(0.06f, 0.99f),
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+                label = "face_box_r_$idx"
+            )
+            val animBottom by animateFloatAsState(
+                targetValue = target.bottom.coerceIn(0.06f, 0.99f),
+                animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+                label = "face_box_b_$idx"
+            )
+            val isPrimary = idx == 0
+            val boxColor = if (isPrimary) KimoPalette.FocusGold else Color.White.copy(alpha = 0.85f)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("camera_face_tracking_box_$idx")
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val leftPx = (animLeft * size.width).coerceIn(4f, size.width - 24f)
+                    val topPx = (animTop * size.height).coerceIn(4f, size.height - 24f)
+                    val rightPx = (animRight * size.width).coerceIn(leftPx + 24f, size.width - 4f)
+                    val bottomPx = (animBottom * size.height).coerceIn(topPx + 24f, size.height - 4f)
+                    val bw = rightPx - leftPx
+                    val bh = bottomPx - topPx
+                    val cornerLen = (minOf(bw, bh) * 0.24f).coerceIn(10.dp.toPx(), 26.dp.toPx())
+                    val strokePx = if (isPrimary) 2.2.dp.toPx() else 1.5.dp.toPx()
+
+                    // Subtle translucent frame border
+                    drawRect(
+                        color = boxColor.copy(alpha = if (isPrimary) 0.16f else 0.10f),
+                        topLeft = Offset(leftPx, topPx),
+                        size = androidx.compose.ui.geometry.Size(bw, bh),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+
+                    // Top-left bracket
+                    drawLine(boxColor, Offset(leftPx, topPx), Offset(leftPx + cornerLen, topPx), strokePx, StrokeCap.Round)
+                    drawLine(boxColor, Offset(leftPx, topPx), Offset(leftPx, topPx + cornerLen), strokePx, StrokeCap.Round)
+                    // Top-right bracket
+                    drawLine(boxColor, Offset(rightPx - cornerLen, topPx), Offset(rightPx, topPx), strokePx, StrokeCap.Round)
+                    drawLine(boxColor, Offset(rightPx, topPx), Offset(rightPx, topPx + cornerLen), strokePx, StrokeCap.Round)
+                    // Bottom-left bracket
+                    drawLine(boxColor, Offset(leftPx, bottomPx - cornerLen), Offset(leftPx, bottomPx), strokePx, StrokeCap.Round)
+                    drawLine(boxColor, Offset(leftPx, bottomPx), Offset(leftPx + cornerLen, bottomPx), strokePx, StrokeCap.Round)
+                    // Bottom-right bracket
+                    drawLine(boxColor, Offset(rightPx, bottomPx - cornerLen), Offset(rightPx, bottomPx), strokePx, StrokeCap.Round)
+                    drawLine(boxColor, Offset(rightPx - cornerLen, bottomPx), Offset(rightPx, bottomPx), strokePx, StrokeCap.Round)
+                }
+
+                if (isPrimary) {
+                    androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val wPx = with(density) { maxWidth.toPx() }
+                        val hPx = with(density) { maxHeight.toPx() }
+                        val tagX = (animLeft * wPx).roundToInt().coerceIn(8, (wPx - 80f).toInt().coerceAtLeast(8))
+                        val tagY = ((animTop * hPx) - with(density) { 22.dp.toPx() }).roundToInt().coerceAtLeast(12)
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.Black.copy(alpha = 0.56f),
+                            border = BorderStroke(0.75.dp, boxColor.copy(alpha = 0.78f)),
+                            modifier = Modifier
+                                .offset { IntOffset(tagX, tagY) }
+                                .testTag("camera_face_tracking_label")
+                        ) {
+                            Text(
+                                text = target.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.7.sp
+                                ),
+                                color = boxColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

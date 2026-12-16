@@ -340,8 +340,12 @@ internal fun StudioFloatingToolPanelBody(
     onUpdateCanvasBackground: (CanvasBackgroundSpec) -> Unit = {},
     onMatchCanvasBackgroundToFrame: () -> Unit = {},
     isMotionTrackMode: Boolean = false,
+    trackingReticleDraft: TrackingReticleDraft = TrackingReticleDraft(),
     trackingProgressByClipId: Map<String, Float> = emptyMap(),
+    onTrackingReticleDraftChange: (TrackingReticleDraft) -> Unit = {},
     onToggleMotionTrackReticle: (Boolean) -> Unit = {},
+    onAutoDetectTrackingBox: () -> Unit = {},
+    onStartTrackingTool: (TrackingReticleDraft) -> Unit = {},
     onUpdateMotionTrackSmoothness: (Float) -> Unit = {},
     onClearClipMotionTrack: () -> Unit = {},
     autoReframePacing: com.kimo.core.model.AutoReframePacing = com.kimo.core.model.AutoReframePacing.SMOOTH_CINEMA,
@@ -1705,6 +1709,23 @@ internal fun StudioFloatingToolPanelBody(
                     onPausePlayback()
                     onOpenScreenRecorder()
                 }
+            )
+        }
+
+        StudioToolOption.TRACKING -> {
+            StudioTrackingPanel(
+                effectiveVisualClip = effectiveVisualClip,
+                selectedTrackType = selectedTrackType,
+                draft = trackingReticleDraft,
+                isTrackingReticleOpen = isMotionTrackMode,
+                trackingProgress = effectiveVisualClip?.let { trackingProgressByClipId[it.id] },
+                hapticsEnabled = hapticsEnabled,
+                onDraftChange = onTrackingReticleDraftChange,
+                onToggleReticle = onToggleMotionTrackReticle,
+                onAutoRescan = onAutoDetectTrackingBox,
+                onStartTrack = onStartTrackingTool,
+                onUpdateTrackSmoothness = onUpdateMotionTrackSmoothness,
+                onClearTrack = onClearClipMotionTrack
             )
         }
 
