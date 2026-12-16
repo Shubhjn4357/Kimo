@@ -1547,6 +1547,7 @@ class CameraViewModel(
         if (next == CameraLensFacing.BACK && !state.capabilities.hasBackCamera) return
         cameraController.liveGlProcessor.clearUserFocusOverride()
         cameraController.liveGlProcessor.clearAiPersonMask()
+        cameraController.resetZoomForLensSwitch()
         _uiState.update {
             it.copy(
                 lensFacing = next,

@@ -270,4 +270,54 @@ class FaceSubjectTrackingAndWideAngleTest {
         composeRule.onNodeWithTag("camera_face_tracking_box_0").assertIsDisplayed()
         composeRule.onNodeWithTag("camera_face_tracking_label").assertIsDisplayed()
     }
+
+    @Test
+    fun `wide angle dial preserves 0_6x stop and controller keeps wide zoom across capability refresh`() {
+        val back06Stops = com.kimo.feature.camera.domain.model.CameraCapabilities.buildZoomStops(
+            minZoom = 0.6f,
+            maxZoom = 4.0f,
+            physicalOpticalRatios = listOf(0.6f, 1.0f),
+            forceIncludeUltraWideStop = true
+        )
+        assertEquals("0.6x", back06Stops.first().label)
+        assertEquals(0.6f, back06Stops.first().ratio, 0.001f)
+        assertTrue(back06Stops.first().isOpticalEquivalent)
+
+        val narrowMaxStops = com.kimo.feature.camera.domain.model.CameraCapabilities.buildZoomStops(
+            minZoom = 0.6f,
+            maxZoom = 1.0f,
+            forceIncludeUltraWideStop = true
+        )
+        assertEquals(listOf("0.6x", "1x"), narrowMaxStops.map { it.label })
+
+        val frontDefaultStops = com.kimo.feature.camera.domain.model.CameraCapabilities.buildZoomStops(
+            minZoom = 1.0f,
+            maxZoom = 2.0f,
+            forceIncludeUltraWideStop = false
+        )
+        assertEquals(listOf("1x", "2x"), frontDefaultStops.map { it.label })
+
+        val controller = com.kimo.feature.camera.presentation.controller.CameraCaptureSettingsController()
+        val wideCaps = com.kimo.feature.camera.domain.model.CameraCapabilities(
+            hasUltraWideLens = true,
+            minZoomRatio = 0.6f,
+            maxZoomRatio = 4.0f,
+            zoomStops = back06Stops
+        )
+        val initialWide = CameraUiState(
+            zoomRatio = 0.6f,
+            isWideAngleMode = true,
+            capabilities = wideCaps
+        )
+        val refreshed = controller.applyCapabilities(initialWide, wideCaps)
+        assertEquals(0.6f, refreshed.zoomRatio, 0.001f)
+        assertTrue(refreshed.isWideAngleMode)
+
+        val actionTransition = controller.transitionCaptureMode(
+            CameraUiState(zoomRatio = 1.0f, capabilities = wideCaps),
+            CameraCaptureMode.ACTION
+        )
+        assertEquals(0.6f, actionTransition.nextState.zoomRatio, 0.001f)
+        assertEquals(0.6f, actionTransition.hardwareZoomToApply ?: 1.0f, 0.001f)
+    }
 }

@@ -431,7 +431,7 @@ data class CameraCapabilities(
             physicalOpticalRatios: List<Float> = emptyList(),
             forceIncludeUltraWideStop: Boolean = false
         ): List<CameraZoomStop> {
-            val effectiveMin = if (forceIncludeUltraWideStop) minOf(minZoom, 0.5f) else minZoom
+            val effectiveMin = if (forceIncludeUltraWideStop && minZoom >= 0.92f) 0.5f else minZoom
             val safeMin = effectiveMin.coerceAtLeast(0.1f)
             val safeMax = maxZoom.coerceAtLeast(safeMin)
             val wideRatio = when {
@@ -460,7 +460,7 @@ data class CameraCapabilities(
                         val isHardwareOptical = if (physicalOpticalRatios.isNotEmpty()) {
                             physicalOpticalRatios.any { optical ->
                                 kotlin.math.abs(optical - clamped) <= (clamped * 0.12f).coerceAtLeast(0.08f)
-                            } || kotlin.math.abs(clamped - 1.0f) < 0.05f || (forceIncludeUltraWideStop && clamped < 0.8f)
+                            } || kotlin.math.abs(clamped - 1.0f) < 0.05f || (forceIncludeUltraWideStop && clamped < 0.92f)
                         } else {
                             fallbackOptical
                         }
