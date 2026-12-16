@@ -392,6 +392,7 @@ fun StudioTrackingPanel(
     }
 }
 
+
 /**
  * 1-Tap Smart Auto-Reframe panel embedded cleanly inside the `Canvas / Format` tool panel.
  */

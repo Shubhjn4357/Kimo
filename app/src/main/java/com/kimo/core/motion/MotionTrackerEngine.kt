@@ -645,6 +645,7 @@ object MotionTrackerEngine {
         return out.sortedBy { it.timeOffsetUs }
     }
 
+
     suspend fun trackPrivacyBlurRegionOnClip(
         context: Context,
         clip: EditorClip,

@@ -434,12 +434,16 @@ data class CameraCapabilities(
             val effectiveMin = if (forceIncludeUltraWideStop) minOf(minZoom, 0.5f) else minZoom
             val safeMin = effectiveMin.coerceAtLeast(0.1f)
             val safeMax = maxZoom.coerceAtLeast(safeMin)
+            val wideRatio = when {
+                safeMin <= 0.54f -> 0.5f.coerceAtLeast(safeMin)
+                safeMin < 0.92f -> ((safeMin * 10f).let { kotlin.math.round(it) / 10f }).coerceIn(safeMin, 0.9f)
+                else -> 0.5f
+            }
             val wideLabel = when {
-                safeMin <= 0.55f -> "0.5x"
-                safeMin < 0.88f -> String.format(java.util.Locale.US, "%.1fx", safeMin)
+                wideRatio <= 0.54f -> "0.5x"
+                safeMin < 0.92f -> String.format(java.util.Locale.US, "%.1fx", wideRatio)
                 else -> "0.5x"
             }
-            val wideRatio = if (safeMin <= 0.55f) 0.5f.coerceAtLeast(safeMin) else if (safeMin < 0.88f) safeMin else 0.5f
 
             val candidates = listOf(
                 Triple(wideLabel, wideRatio, safeMin < 0.92f || forceIncludeUltraWideStop),

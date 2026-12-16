@@ -231,16 +231,16 @@ fun CameraZoomSelector(
             (activeZoom < stop.ratio && rawNextZoom >= stop.ratio) ||
                 (activeZoom > stop.ratio && rawNextZoom <= stop.ratio)
         }
+        val crossedWideThreshold = (activeZoom < 0.92f && rawNextZoom >= 0.92f) ||
+            (activeZoom >= 0.92f && rawNextZoom < 0.92f)
         val prevStep = (activeZoom * 10f).roundToInt()
         val nextStep = (rawNextZoom * 10f).roundToInt()
         activeZoom = rawNextZoom
 
-        if (crossedStop != null) {
-            if (crossedStop.isOpticalEquivalent) {
-                KimoHaptics.performConfirm(view, latestHaptics)
-            } else {
-                KimoHaptics.performSegmentSelect(view, latestHaptics)
-            }
+        if ((crossedStop != null && crossedStop.isOpticalEquivalent) || crossedWideThreshold) {
+            KimoHaptics.performConfirm(view, latestHaptics)
+        } else if (crossedStop != null) {
+            KimoHaptics.performSegmentSelect(view, latestHaptics)
         } else if (prevStep != nextStep) {
             KimoHaptics.performSnapTick(view, latestHaptics)
         }
@@ -488,6 +488,7 @@ fun CameraZoomSelector(
                     .testTag("camera_zoom_circular_dial")
             ) {
                 val activeFocalMm = (displayedZoom * 26f).roundToInt().coerceAtLeast(10)
+                val isWideLensActive = displayedZoom < 0.92f
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
@@ -495,9 +496,14 @@ fun CameraZoomSelector(
                         .border(1.dp, KimoPalette.FocusGold.copy(alpha = 0.55f), CircleShape)
                         .clickable { dialExpanded = false }
                         .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .testTag("camera_zoom_dial_readout")
                 ) {
                     StudioOdometerText(
-                        text = String.format(Locale.US, "%.1fx • %dMM", displayedZoom, activeFocalMm),
+                        text = if (isWideLensActive) {
+                            String.format(Locale.US, "%.1fx • WIDE • %dMM", displayedZoom, activeFocalMm)
+                        } else {
+                            String.format(Locale.US, "%.1fx • %dMM", displayedZoom, activeFocalMm)
+                        },
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFamily = JetBrainsMonoFontFamily,
                             letterSpacing = 0.5.sp

@@ -322,6 +322,7 @@ private fun StudioShellReadyBody(
         }
     }
 
+
     val workspaceBottomClearance = 66.dp
     var isTimelineClipDragging by remember(project.id) { mutableStateOf(false) }
     var isCanvasAssetDragging by remember(project.id) { mutableStateOf(false) }

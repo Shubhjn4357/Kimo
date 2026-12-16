@@ -826,9 +826,7 @@ fun CameraScreen(
                         onOpenCameraSettings()
                     },
                     onDismiss = { viewModel.setShowSettingsSheet(false) },
-                    isWideAngleMode = state.isWideAngleMode,
                     faceTrackingEnabled = state.faceTrackingEnabled,
-                    onToggleWideAngleMode = viewModel::toggleWideAngleMode,
                     onToggleFaceTracking = viewModel::toggleFaceTracking,
                     sensorUiRotationDeg = sensorUiRotationDeg,
                     modifier = Modifier.padding(bottom = 8.dp)
@@ -1166,12 +1164,6 @@ fun CameraScreen(
                                             viewModel.cameraController.liveGlProcessor.updateStudioBlurUniform(liveBlur)
                                         }
                                     )
-                                    CameraWideAngleQuickTogglePill(
-                                        isWideAngleMode = state.isWideAngleMode,
-                                        minZoom = state.capabilities.minZoomRatio,
-                                        hapticsEnabled = hapticsEnabled,
-                                        onToggle = viewModel::toggleWideAngleMode
-                                    )
                                     CameraZoomSelector(
                                         stops = state.capabilities.zoomStops,
                                         currentZoom = state.zoomRatio,
@@ -1217,14 +1209,6 @@ fun CameraScreen(
                                     }
                                 )
                             } else {
-                                if (!isCapturing && !state.captureMode.isStudioMode && state.captureMode != CameraCaptureMode.PRO) {
-                                    CameraWideAngleQuickTogglePill(
-                                        isWideAngleMode = state.isWideAngleMode,
-                                        minZoom = state.capabilities.minZoomRatio,
-                                        hapticsEnabled = hapticsEnabled,
-                                        onToggle = viewModel::toggleWideAngleMode
-                                    )
-                                }
                                 CameraZoomSelector(
                                     stops = state.capabilities.zoomStops,
                                     currentZoom = state.zoomRatio,
@@ -1653,62 +1637,5 @@ fun CameraScreen(
             },
             onDismiss = { viewModel.setShowClipReviewSheet(false) }
         )
-    }
-}
-
-@Composable
-private fun CameraWideAngleQuickTogglePill(
-    isWideAngleMode: Boolean,
-    minZoom: Float,
-    hapticsEnabled: Boolean,
-    onToggle: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val view = LocalView.current
-    val hasUltraWide = minZoom < 0.92f
-    val wideLabel = when {
-        isWideAngleMode && hasUltraWide -> String.format(java.util.Locale.US, "WIDE · %.1f×", minOf(minZoom, 0.5f).coerceAtLeast(minZoom))
-        isWideAngleMode -> "WIDE ON"
-        hasUltraWide -> String.format(java.util.Locale.US, "WIDE %.1f×", minOf(minZoom, 0.5f).coerceAtLeast(minZoom))
-        else -> "WIDE"
-    }
-    Surface(
-        onClick = {
-            KimoHaptics.performSnapTick(view, hapticsEnabled)
-            onToggle()
-        },
-        shape = RoundedCornerShape(16.dp),
-        color = if (isWideAngleMode) KimoPalette.FocusGold.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.34f),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isWideAngleMode) KimoPalette.FocusGold else Color.White.copy(alpha = 0.24f)
-        ),
-        modifier = modifier
-            .height(30.dp)
-            .testTag("camera_wide_angle_toggle")
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 10.dp)
-        ) {
-            Icon(
-                imageVector = com.kimo.core.ui.icons.EditorIcons.Fullscreen,
-                contentDescription = "Wide Angle Mode",
-                tint = if (isWideAngleMode) KimoPalette.FocusGold else Color.White,
-                modifier = Modifier.size(13.dp)
-            )
-            Text(
-                text = wideLabel,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp
-                ),
-                color = if (isWideAngleMode) KimoPalette.FocusGold else Color.White,
-                maxLines = 1,
-                softWrap = false
-            )
-        }
     }
 }

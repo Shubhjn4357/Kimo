@@ -163,12 +163,11 @@ class FaceSubjectTrackingAndWideAngleTest {
     }
 
     @Test
-    fun `cameraUiState defaults faceTracking on and tools window toggles wide angle and face track`() {
+    fun `cameraUiState defaults faceTracking on and tools window hides wide angle button`() {
         val defaults = CameraUiState()
         assertTrue(defaults.faceTrackingEnabled)
         assertFalse(defaults.isWideAngleMode)
 
-        var wideAngleToggled = 0
         var faceTrackToggled = 0
 
         composeRule.setContent {
@@ -194,18 +193,55 @@ class FaceSubjectTrackingAndWideAngleTest {
                     onToggleAudio = {},
                     onOpenFullSettings = {},
                     onDismiss = {},
-                    isWideAngleMode = true,
                     faceTrackingEnabled = true,
-                    onToggleWideAngleMode = { wideAngleToggled++ },
                     onToggleFaceTracking = { faceTrackToggled++ }
                 )
             }
         }
 
-        composeRule.onNodeWithTag("camera_tools_opt_wide_angle").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("camera_tools_opt_wide_angle").assertDoesNotExist()
         composeRule.onNodeWithTag("camera_tools_opt_face_track").assertIsDisplayed().performClick()
-        assertEquals(1, wideAngleToggled)
         assertEquals(1, faceTrackToggled)
+    }
+
+    @Test
+    fun `cameraZoomSelector preserves 0_6x and 0_5x wide stops and auto switches with dial`() {
+        val stops06 = com.kimo.feature.camera.domain.model.CameraCapabilities.buildZoomStops(
+            minZoom = 0.6f,
+            maxZoom = 8.0f
+        )
+        assertEquals("0.6x", stops06.first().label)
+        assertEquals(0.6f, stops06.first().ratio, 0.001f)
+
+        val stops05 = com.kimo.feature.camera.domain.model.CameraCapabilities.buildZoomStops(
+            minZoom = 0.5f,
+            maxZoom = 8.0f
+        )
+        assertEquals("0.5x", stops05.first().label)
+        assertEquals(0.5f, stops05.first().ratio, 0.001f)
+
+        var selectedZoom by mutableStateOf(1.0f)
+        composeRule.setContent {
+            MaterialTheme {
+                com.kimo.feature.camera.presentation.components.CameraZoomSelector(
+                    stops = stops06,
+                    currentZoom = selectedZoom,
+                    minZoom = 0.6f,
+                    maxZoom = 8.0f,
+                    hapticsEnabled = false,
+                    onSelectZoom = { selectedZoom = it },
+                    onAnimateZoomTo = { selectedZoom = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("camera_zoom_stop_0.6x").assertIsDisplayed().performClick()
+        assertEquals(0.6f, selectedZoom, 0.001f)
+        assertTrue(selectedZoom < 0.92f)
+
+        composeRule.onNodeWithTag("camera_zoom_stop_1x").assertIsDisplayed().performClick()
+        assertEquals(1.0f, selectedZoom, 0.001f)
+        assertFalse(selectedZoom < 0.92f)
     }
 
     @Test

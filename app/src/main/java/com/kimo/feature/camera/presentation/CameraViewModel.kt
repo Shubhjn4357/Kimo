@@ -1547,7 +1547,15 @@ class CameraViewModel(
         if (next == CameraLensFacing.BACK && !state.capabilities.hasBackCamera) return
         cameraController.liveGlProcessor.clearUserFocusOverride()
         cameraController.liveGlProcessor.clearAiPersonMask()
-        _uiState.update { it.copy(lensFacing = next, zoomRatio = 1.0f, exposureIndex = 0) }
+        _uiState.update {
+            it.copy(
+                lensFacing = next,
+                zoomRatio = 1.0f,
+                isWideAngleMode = false,
+                preWideAngleZoomSnapshot = null,
+                exposureIndex = 0
+            )
+        }
     }
 
     fun cycleFlashMode() {
@@ -1697,11 +1705,7 @@ class CameraViewModel(
         }
         cameraController.setZoomRatio(clamped)
         _uiState.update { cur ->
-            val wideSynced = if (caps.minZoomRatio < 0.92f) {
-                clamped < 0.85f
-            } else {
-                cur.isWideAngleMode && clamped <= caps.minZoomRatio + 0.08f
-            }
+            val wideSynced = (caps.hasUltraWideLens || caps.minZoomRatio < 0.92f) && clamped < 0.92f
             if (kotlin.math.abs(cur.zoomRatio - clamped) > 0.003f || cur.isWideAngleMode != wideSynced) {
                 cur.copy(
                     zoomRatio = clamped,
@@ -1721,11 +1725,7 @@ class CameraViewModel(
         if (kotlin.math.abs(_uiState.value.zoomRatio - ratio) > 0.008f) {
             lastZoomTickStep = (ratio * 10f).roundToInt()
             _uiState.update { cur ->
-                val wideSynced = if (caps.minZoomRatio < 0.92f) {
-                    ratio < 0.85f
-                } else {
-                    cur.isWideAngleMode && ratio <= caps.minZoomRatio + 0.08f
-                }
+                val wideSynced = (caps.hasUltraWideLens || caps.minZoomRatio < 0.92f) && ratio < 0.92f
                 cur.copy(
                     zoomRatio = ratio,
                     isWideAngleMode = wideSynced

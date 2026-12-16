@@ -177,6 +177,12 @@ class CameraXController(
     private var mainBackLogicalMinZoom: Float = 1.0f
 
     @Volatile
+    private var mainBackMaxZoom: Float = 4.0f
+
+    @Volatile
+    private var physicalUltraWideMinZoom: Float = 0.6f
+
+    @Volatile
     private var activeUsingPhysicalUltraWide: Boolean = false
 
     @Volatile
@@ -487,7 +493,16 @@ class CameraXController(
                 extMgr = extMgr,
                 selectorForExt = baseSelector
             )
-            mainBackLogicalMinZoom = (mainBackInfo?.zoomState?.value?.minZoomRatio ?: caps.minZoomRatio).coerceAtLeast(0.1f)
+            val mainBackStateMin = mainBackInfo?.zoomState?.value?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
+            val mainBackC2Min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mainBackInfo != null) {
+                runCatching {
+                    Camera2CameraInfo.from(mainBackInfo)
+                        .getCameraCharacteristic(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                        ?.lower
+                }.getOrNull()?.takeIf { it > 0.1f } ?: 1.0f
+            } else 1.0f
+            mainBackLogicalMinZoom = minOf(mainBackStateMin, mainBackC2Min).coerceAtLeast(0.1f)
+            mainBackMaxZoom = caps.maxZoomRatio
             cachedMinZoom = caps.minZoomRatio
             cachedMaxZoom = caps.maxZoomRatio
             onCapabilitiesReady(caps)
@@ -1081,10 +1096,29 @@ class CameraXController(
                     lensFacing = lensFacing
                 )
 
+                val initialHwTarget = computeHardwareZoomTarget(boundCamera, zoomRatio.coerceIn(cachedMinZoom, cachedMaxZoom))
+                if (kotlin.math.abs(initialHwTarget - (boundCamera.cameraInfo.zoomState.value?.zoomRatio ?: 1.0f)) > 0.015f) {
+                    runCatching { boundCamera.cameraControl.setZoomRatio(initialHwTarget) }
+                }
+
                 val observer = Observer<ZoomState> { zoomState ->
-                    cachedMinZoom = zoomState.minZoomRatio
-                    cachedMaxZoom = zoomState.maxZoomRatio
-                    onZoomChanged(zoomState.zoomRatio)
+                    if (activeUsingPhysicalUltraWide) {
+                        cachedMinZoom = physicalUltraWideMinZoom
+                        cachedMaxZoom = mainBackMaxZoom.coerceAtLeast(2.0f)
+                        val mappedZoom = (zoomState.zoomRatio * physicalUltraWideMinZoom)
+                            .coerceIn(physicalUltraWideMinZoom, 0.95f)
+                        onZoomChanged(mappedZoom)
+                    } else {
+                        val obsMin = minOf(zoomState.minZoomRatio, mainBackLogicalMinZoom).coerceAtLeast(0.1f)
+                        cachedMinZoom = if (physicalUltraWideCameraId != null && obsMin >= 0.92f) {
+                            physicalUltraWideMinZoom
+                        } else {
+                            obsMin
+                        }
+                        cachedMaxZoom = zoomState.maxZoomRatio
+                        mainBackMaxZoom = zoomState.maxZoomRatio
+                        onZoomChanged(zoomState.zoomRatio)
+                    }
                 }
                 observedCameraInfo = boundCamera.cameraInfo
                 zoomObserver = observer
@@ -1975,7 +2009,15 @@ class CameraXController(
     private fun detectPhysicalRearUltraWideCameraId(provider: ProcessCameraProvider): String? {
         return runCatching {
             val defaultBack = runCatching { provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
-            val defaultLogicalMin = defaultBack?.zoomState?.value?.minZoomRatio ?: 1.0f
+            val stateLogicalMin = defaultBack?.zoomState?.value?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
+            val c2LogicalMin = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && defaultBack != null) {
+                runCatching {
+                    Camera2CameraInfo.from(defaultBack)
+                        .getCameraCharacteristic(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                        ?.lower
+                }.getOrNull()?.takeIf { it > 0.1f } ?: 1.0f
+            } else 1.0f
+            val defaultLogicalMin = minOf(stateLogicalMin, c2LogicalMin)
             // If logical multi-camera already exposes < 0.90x zoom natively, CameraX auto-shifts lenses seamlessly!
             if (defaultLogicalMin < 0.90f) return@runCatching null
 
@@ -2002,6 +2044,11 @@ class CameraXController(
                     widestFocal = minFocal
                     widestId = c2.cameraId
                 }
+            }
+            if (widestId != null && defaultFocal > 0f) {
+                val ratio = (widestFocal / defaultFocal).coerceIn(0.5f, 0.7f)
+                val rounded = ((ratio * 10f).let { kotlin.math.round(it) / 10f }).coerceIn(0.5f, 0.7f)
+                physicalUltraWideMinZoom = rounded
             }
             widestId
         }.getOrNull()
@@ -2030,13 +2077,23 @@ class CameraXController(
         if (cameraInfo == null) {
             return CameraCapabilities(hasBackCamera = hasBack, hasFrontCamera = hasFront)
         }
-        val zoomState = cameraInfo.zoomState.value
-        val logicalMinZoom = (zoomState?.minZoomRatio ?: 1.0f).coerceAtLeast(0.1f)
-        val hasUltraWide = logicalMinZoom < 0.88f || hasSeparatePhysicalUltraWide
-        val minZoom = if (hasUltraWide) minOf(logicalMinZoom, 0.5f) else logicalMinZoom
-        val maxZoom = (zoomState?.maxZoomRatio ?: 4.0f).coerceAtLeast(minZoom)
-
         val c2Info = runCatching { Camera2CameraInfo.from(cameraInfo) }.getOrNull()
+        val zoomState = cameraInfo.zoomState.value
+        val c2ZoomRange = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { c2Info?.getCameraCharacteristic(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) }.getOrNull()
+        } else null
+        val c2Min = c2ZoomRange?.lower?.takeIf { it > 0.1f } ?: 1.0f
+        val stateMin = zoomState?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
+        val logicalMinZoom = minOf(stateMin, c2Min).coerceAtLeast(0.1f)
+        val hasUltraWide = logicalMinZoom < 0.92f || hasSeparatePhysicalUltraWide
+        val minZoom = when {
+            logicalMinZoom < 0.92f -> logicalMinZoom
+            hasSeparatePhysicalUltraWide -> physicalUltraWideMinZoom.coerceIn(0.5f, 0.7f)
+            else -> logicalMinZoom
+        }
+        val c2Max = c2ZoomRange?.upper?.takeIf { it >= minZoom } ?: 1.0f
+        val maxZoom = maxOf((zoomState?.maxZoomRatio ?: 4.0f), c2Max).coerceAtLeast(minZoom)
+
         val streamMap = runCatching {
             c2Info?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         }.getOrNull()
@@ -2283,16 +2340,20 @@ class CameraXController(
         }
 
         val cam = camera ?: return
+        val hwTarget = computeHardwareZoomTarget(cam, clamped)
+        cam.cameraControl.setZoomRatio(hwTarget)
+    }
+
+    private fun computeHardwareZoomTarget(cam: androidx.camera.core.Camera, desiredZoom: Float): Float {
         val camState = cam.cameraInfo.zoomState.value
         val hwMin = camState?.minZoomRatio ?: 1.0f
         val hwMax = camState?.maxZoomRatio ?: cachedMaxZoom
-        val hwTarget = if (activeUsingPhysicalUltraWide) {
-            // Map 0.5x..0.95x onto the physical ultra-wide lens's 1.0x..1.9x range
-            ((clamped / 0.5f).coerceIn(hwMin, hwMax))
+        return if (activeUsingPhysicalUltraWide) {
+            val base = physicalUltraWideMinZoom.coerceIn(0.4f, 0.9f)
+            (desiredZoom / base).coerceIn(hwMin, hwMax)
         } else {
-            clamped.coerceIn(hwMin, hwMax)
+            desiredZoom.coerceIn(hwMin, hwMax)
         }
-        cam.cameraControl.setZoomRatio(hwTarget)
     }
 
     fun setExposureIndex(index: Int) {
