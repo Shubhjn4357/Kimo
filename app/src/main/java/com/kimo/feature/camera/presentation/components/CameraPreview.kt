@@ -651,6 +651,11 @@ fun CameraPreview(
         state.capabilities.supportsConcurrentDualCamera &&
         !dualHardwareBindFailed
     val isPortraitHardwareBokeh = state.captureMode == CameraCaptureMode.PORTRAIT && !hasCustomGpuLook
+    val wideBypassExtension = state.isWideAngleMode && (
+        state.captureMode == CameraCaptureMode.PORTRAIT ||
+            state.nightBoostEnabled ||
+            state.quality.colorMode == com.kimo.feature.camera.domain.model.CameraColorMode.HDR
+        )
     LaunchedEffect(
         state.cameraPermissionGranted,
         state.cameraAvailable,
@@ -658,6 +663,7 @@ fun CameraPreview(
         wantsDualHardwareConcurrent,
         hardwareSessionGroup,
         isPortraitHardwareBokeh,
+        wideBypassExtension,
         state.quality.resolution,
         state.quality.fps,
         state.quality.colorMode,

@@ -360,12 +360,13 @@ class CameraXController(
         }
         val previewIdentity = System.identityHashCode(previewView)
         val uwFlag = if (activeUsingPhysicalUltraWide && lensFacing == CameraLensFacing.BACK) "UW" else "MAIN"
+        val wideExtBypassFlag = if (zoomRatio < 0.92f && activeExtensionMode != ExtensionMode.NONE) "WB1" else "WB0"
         val analysisFlag = if (enableFrameAnalysis) "AN1" else "AN0"
         val sessionGroup = hardwareSessionGroup(captureMode)
         val nightExtTag = if (nightBoostEnabled && captureMode == CameraCaptureMode.PHOTO && !hasCustomGpuLook) "N1" else "N0"
         val bokehExtTag = if (captureMode == CameraCaptureMode.PORTRAIT && !hasCustomGpuLook) "B1" else "B0"
         val proFmtTag = "${if (qualityConfig.ultraHdrEnabled) "UH1" else "UH0"}_${if (qualityConfig.rawCaptureEnabled) "R1" else "R0"}"
-        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$analysisFlag|$sessionGroup|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}|$nightExtTag|$bokehExtTag|$proFmtTag"
+        val signature = "$previewIdentity|${lensFacing.name}|$uwFlag|$wideExtBypassFlag|$analysisFlag|$sessionGroup|${qualityConfig.resolution.name}|${qualityConfig.fps}|${qualityConfig.colorMode.name}|${qualityConfig.videoStabilizationEnabled}|$nightExtTag|$bokehExtTag|$proFmtTag"
         if (cameraProvider != null && lastBindSignature == signature && camera != null) {
             applyFlashMode(flashMode, lensFacing)
             syncCaptureModeHardwareProfile(captureMode)
@@ -495,7 +496,8 @@ class CameraXController(
                 supportsNightExtension = nightExtensionAvailable,
                 supportsHdrExtension = hdrExtensionAvailable,
                 ultraHdrEnabled = qualityConfig.ultraHdrEnabled,
-                rawCaptureEnabled = qualityConfig.rawCaptureEnabled
+                rawCaptureEnabled = qualityConfig.rawCaptureEnabled,
+                zoomRatio = zoomRatio
             )
             val glWillBeActive = !glEffectDisabledForSession && requestedExtensionMode == ExtensionMode.NONE
             val selector = if (requestedExtensionMode != ExtensionMode.NONE && extMgr != null) {
@@ -526,6 +528,19 @@ class CameraXController(
                 extMgr = extMgr,
                 selectorForExt = baseSelector
             )
+            val activeSensorCaps = if (activeUsingPhysicalUltraWide && cameraInfo != null && cameraInfo !== mainBackInfo) {
+                queryCapabilities(
+                    cameraInfo = cameraInfo,
+                    hasBack = hasBack,
+                    hasFront = hasFront,
+                    lensFacing = lensFacing,
+                    hasSeparatePhysicalUltraWide = true,
+                    extMgr = extMgr,
+                    selectorForExt = baseSelector
+                )
+            } else {
+                caps
+            }
             val mainBackStateMin = mainBackInfo?.zoomState?.value?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
             val mainBackC2Min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mainBackInfo != null) {
                 runCatching {
@@ -543,10 +558,10 @@ class CameraXController(
                 onCapabilitiesReady(caps)
             }
 
-            val resolvedResolution = if (qualityConfig.resolution in caps.supportedResolutions) {
+            val resolvedResolution = if (qualityConfig.resolution in activeSensorCaps.supportedResolutions) {
                 qualityConfig.resolution
             } else {
-                caps.supportedResolutions.lastOrNull() ?: CameraResolution.FHD_1080P
+                activeSensorCaps.supportedResolutions.lastOrNull() ?: CameraResolution.FHD_1080P
             }
 
             val targetQuality = when (resolvedResolution) {
@@ -563,7 +578,7 @@ class CameraXController(
 
             val useHdr = shouldUseHdr10Stream(
                 requestedHdr = qualityConfig.colorMode == CameraColorMode.HDR,
-                capsSupportsHdr = caps.supportsHdr,
+                capsSupportsHdr = activeSensorCaps.supportsHdr,
                 captureMode = captureMode,
                 glEffectEnabled = glWillBeActive,
                 glSupports10BitHlg = liveGlProcessor.supports10BitHlgPipeline(),
@@ -572,7 +587,7 @@ class CameraXController(
             liveGlProcessor.setHlg10InputActive(useHdr && glWillBeActive)
             val targetFps = when {
                 captureMode == CameraCaptureMode.SLOW_MO -> qualityConfig.fps.coerceAtLeast(30)
-                qualityConfig.fps in caps.supportedFps -> qualityConfig.fps
+                qualityConfig.fps in activeSensorCaps.supportedFps -> qualityConfig.fps
                 else -> 30
             }
             val preferLockedHighFps = captureMode == CameraCaptureMode.SLOW_MO || targetFps >= 60
@@ -689,7 +704,7 @@ class CameraXController(
                 if (useHdr) {
                     videoCaptureBuilder.setDynamicRange(DynamicRange.HLG_10_BIT)
                 }
-                if (wantsOemEis && caps.supportsVideoStabilization) {
+                if (wantsOemEis && activeSensorCaps.supportsVideoStabilization) {
                     videoCaptureBuilder.setVideoStabilizationEnabled(true)
                 }
                 return videoCaptureBuilder.build()
@@ -700,9 +715,9 @@ class CameraXController(
                 captureMode = captureMode,
                 ultraHdrRequested = qualityConfig.ultraHdrEnabled,
                 rawRequested = qualityConfig.rawCaptureEnabled,
-                supportsUltraHdr = caps.supportsUltraHdr,
-                supportsRaw = caps.supportsRawCapture,
-                supportsRawJpeg = caps.supportsRawJpegCapture,
+                supportsUltraHdr = activeSensorCaps.supportsUltraHdr,
+                supportsRaw = activeSensorCaps.supportsRawCapture,
+                supportsRawJpeg = activeSensorCaps.supportsRawJpegCapture,
                 extensionMode = requestedExtensionMode,
                 apiLevel = Build.VERSION.SDK_INT
             )
@@ -716,7 +731,7 @@ class CameraXController(
                 !isRawOutputFormat &&
                 requestedExtensionMode == ExtensionMode.NONE
             val chosenImageCaptureMode = selectImageCaptureMode(
-                isZslSupported = caps.supportsZsl,
+                isZslSupported = activeSensorCaps.supportsZsl,
                 captureMode = captureMode,
                 flashMode = flashMode,
                 hdrActive = qualityConfig.colorMode == CameraColorMode.HDR,
@@ -2133,32 +2148,59 @@ class CameraXController(
             // If logical multi-camera already exposes < 0.90x zoom natively, CameraX auto-shifts lenses seamlessly!
             if (defaultLogicalMin < 0.90f) return@runCatching null
 
-            val defaultId = defaultBack?.let { runCatching { Camera2CameraInfo.from(it).cameraId }.getOrNull() }
-            val defaultFocal = defaultBack?.let { info ->
-                runCatching {
-                    Camera2CameraInfo.from(info)
-                        .getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                        ?.minOrNull()
-                }.getOrNull()
-            } ?: 4.2f
+            val defaultC2 = defaultBack?.let { runCatching { Camera2CameraInfo.from(it) }.getOrNull() }
+            val defaultId = defaultC2?.cameraId
+            val defaultFocalList = defaultC2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                ?.filter { it > 0f }
+                ?.sorted()
+                .orEmpty()
+            // On logical multi-cameras that lock 3P zoom >= 1.0x, focal lengths may include sub-lenses ([1.6, 5.2]).
+            // Pick the 1x primary focal length (>= 3.2mm) instead of minOrNull so standalone ultrawide IDs still match.
+            val defaultMainFocal = defaultFocalList.firstOrNull { it >= 3.2f }
+                ?: defaultFocalList.maxOrNull()
+                ?: 4.2f
+            val defaultSensorWidthMm = defaultC2?.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                ?.width
+                ?.takeIf { it > 0.5f }
+                ?: 5.6f
+            val defaultTanHalfFov = (defaultSensorWidthMm / (2.0 * defaultMainFocal)).toFloat().coerceAtLeast(0.1f)
 
             var widestId: String? = null
-            var widestFocal = defaultFocal
+            var widestFocal = defaultMainFocal
+            var widestTanHalfFov = defaultTanHalfFov
             for (info in provider.availableCameraInfos) {
                 val c2 = runCatching { Camera2CameraInfo.from(info) }.getOrNull() ?: continue
                 val facing = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
                 if (facing != CameraCharacteristics.LENS_FACING_BACK) continue
                 if (c2.cameraId == defaultId) continue
+                val caps = c2.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                if (caps != null && CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in caps) {
+                    continue
+                }
+                val streamMap = c2.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                val previewSizes = streamMap?.getOutputSizes(android.graphics.SurfaceTexture::class.java)
+                if (previewSizes.isNullOrEmpty()) continue
+
                 val minFocal = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
                     ?.filter { it > 0f }
                     ?.minOrNull() ?: continue
-                if (minFocal < widestFocal * 0.80f || (minFocal < 3.2f && minFocal < widestFocal)) {
+                val sensorW = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                    ?.width
+                    ?.takeIf { it > 0.5f }
+                    ?: defaultSensorWidthMm
+                val candTanHalfFov = (sensorW / (2.0 * minFocal)).toFloat().coerceAtLeast(0.1f)
+                val isWiderByFov = candTanHalfFov > defaultTanHalfFov * 1.15f && candTanHalfFov >= widestTanHalfFov
+                val isWiderByFocal = minFocal < defaultMainFocal * 0.78f && (widestId == null || minFocal < widestFocal)
+                if (isWiderByFov || isWiderByFocal) {
                     widestFocal = minFocal
+                    widestTanHalfFov = maxOf(widestTanHalfFov, candTanHalfFov)
                     widestId = c2.cameraId
                 }
             }
-            if (widestId != null && defaultFocal > 0f) {
-                val ratio = (widestFocal / defaultFocal).coerceIn(0.5f, 0.7f)
+            if (widestId != null && defaultMainFocal > 0f) {
+                val fovRatio = (defaultTanHalfFov / widestTanHalfFov.coerceAtLeast(0.1f))
+                val focalRatio = (widestFocal / defaultMainFocal)
+                val ratio = minOf(fovRatio, focalRatio).coerceIn(0.5f, 0.7f)
                 val rounded = ((ratio * 10f).let { kotlin.math.round(it) / 10f }).coerceIn(0.5f, 0.7f)
                 physicalUltraWideMinZoom = rounded
             }
@@ -2407,13 +2449,20 @@ class CameraXController(
         if (req != null && kotlin.math.abs(req.zoomRatio - clamped) > 0.002f) {
             lastBindRequest = req.copy(zoomRatio = clamped)
         }
-        if (isInitializing) return
-
         val needsSeparatePhysicalShift = uwId != null && mainBackLogicalMinZoom >= 0.92f && req?.lensFacing == CameraLensFacing.BACK && activeRecording == null
+        val wantUltraWide = clamped < 0.92f
+        val wantMain = clamped >= 0.96f
+
+        if (isInitializing) {
+            if (needsSeparatePhysicalShift && req != null &&
+                ((wantUltraWide && !activeUsingPhysicalUltraWide) || (wantMain && activeUsingPhysicalUltraWide))
+            ) {
+                pendingRebind = { setZoomRatio(requestedLogicalZoom) }
+            }
+            return
+        }
 
         if (needsSeparatePhysicalShift) {
-            val wantUltraWide = clamped < 0.92f
-            val wantMain = clamped >= 0.96f
             if (wantUltraWide && !activeUsingPhysicalUltraWide) {
                 activeUsingPhysicalUltraWide = true
                 lastBindSignature = null
@@ -2463,15 +2512,24 @@ class CameraXController(
 
         val cam = camera ?: return
         val hwTarget = computeHardwareZoomTarget(cam, clamped)
-        val curHw = cam.cameraInfo.zoomState.value?.zoomRatio ?: 1.0f
-        if (kotlin.math.abs(hwTarget - curHw) > 0.004f) {
+        val curZoomState = cam.cameraInfo.zoomState.value
+        val curHw = curZoomState?.zoomRatio ?: 1.0f
+        if (curZoomState == null || kotlin.math.abs(hwTarget - curHw) > 0.004f) {
             runCatching { cam.cameraControl.setZoomRatio(hwTarget) }
         }
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun computeHardwareZoomTarget(cam: androidx.camera.core.Camera, desiredZoom: Float): Float {
         val camState = cam.cameraInfo.zoomState.value
-        val hwMin = camState?.minZoomRatio ?: 1.0f
+        val c2Min = if (!activeUsingPhysicalUltraWide && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                Camera2CameraInfo.from(cam.cameraInfo)
+                    .getCameraCharacteristic(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                    ?.lower
+            }.getOrNull()?.takeIf { it > 0.1f }
+        } else null
+        val hwMin = camState?.minZoomRatio ?: c2Min ?: if (activeUsingPhysicalUltraWide) 1.0f else mainBackLogicalMinZoom
         val hwMax = camState?.maxZoomRatio ?: cachedMaxZoom
         return if (activeUsingPhysicalUltraWide) {
             val base = physicalUltraWideMinZoom.coerceIn(0.4f, 0.9f)
@@ -2688,7 +2746,8 @@ class CameraXController(
         if (range.lower >= range.upper) return
         val step = expState.exposureCompensationStep.toFloat().takeIf { it > 0f } ?: 0.33f
         val targetIdx = if (enabled) {
-            val boostSteps = (2.0f / step).toInt().coerceAtLeast(1)
+            // Gentle +1.0 EV hardware lift preserves true highlights while GL shader recovers shadow detail cleanly
+            val boostSteps = (1.0f / step).toInt().coerceAtLeast(1)
             (baseExposureIndex + boostSteps).coerceIn(range.lower, range.upper)
         } else {
             baseExposureIndex.coerceIn(range.lower, range.upper)
@@ -2949,9 +3008,10 @@ class CameraXController(
             supportsNightExtension: Boolean,
             supportsHdrExtension: Boolean,
             ultraHdrEnabled: Boolean = false,
-            rawCaptureEnabled: Boolean = false
+            rawCaptureEnabled: Boolean = false,
+            zoomRatio: Float = 1.0f
         ): Int {
-            if (hasCustomGpuLook || ultraHdrEnabled || rawCaptureEnabled) return ExtensionMode.NONE
+            if (hasCustomGpuLook || ultraHdrEnabled || rawCaptureEnabled || zoomRatio < 0.92f) return ExtensionMode.NONE
             return when {
                 captureMode == CameraCaptureMode.PORTRAIT && supportsBokehExtension -> ExtensionMode.BOKEH
                 captureMode == CameraCaptureMode.PHOTO && nightBoostEnabled && supportsNightExtension -> ExtensionMode.NIGHT

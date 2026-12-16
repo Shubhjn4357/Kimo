@@ -575,6 +575,24 @@ fun CameraScreen(
                     onImportToEditor = onImportMediaToEditor,
                     onOpenClipReview = { viewModel.setShowClipReviewSheet(true) },
                     onSetProSubModeVideo = viewModel::setProSubModeVideo,
+                    onCycleFlash = {
+                        if (!isCapturing) {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            viewModel.cycleFlashMode()
+                        }
+                    },
+                    onToggleHdr = {
+                        if (!isCapturing) {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            viewModel.toggleHdrMode()
+                        }
+                    },
+                    onCycleQuality = {
+                        if (!isCapturing) {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            viewModel.cycleResolution()
+                        }
+                    },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()

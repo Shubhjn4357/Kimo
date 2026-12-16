@@ -1519,12 +1519,21 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
                     rgb *= (1.0 - v * v * uVignette * 0.72);
                 }
 
-                // 10. Snapchat Night Boost adaptive low-light lift (shadow & gamma recovery without blowing highlights)
+                // 10. Smooth True-Color Night Boost (luminance-preserving shadow recovery with zero black-floor haze or hue shift)
                 if (uNightBoost > 0.01) {
-                    float lNight = dot(rgb, vec3(0.299, 0.587, 0.114));
-                    vec3 gammaLifted = pow(max(clamp(rgb, 0.0, 1.0), vec3(0.0001)), vec3(0.66)) * 1.08 + vec3(0.025);
-                    float shadowMask = 1.0 - smoothstep(0.45, 0.96, lNight);
-                    rgb = mix(rgb, clamp(gammaLifted, 0.0, 1.0), clamp(uNightBoost * (0.48 + 0.52 * shadowMask), 0.0, 1.0));
+                    float lNight = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+                    float liftCurve = pow(max(lNight, 0.0001), 0.70);
+                    float shadowMask = 1.0 - smoothstep(0.08, 0.82, lNight);
+                    float liftedLuma = mix(lNight, clamp(liftCurve * 1.05, 0.0, 1.0), shadowMask * 0.86);
+                    // Preserve original RGB chromaticity ratio so skintones & scene colors stay 100% True Color
+                    float ratio = liftedLuma / max(lNight, 0.0008);
+                    vec3 trueColorBoosted = clamp(rgb * clamp(ratio, 1.0, 2.35), 0.0, 1.0);
+                    // Gentle natural vibrance recovery exclusively in lifted shadows (no over-saturation)
+                    float maxCh = max(trueColorBoosted.r, max(trueColorBoosted.g, trueColorBoosted.b));
+                    float minCh = min(trueColorBoosted.r, min(trueColorBoosted.g, trueColorBoosted.b));
+                    float vibFactor = 1.0 + shadowMask * 0.14 * (1.0 - clamp(maxCh - minCh, 0.0, 1.0));
+                    trueColorBoosted = clamp(mix(vec3(liftedLuma), trueColorBoosted, vibFactor), 0.0, 1.0);
+                    rgb = mix(rgb, trueColorBoosted, clamp(uNightBoost, 0.0, 1.0));
                 }
 
                 // 11. Procedural animated GPU film grain
@@ -2820,6 +2829,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
     private var uniBgAspectLoc = -1
     private var uniLightWrapLoc = -1
     private var uniNightBoostLoc = -1
+    private var smoothedNightBoost = 0f
     private var uniAnamorphicFactorLoc = -1
     private var uniManualWbGainsLoc = -1
     private var uniIsPreviewTargetLoc = -1
@@ -3563,8 +3573,13 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             false
         }
 
+        smoothedNightBoost += (params.nightBoostLevel - smoothedNightBoost) * 0.18f
+        if (kotlin.math.abs(params.nightBoostLevel - smoothedNightBoost) < 0.005f) {
+            smoothedNightBoost = params.nightBoostLevel
+        }
+
         // Live GPU motion-adaptive temporal buffer runs when Night Boost OR Light Trails is active
-        temporalDenoiseReady = if (params.nightBoostLevel > 0.01f || params.lightTrailsIntensity > 0.01f) {
+        temporalDenoiseReady = if (smoothedNightBoost > 0.01f || params.lightTrailsIntensity > 0.01f) {
             renderTemporalDenoisePass(uprightTexMatrix)
         } else {
             temporalInitialized = false
@@ -3581,6 +3596,7 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
             cubeLutAtlas.initGlTexture()
         }
         val effIsIdentity = params.isIdentity &&
+            smoothedNightBoost <= 0.01f &&
             !effApplyMatrix &&
             abs(effStyleTone) <= 0.01f &&
             abs(effStyleColor) <= 0.01f &&
@@ -4090,7 +4106,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         GLES20.glUniform1f(uniBgAspectLoc, effBgAspect)
         GLES20.glUniform1f(uniLightWrapLoc, greenScreenLightWrap)
 
-        GLES20.glUniform1f(uniNightBoostLoc, params.nightBoostLevel)
+        val effectiveNightBoost = if (isPreviewTarget) smoothedNightBoost else maxOf(smoothedNightBoost, params.nightBoostLevel)
+        GLES20.glUniform1f(uniNightBoostLoc, effectiveNightBoost)
 
         GLES20.glEnableVertexAttribArray(uniPosLoc)
         GLES20.glVertexAttribPointer(uniPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadPosBuf)

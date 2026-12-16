@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
@@ -319,5 +320,111 @@ class FaceSubjectTrackingAndWideAngleTest {
         )
         assertEquals(0.6f, actionTransition.nextState.zoomRatio, 0.001f)
         assertEquals(0.6f, actionTransition.hardwareZoomToApply ?: 1.0f, 0.001f)
+    }
+
+    @Test
+    fun `zoomRatioToFocalMm maps 0_6x to 14mm and 1x to 24mm`() {
+        assertEquals(12, com.kimo.feature.camera.presentation.components.zoomRatioToFocalMm(0.5f))
+        assertEquals(14, com.kimo.feature.camera.presentation.components.zoomRatioToFocalMm(0.6f))
+        assertEquals(24, com.kimo.feature.camera.presentation.components.zoomRatioToFocalMm(1.0f))
+        assertEquals(48, com.kimo.feature.camera.presentation.components.zoomRatioToFocalMm(2.0f))
+        assertEquals(72, com.kimo.feature.camera.presentation.components.zoomRatioToFocalMm(3.0f))
+        assertEquals(120, com.kimo.feature.camera.presentation.components.zoomRatioToFocalMm(5.0f))
+    }
+
+    @Test
+    fun `selectVendorExtensionMode bypasses extensions when zoom is in wide range`() {
+        assertEquals(
+            androidx.camera.extensions.ExtensionMode.BOKEH,
+            com.kimo.feature.camera.data.camera.CameraXController.selectVendorExtensionMode(
+                captureMode = CameraCaptureMode.PORTRAIT,
+                colorMode = com.kimo.feature.camera.domain.model.CameraColorMode.SDR,
+                nightBoostEnabled = false,
+                hasCustomGpuLook = false,
+                supportsBokehExtension = true,
+                supportsNightExtension = true,
+                supportsHdrExtension = true,
+                zoomRatio = 1.0f
+            )
+        )
+        assertEquals(
+            androidx.camera.extensions.ExtensionMode.NONE,
+            com.kimo.feature.camera.data.camera.CameraXController.selectVendorExtensionMode(
+                captureMode = CameraCaptureMode.PORTRAIT,
+                colorMode = com.kimo.feature.camera.domain.model.CameraColorMode.HDR,
+                nightBoostEnabled = true,
+                hasCustomGpuLook = false,
+                supportsBokehExtension = true,
+                supportsNightExtension = true,
+                supportsHdrExtension = true,
+                zoomRatio = 0.6f
+            )
+        )
+    }
+
+    @Test
+    fun `cameraTopBar flash hdr and quality buttons toggle directly without opening tools window`() {
+        var toolsOpened = 0
+        var flashCycled = 0
+        var hdrToggled = 0
+        var qualityCycled = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                    com.kimo.feature.camera.presentation.components.CameraTopBar(
+                        state = CameraUiState(captureMode = CameraCaptureMode.VIDEO),
+                        onOpenToolsWindow = { toolsOpened++ },
+                        onOpenStoryboard = {},
+                        onImportToEditor = {},
+                        onOpenClipReview = {},
+                        onCycleFlash = { flashCycled++ },
+                        onToggleHdr = { hdrToggled++ },
+                        onCycleQuality = { qualityCycled++ }
+                    )
+                    com.kimo.feature.camera.presentation.components.CameraTopBar(
+                        state = CameraUiState(captureMode = CameraCaptureMode.PHOTO),
+                        onOpenToolsWindow = { toolsOpened++ },
+                        onOpenStoryboard = {},
+                        onImportToEditor = {},
+                        onOpenClipReview = {},
+                        onCycleFlash = { flashCycled++ },
+                        onToggleHdr = { hdrToggled++ },
+                        onCycleQuality = { qualityCycled++ }
+                    )
+                }
+            }
+        }
+
+        composeRule.onAllNodesWithTag("camera_header_flash_status")[0].assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("camera_header_quality_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("camera_header_hdr_status").assertIsDisplayed().performClick()
+        assertEquals(1, flashCycled)
+        assertEquals(1, qualityCycled)
+        assertEquals(1, hdrToggled)
+        assertEquals(0, toolsOpened)
+    }
+
+    @Test
+    fun `cameraModeCarousel renders frosted active pill`() {
+        composeRule.setContent {
+            MaterialTheme {
+                com.kimo.feature.camera.presentation.components.CameraModeCarousel(
+                    currentMode = CameraCaptureMode.VIDEO,
+                    maxSlowMoFps = 120,
+                    quality = CameraQualityConfig(),
+                    supportedResolutions = listOf(CameraResolution.FHD_1080P),
+                    supportedFps = listOf(30),
+                    timerMode = TimerCountdownMode.OFF,
+                    hapticsEnabled = false,
+                    onSelectMode = {},
+                    showInlineToolsWindow = false
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("camera_capture_mode_strip").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_mode_active_frosted_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_mode_video").assertIsDisplayed()
     }
 }

@@ -22,18 +22,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -130,13 +131,15 @@ fun CameraModeCarousel(
     val slotWidthDp = 76.dp
     val slotWidthPx = with(density) { slotWidthDp.toPx() }
     val dragOffsetPx = remember { Animatable(0f) }
+    var isDraggingStrip by remember { mutableStateOf(false) }
+    var liveDragOffsetPx by remember { mutableFloatStateOf(0f) }
     var lastHapticPreviewIdx by remember { mutableIntStateOf(activeIdx) }
     var inlineToolsVisible by remember { mutableStateOf(false) }
 
     // Smoothly spring back to 0 when external selection changes mode
     LaunchedEffect(activeIdx) {
         lastHapticPreviewIdx = activeIdx
-        if (abs(dragOffsetPx.value) > 0.5f) {
+        if (!isDraggingStrip && abs(dragOffsetPx.value) > 0.5f) {
             dragOffsetPx.animateTo(
                 targetValue = 0f,
                 animationSpec = spring(dampingRatio = 0.80f, stiffness = 520f)
@@ -177,16 +180,18 @@ fun CameraModeCarousel(
             )
         }
 
-        // Integrated, borderless Live-Draggable Camera Mode Strip
+        // Integrated, Frosted-Pill Live-Draggable Camera Mode Strip
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .width(256.dp)
-                .height(38.dp)
+                .width(272.dp)
+                .height(42.dp)
                 .clipToBounds()
                 .pointerInput(slotWidthPx, modes.size) {
                     detectHorizontalDragGestures(
                         onDragStart = {
+                            isDraggingStrip = true
+                            liveDragOffsetPx = dragOffsetPx.value
                             lastHapticPreviewIdx = latestActiveIdx
                         },
                         onHorizontalDrag = { change, dragAmount ->
@@ -194,7 +199,7 @@ fun CameraModeCarousel(
                             val curIdx = latestActiveIdx
                             val minDrag = -((modes.lastIndex - curIdx) * slotWidthPx) - slotWidthPx * 0.28f
                             val maxDrag = (curIdx * slotWidthPx) + slotWidthPx * 0.28f
-                            val rawNext = dragOffsetPx.value + dragAmount
+                            val rawNext = liveDragOffsetPx + dragAmount
                             // Gentle rubber-band resistance past ends
                             val bounded = when {
                                 rawNext < -((modes.lastIndex - curIdx) * slotWidthPx) -> {
@@ -208,7 +213,7 @@ fun CameraModeCarousel(
                                 else -> rawNext
                             }.coerceIn(minDrag, maxDrag)
 
-                            scope.launch { dragOffsetPx.snapTo(bounded) }
+                            liveDragOffsetPx = bounded
 
                             val previewIdx = resolveDraggedModeIndex(curIdx, bounded, slotWidthPx, modes.size)
                             if (previewIdx != lastHapticPreviewIdx) {
@@ -218,16 +223,19 @@ fun CameraModeCarousel(
                         },
                         onDragEnd = {
                             val curIdx = latestActiveIdx
-                            val targetIdx = resolveDraggedModeIndex(curIdx, dragOffsetPx.value, slotWidthPx, modes.size)
+                            val finalDragPx = liveDragOffsetPx
+                            val targetIdx = resolveDraggedModeIndex(curIdx, finalDragPx, slotWidthPx, modes.size)
                             val deltaSlots = targetIdx - curIdx
+                            isDraggingStrip = false
                             scope.launch {
-                                if (targetIdx != curIdx) {
-                                    // Preserve visual continuity while switching activeIdx so zero jump occurs!
-                                    val residualPx = dragOffsetPx.value + deltaSlots * slotWidthPx
+                                val startPx = if (targetIdx != curIdx) {
                                     KimoHaptics.performSegmentSelect(view, latestHaptics)
                                     latestOnSelectMode(modes[targetIdx])
-                                    dragOffsetPx.snapTo(residualPx)
+                                    finalDragPx + deltaSlots * slotWidthPx
+                                } else {
+                                    finalDragPx
                                 }
+                                dragOffsetPx.snapTo(startPx)
                                 dragOffsetPx.animateTo(
                                     targetValue = 0f,
                                     animationSpec = spring(dampingRatio = 0.78f, stiffness = 540f)
@@ -235,7 +243,10 @@ fun CameraModeCarousel(
                             }
                         },
                         onDragCancel = {
+                            val finalDragPx = liveDragOffsetPx
+                            isDraggingStrip = false
                             scope.launch {
+                                dragOffsetPx.snapTo(finalDragPx)
                                 dragOffsetPx.animateTo(
                                     targetValue = 0f,
                                     animationSpec = spring(dampingRatio = 0.80f, stiffness = 500f)
@@ -252,13 +263,53 @@ fun CameraModeCarousel(
                     .fillMaxSize()
                     .clipToBounds()
             ) {
-                val modeShadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.78f),
-                    offset = Offset(0f, 1.5f),
-                    blurRadius = 5f
+                val modeShadow = remember {
+                    Shadow(
+                        color = Color.Black.copy(alpha = 0.78f),
+                        offset = Offset(0f, 1.5f),
+                        blurRadius = 5f
+                    )
+                }
+                val baseLabelStyle = MaterialTheme.typography.labelSmall
+                val modeLabelStyle = remember(baseLabelStyle, modeShadow) {
+                    baseLabelStyle.copy(
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.7.sp,
+                        shadow = modeShadow
+                    )
+                }
+                val frostedFillBrush = remember {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.24f),
+                            Color.White.copy(alpha = 0.11f),
+                            Color.White.copy(alpha = 0.16f)
+                        )
+                    )
+                }
+                val frostedBorderBrush = remember {
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.56f),
+                            Color.White.copy(alpha = 0.16f)
+                        )
+                    )
+                }
+
+                // Centered Frosted-Style Active Pill behind the focused mode slot
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .width(78.dp)
+                        .height(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.26f))
+                        .background(frostedFillBrush)
+                        .border(width = 1.dp, brush = frostedBorderBrush, shape = CircleShape)
+                        .testTag("camera_mode_active_frosted_pill")
                 )
 
-                val currentLiveDragPx = dragOffsetPx.value
+                val currentLiveDragPx = if (isDraggingStrip) liveDragOffsetPx else dragOffsetPx.value
                 modes.forEachIndexed { idx, mode ->
                     val offsetX = computeCenteredModeOffsetPx(
                         modeIndex = idx,
@@ -272,14 +323,14 @@ fun CameraModeCarousel(
                         (1f - (distFromCenter - 1.15f) / 0.65f).coerceIn(0f, 1f)
                     } else 1f
                     val itemScale = 0.88f + 0.12f * focusWeight
-                    val itemAlpha = ((0.44f + 0.56f * focusWeight) * edgeFade).coerceIn(0f, 1f)
+                    val itemAlpha = ((0.46f + 0.54f * focusWeight) * edgeFade).coerceIn(0f, 1f)
                     val labelColor = lerp(Color.White.copy(alpha = 0.88f), KimoPalette.FocusGold, focusWeight)
 
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .width(slotWidthDp)
-                            .height(34.dp)
+                            .height(36.dp)
                             .graphicsLayer {
                                 translationX = offsetX
                                 scaleX = itemScale
@@ -315,11 +366,7 @@ fun CameraModeCarousel(
                     ) {
                         Text(
                             text = mode.label.uppercase(),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.5.sp,
-                                letterSpacing = 0.7.sp,
-                                shadow = modeShadow
-                            ),
+                            style = modeLabelStyle,
                             fontWeight = if (focusWeight > 0.55f) FontWeight.ExtraBold else FontWeight.SemiBold,
                             color = labelColor,
                             textAlign = TextAlign.Center,
@@ -329,16 +376,6 @@ fun CameraModeCarousel(
                         )
                     }
                 }
-
-                // Minimal optical 4dp center gold dot indicator under active mode
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 1.dp)
-                        .size(4.dp)
-                        .clip(CircleShape)
-                        .background(KimoPalette.FocusGold)
-                )
             }
         }
     }

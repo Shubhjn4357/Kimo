@@ -87,6 +87,13 @@ data class ZoomDialTick(
 )
 
 /**
+ * Maps optical zoom ratio to 35mm-equivalent focal length where 1x = 24mm and 0.6x = 14mm
+ * (and 0.5x = 12mm, 2x = 48mm, 3x = 72mm, 5x = 120mm).
+ */
+fun zoomRatioToFocalMm(zoomRatio: Float): Int =
+    (zoomRatio * 24f).roundToInt().coerceAtLeast(10)
+
+/**
  * Shared logarithmic zoom normalization mapping [minZoom..maxZoom] -> [0f..1f].
  * Used identically by radial tick placement, numeric stop labels, and gesture delta math.
  */
@@ -212,7 +219,7 @@ fun CameraZoomSelector(
         label = "zoom_dial_expand"
     )
     val containerHeight by animateDpAsState(
-        targetValue = if (dialExpanded) 140.dp else 46.dp,
+        targetValue = if (dialExpanded) 144.dp else 54.dp,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
         label = "zoom_container_height"
     )
@@ -304,30 +311,51 @@ fun CameraZoomSelector(
         // Layer 1: Concentric Curved Crescent Zoom Pill & Curved Number Line hugging the circular capture button
         if (expandProgress < 0.98f) {
             val closestStop = stops.minByOrNull { abs(it.ratio - displayedZoom) }
-            val textShadow = Shadow(
-                color = Color.Black.copy(alpha = 0.72f),
-                offset = Offset(0f, 1f),
-                blurRadius = 3f
-            )
+            val textShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.72f),
+                    offset = Offset(0f, 1f),
+                    blurRadius = 3f
+                )
+            }
+            val basePillStyle = MaterialTheme.typography.labelSmall
+            val selectedPillTextStyle = remember(basePillStyle, textShadow) {
+                basePillStyle.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFeatureSettings = "tnum",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    lineHeight = 12.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.Both
+                    ),
+                    shadow = textShadow
+                )
+            }
+            val unselectedPillTextStyle = remember(basePillStyle, textShadow) {
+                basePillStyle.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontFeatureSettings = "tnum",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 12.sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.Both
+                    ),
+                    shadow = textShadow
+                )
+            }
 
-            val pillTextStyle = MaterialTheme.typography.labelSmall.copy(
-                fontFamily = JetBrainsMonoFontFamily,
-                fontFeatureSettings = "tnum",
-                lineHeight = 12.sp,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                lineHeightStyle = LineHeightStyle(
-                    alignment = LineHeightStyle.Alignment.Center,
-                    trim = LineHeightStyle.Trim.Both
-                ),
-                shadow = textShadow
-            )
-
-            val pillWidthDp = (stops.size * 44 + 24).coerceIn(148, 260).dp
+            val pillWidthDp = (stops.size * 46 + 34).coerceIn(156, 290).dp
             BoxWithConstraints(
                 contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
                     .width(pillWidthDp)
-                    .height(44.dp)
+                    .height(54.dp)
                     .graphicsLayer {
                         val inv = 1f - expandProgress
                         alpha = inv
@@ -338,24 +366,24 @@ fun CameraZoomSelector(
             ) {
                 val density = LocalDensity.current
                 val wPx = with(density) { maxWidth.toPx() }
-                // Concentric arc centered directly over the circular shutter button below
-                val arcRadiusPx = with(density) { 142.dp.toPx() }
-                val crestYPx = with(density) { 21.dp.toPx() }
+                // Concentric arc with generous chord spacing so pills never overlap or clip
+                val arcRadiusPx = with(density) { 176.dp.toPx() }
+                val crestYPx = with(density) { 16.dp.toPx() }
                 val centerX = wPx / 2f
                 val centerY = crestYPx + arcRadiusPx
                 val stepDeg = when {
                     stops.size <= 2 -> 16f
-                    stops.size == 3 -> 14.5f
-                    stops.size == 4 -> 12.5f
-                    else -> 10.5f
+                    stops.size == 3 -> 15f
+                    stops.size == 4 -> 13.5f
+                    else -> 12.5f
                 }
                 val midIdx = (stops.size - 1) / 2f
-                val totalSweepDeg = ((stops.size - 1).coerceAtLeast(1) * stepDeg) + 22f
+                val totalSweepDeg = ((stops.size - 1).coerceAtLeast(1) * stepDeg) + 20f
                 val startAngleDeg = 270f - totalSweepDeg / 2f
 
                 // Curved crescent pill track + curved number-line micro-ticks
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val bandStrokePx = 31.dp.toPx()
+                    val bandStrokePx = 27.dp.toPx()
                     val topLeft = Offset(centerX - arcRadiusPx, centerY - arcRadiusPx)
                     val arcSize = Size(arcRadiusPx * 2f, arcRadiusPx * 2f)
 
@@ -389,23 +417,23 @@ fun CameraZoomSelector(
 
                     // Subtle curved number-line tick dots along the inner rim hugging the shutter button
                     val tickCount = ((stops.size - 1).coerceAtLeast(1) * 4)
-                    val innerTickR = arcRadiusPx + 11.5.dp.toPx()
+                    val innerTickR = arcRadiusPx + 10.dp.toPx()
                     for (t in 0..tickCount) {
                         val frac = t.toFloat() / tickCount.coerceAtLeast(1).toFloat()
-                        val aDeg = (startAngleDeg + 11f) + frac * (totalSweepDeg - 22f)
+                        val aDeg = (startAngleDeg + 10f) + frac * (totalSweepDeg - 20f)
                         val aRad = aDeg * (PI / 180.0)
                         val isMajor = t % 4 == 0
                         val tx = centerX + (cos(aRad) * innerTickR).toFloat()
                         val ty = centerY + (sin(aRad) * innerTickR).toFloat()
                         drawCircle(
                             color = if (isMajor) KimoPalette.FocusGold.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.32f),
-                            radius = if (isMajor) 1.5.dp.toPx() else 0.95.dp.toPx(),
+                            radius = if (isMajor) 1.4.dp.toPx() else 0.9.dp.toPx(),
                             center = Offset(tx, ty)
                         )
                     }
                 }
 
-                // Curved stop medallions positioned and tangentially rotated along the arc around the capture button
+                // Curved stop medallions positioned and tangentially rotated along the arc with clean separation
                 stops.forEachIndexed { idx, stop ->
                     val isSelected = stop == closestStop
                     val isFractional = isSelected && abs(displayedZoom - stop.ratio) >= 0.12f
@@ -418,8 +446,8 @@ fun CameraZoomSelector(
                     val angleRad = (angleOffsetDeg - 90f) * (PI / 180.0)
                     val sx = centerX + (cos(angleRad) * arcRadiusPx).toFloat()
                     val sy = centerY + (sin(angleRad) * arcRadiusPx).toFloat()
-                    val pillW = if (isFractional) 44.dp else 34.dp
-                    val pillH = 28.dp
+                    val pillW = if (isFractional) 36.dp else 30.dp
+                    val pillH = 24.dp
                     val halfWPx = with(density) { (pillW / 2).toPx() }
                     val halfHPx = with(density) { (pillH / 2).toPx() }
 
@@ -458,10 +486,7 @@ fun CameraZoomSelector(
                     ) {
                         Text(
                             text = displayLabel,
-                            style = pillTextStyle.copy(
-                                fontSize = if (isSelected) 11.sp else 10.5.sp,
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
-                            ),
+                            style = if (isSelected) selectedPillTextStyle else unselectedPillTextStyle,
                             textAlign = TextAlign.Center,
                             color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.88f),
                             maxLines = 1,
@@ -487,7 +512,7 @@ fun CameraZoomSelector(
                     }
                     .testTag("camera_zoom_circular_dial")
             ) {
-                val activeFocalMm = (displayedZoom * 26f).roundToInt().coerceAtLeast(10)
+                val activeFocalMm = zoomRatioToFocalMm(displayedZoom)
                 val isWideLensActive = displayedZoom < 0.92f
                 Box(
                     modifier = Modifier
@@ -537,6 +562,7 @@ fun CameraZoomSelector(
                         )
                     }
 
+                    val needlePath = remember { Path() }
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val center = Offset(centerX, centerY)
                         val bandThickness = 72.dp.toPx()
@@ -616,26 +642,43 @@ fun CameraZoomSelector(
                             cap = StrokeCap.Round
                         )
                         val tipY = center.y - wheelRadiusPx - 1.dp.toPx()
-                        val tri = Path().apply {
-                            moveTo(center.x, tipY)
-                            lineTo(center.x - 4.2.dp.toPx(), tipY - 5.5.dp.toPx())
-                            lineTo(center.x + 4.2.dp.toPx(), tipY - 5.5.dp.toPx())
-                            close()
-                        }
-                        drawPath(tri, color = KimoPalette.FocusGold)
+                        needlePath.reset()
+                        needlePath.moveTo(center.x, tipY)
+                        needlePath.lineTo(center.x - 4.2.dp.toPx(), tipY - 5.5.dp.toPx())
+                        needlePath.lineTo(center.x + 4.2.dp.toPx(), tipY - 5.5.dp.toPx())
+                        needlePath.close()
+                        drawPath(needlePath, color = KimoPalette.FocusGold)
                     }
 
-                    // Positioned curved optical stops (`0.5x / 13MM`, `1x / 26MM`, `2x / 52MM`, etc.)
+                    // Positioned curved optical stops (`0.6x / 14MM`, `1x / 24MM`, `2x / 48MM`, etc.)
                     // Aligned 1:1 radially along each stop's major tick ray with zero vertical font-padding drift
-                    val dialLabelStyle = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontFeatureSettings = "tnum",
-                        platformStyle = PlatformTextStyle(includeFontPadding = false),
-                        lineHeightStyle = LineHeightStyle(
-                            alignment = LineHeightStyle.Alignment.Center,
-                            trim = LineHeightStyle.Trim.Both
+                    val baseDialStyle = MaterialTheme.typography.labelSmall
+                    val stopRatioStyle = remember(baseDialStyle) {
+                        baseDialStyle.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFeatureSettings = "tnum",
+                            fontSize = 10.5.sp,
+                            lineHeight = 12.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(
+                                alignment = LineHeightStyle.Alignment.Center,
+                                trim = LineHeightStyle.Trim.Both
+                            )
                         )
-                    )
+                    }
+                    val stopFocalStyle = remember(baseDialStyle) {
+                        baseDialStyle.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontFeatureSettings = "tnum",
+                            fontSize = 8.sp,
+                            lineHeight = 9.sp,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(
+                                alignment = LineHeightStyle.Alignment.Center,
+                                trim = LineHeightStyle.Trim.Both
+                            )
+                        )
+                    }
                     stops.forEach { stop ->
                         val stopNorm = zoomRatioToNormalized(stop.ratio, safeMin, safeMax)
                         val relDeg = (stopNorm - curNorm) * spanDeg
@@ -646,7 +689,7 @@ fun CameraZoomSelector(
                             val ly = centerY + (sin(angleRad) * labelRadiusPx).toFloat()
                             if (ly in 0f..(hPx + 6f)) {
                                 val isNear = abs(stop.ratio - displayedZoom) < 0.14f
-                                val focalMm = (stop.ratio * 26f).roundToInt().coerceAtLeast(10)
+                                val focalMm = zoomRatioToFocalMm(stop.ratio)
                                 val halfW = with(density) { 26.dp.toPx() }
                                 val halfH = with(density) { 14.dp.toPx() }
                                 Column(
@@ -671,10 +714,7 @@ fun CameraZoomSelector(
                                 ) {
                                     Text(
                                         text = stop.label.uppercase(),
-                                        style = dialLabelStyle.copy(
-                                            fontSize = 10.5.sp,
-                                            lineHeight = 12.sp
-                                        ),
+                                        style = stopRatioStyle,
                                         textAlign = TextAlign.Center,
                                         fontWeight = if (isNear) FontWeight.ExtraBold else FontWeight.SemiBold,
                                         color = if (isNear) KimoPalette.FocusGold else Color.White,
@@ -683,10 +723,7 @@ fun CameraZoomSelector(
                                     )
                                     Text(
                                         text = "${focalMm}MM",
-                                        style = dialLabelStyle.copy(
-                                            fontSize = 8.sp,
-                                            lineHeight = 9.sp
-                                        ),
+                                        style = stopFocalStyle,
                                         textAlign = TextAlign.Center,
                                         fontWeight = FontWeight.Medium,
                                         color = if (isNear) KimoPalette.FocusGold.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.62f),
