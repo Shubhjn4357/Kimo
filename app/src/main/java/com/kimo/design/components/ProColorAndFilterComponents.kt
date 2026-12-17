@@ -409,6 +409,7 @@ private fun StudioSampleFrameCanvas(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
         val skyBase = accentHintColor ?: Color(0xFF4B6D88)
         // Upper sky band
         drawRect(color = gradeColor(skyBase), size = Size(w, h * 0.56f))
@@ -981,6 +982,7 @@ fun KimoDaVinciColorWheel(
                             )
                         }
                 ) {
+                    if (size.width <= 1f || size.height <= 1f) return@Canvas
                     val radius = size.minDimension / 2f
                     val center = Offset(size.width / 2f, size.height / 2f)
 
@@ -1056,8 +1058,10 @@ fun KimoDaVinciColorWheel(
                 }
             }
 
+            val safeHue = if (wheel.hueDegrees.isFinite()) wheel.hueDegrees else 0f
+            val safeAmount = (if (wheel.amount.isFinite()) wheel.amount else 0f).coerceIn(0f, 1f)
             Text(
-                text = "${wheel.hueDegrees.roundToInt()}° • ${(wheel.amount * 100f).roundToInt()}%",
+                text = "${safeHue.roundToInt()}° • ${(safeAmount * 100f).roundToInt()}%",
                 style = MaterialTheme.typography.labelSmall,
                 color = scheme.primary,
                 maxLines = 1,

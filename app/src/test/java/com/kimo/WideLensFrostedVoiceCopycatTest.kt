@@ -2,6 +2,7 @@ package com.kimo
 
 import android.content.Context
 import android.os.Looper
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.application.KimoContainer
@@ -365,4 +368,417 @@ class WideLensFrostedVoiceCopycatTest {
         composeRule.onNodeWithText("Copycat Layer").assertIsDisplayed()
         composeRule.onNodeWithTag("color_preset_intensity_slider").assertIsDisplayed()
     }
+
+    @Test
+    fun `studioShellScreen selecting Color in clip dock and global hub renders without crashing`() {
+        val videoAsset = com.kimo.core.model.MediaAsset(
+            id = "ast_col_1",
+            uri = "content://kimo/sample_color.mp4",
+            displayName = "SampleColor.mp4",
+            mediaType = com.kimo.core.model.MediaType.VIDEO,
+            durationUs = 6_000_000L,
+            width = 1080,
+            height = 1920
+        )
+        val project = com.kimo.core.model.EditorProject(
+            id = "proj_color_diag",
+            name = "Color Crash Diag",
+            creationMode = CreationMode.VIDEO_EDIT,
+            aspectRatio = AspectRatioPreset.PORTRAIT_9_16,
+            targetResolution = ExportResolution.FHD_1080P,
+            durationUs = 6_000_000L,
+            assets = listOf(videoAsset),
+            tracks = listOf(
+                com.kimo.core.model.EditorTrack(
+                    id = "t_vid",
+                    name = "Video",
+                    type = TrackType.VIDEO,
+                    clips = listOf(
+                        com.kimo.core.model.EditorClip(
+                            id = "c_vid",
+                            assetId = videoAsset.id,
+                            label = "SampleColor.mp4",
+                            timelineStartUs = 0L,
+                            sourceStartUs = 0L,
+                            sourceEndUs = 6_000_000L
+                        )
+                    )
+                )
+            )
+        )
+        var selectedTrack by mutableStateOf<String?>("t_vid")
+        var selectedClip by mutableStateOf<String?>("c_vid")
+        val shellState = com.kimo.features.studio.StudioShellState(
+            projectId = project.id,
+            projectState = ProjectLoadState.Ready(project),
+            thumbnailsByAssetId = emptyMap(),
+            missingAssetIds = emptySet(),
+            selectedTrackId = selectedTrack,
+            selectedClipId = selectedClip,
+            canUndo = false,
+            canRedo = false,
+            timelineZoom = 1f,
+            notification = null,
+            exportState = com.kimo.core.export.ExportState.Idle,
+            deviceCodecProfile = com.kimo.core.export.DeviceCodecProfile(
+                supportsH264 = true,
+                supportsHevc = true,
+                supportsAac = true,
+                supports4kH264 = false,
+                supports4kHevc = false,
+                maxSupportedFps = 60,
+                preferredVideoEncoderName = "c2.android.avc.encoder",
+                summaryLabel = "1080p 60fps"
+            ),
+            aiAnalysisMode = com.kimo.core.ai.AiAnalysisMode.LOCAL_OFFLINE,
+            aiAnalysisState = com.kimo.core.ai.AiAnalysisUiState.Idle,
+            asrMode = com.kimo.core.asr.AsrEngineMode.LOCAL_OFFLINE,
+            asrLanguage = com.kimo.core.asr.AsrLanguage.AUTO,
+            asrState = com.kimo.core.asr.AsrUiState.Idle,
+            translationMode = com.kimo.core.translation.TranslationEngineMode.LOCAL_OFFLINE,
+            targetTranslationLanguage = com.kimo.core.translation.TranslationLanguage.HINDI,
+            subtitleDisplayMode = com.kimo.core.translation.SubtitleDisplayMode.ORIGINAL,
+            translationState = com.kimo.core.translation.TranslationUiState.Idle,
+            voiceoverState = com.kimo.core.audio.VoiceoverUiState.Idle,
+            defaultNoiseCleanEnabled = false,
+            defaultNoiseCleanPreset = NoiseCleanPreset.STUDIO_SPEECH,
+            defaultBrandKit = com.kimo.core.model.BrandKitSpec(),
+            hapticsEnabled = false
+        )
+        val timelineActions = com.kimo.features.studio.StudioTimelineActions(
+            onUpdateAspect = {},
+            onUpdateCustomAspect = { _, _ -> },
+            onUpdateNotes = {},
+            onUpdateNoiseClean = { _, _ -> },
+            onUpdateAudioEnhancement = {},
+            onUpdateTrackVolume = { _, _ -> },
+            onGenerateVoiceover = { _, _, _, _, _, _, _ -> },
+            onSelectClip = { tId, cId -> selectedTrack = tId; selectedClip = cId },
+            onTimelineZoomChange = {},
+            onUndo = {},
+            onRedo = {},
+            onMoveClip = { _, _, _, _ -> true },
+            onMoveClipAcrossTracks = { _, _, _, _, _, _ -> true },
+            onReorderClipInTrack = { _, _, _ -> },
+            onTrimClipStart = { _, _, _, _ -> },
+            onTrimClipEnd = { _, _, _, _ -> },
+            onSplitAtPlayhead = { true },
+            onDuplicateSelectedClip = {},
+            onDeleteSelectedClip = {},
+            onDeleteClipById = { _, _ -> },
+            onUpdateSelectedClipLabel = {},
+            onUpdateSelectedClipSpeed = {},
+            onAddTextOverlay = { _, _ -> },
+            onBeginTransformEdit = {},
+            onUpdateSelectedTransform = { _, _ -> },
+            onResetSelectedTransform = {},
+            onToggleTrackVisibility = {},
+            onToggleTrackMute = {},
+            onToggleTrackLock = {},
+            onApplyMotionPreset = {},
+            onAddKeyframeAtPlayhead = { _, _, _, _ -> },
+            onRemoveKeyframesNearPlayhead = {},
+            onUpdateSelectedClipEasing = { _, _ -> },
+            onToggleVisualEffect = {},
+            onUpdateVisualEffectIntensity = { _, _ -> }
+        )
+        val projectActions = com.kimo.features.studio.StudioProjectActions(
+            onLoadProject = {},
+            onBack = {},
+            onOpenBulkUploadInline = {},
+            onOpenBulkUploadStack = {},
+            onRelinkAsset = { _, _ -> },
+            onRenameProject = { _, _ -> },
+            onApplyBrandKit = { _, _, _, _, _ -> },
+            onImportBrandLogo = { _, _, _ -> },
+            onSetAiAnalysisMode = {},
+            onRunAiAnalysis = {},
+            onApplyAiSmartFraming = {},
+            onApplyAiSmartCut = { _, _ -> },
+            onSetAsrMode = {},
+            onSetAsrLanguage = {},
+            onGenerateSubtitles = {},
+            onAddManualSubtitleCue = { _, _, _ -> },
+            onUpdateSubtitleCue = { _, _, _, _ -> },
+            onDeleteSubtitleCue = {},
+            onSetTranslationMode = {},
+            onSetTargetTranslationLanguage = {},
+            onSetSubtitleDisplayMode = {},
+            onTranslateSubtitles = {},
+            onUpdateSubtitleCueTranslation = { _, _ -> },
+            onClearSubtitleTranslations = {},
+            onUpdateSubtitleStyle = {},
+            onApplySubtitlePreset = {},
+            onShowStudioNotification = { _, _ -> },
+            onStartMp4Export = {},
+            onCancelMp4Export = {},
+            onResetExportState = {},
+            onSaveExportToGallery = {},
+            onBuildShareIntent = { null },
+            onDismissNotification = {}
+        )
+
+        composeRule.setContent {
+            com.kimo.design.tokens.KimoTheme {
+                com.kimo.features.studio.StudioShellScreen(
+                    state = shellState,
+                    timelineActions = timelineActions,
+                    projectActions = projectActions
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_tool_color").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("studio_floating_panel_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("color_copycat_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `studioShellScreen selecting Color with real thumbnail duplicate preset IDs and Pro tabs never crashes`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val thumbFile = java.io.File(context.cacheDir, "test_color_thumb.jpg")
+        val bmp = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.rgb(210, 140, 95))
+        java.io.FileOutputStream(thumbFile).use { fos ->
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, fos)
+        }
+        bmp.recycle()
+
+        val photoAsset = com.kimo.core.model.MediaAsset(
+            id = "ast_photo_1",
+            uri = android.net.Uri.fromFile(thumbFile).toString(),
+            displayName = "SampleFrame.jpg",
+            mediaType = com.kimo.core.model.MediaType.IMAGE,
+            durationUs = 4_000_000L,
+            width = 64,
+            height = 64
+        )
+        val duplicateLook = com.kimo.core.model.CustomColorPreset(
+            id = "dup_look_1",
+            name = "Saved Look One",
+            grade = ColorGradeSpec(enabled = true, presetId = "dup_look_1", contrast = 0.2f)
+        )
+        val customDuplicate = com.kimo.core.model.CustomColorPreset(
+            id = "dup_look_1",
+            name = "Custom Duplicate",
+            grade = ColorGradeSpec(enabled = true, presetId = "dup_look_1", saturation = 0.3f)
+        )
+        var projectStateHolder by mutableStateOf(
+            com.kimo.core.model.EditorProject(
+                id = "proj_color_stress",
+                name = "Color Stress",
+                creationMode = CreationMode.VIDEO_EDIT,
+                aspectRatio = AspectRatioPreset.PORTRAIT_9_16,
+                targetResolution = ExportResolution.FHD_1080P,
+                durationUs = 4_000_000L,
+                assets = listOf(photoAsset),
+                customColorPresets = listOf(customDuplicate),
+                tracks = listOf(
+                    com.kimo.core.model.EditorTrack(
+                        id = "t_vid_stress",
+                        name = "Video",
+                        type = TrackType.VIDEO,
+                        clips = listOf(
+                            com.kimo.core.model.EditorClip(
+                                id = "c_vid_stress",
+                                assetId = photoAsset.id,
+                                label = "SampleFrame.jpg",
+                                timelineStartUs = 0L,
+                                sourceStartUs = 0L,
+                                sourceEndUs = 4_000_000L
+                            )
+                        )
+                    )
+                )
+            )
+        )
+
+        val shellState = com.kimo.features.studio.StudioShellState(
+            projectId = projectStateHolder.id,
+            projectState = ProjectLoadState.Ready(projectStateHolder),
+            thumbnailsByAssetId = mapOf(photoAsset.id to listOf(thumbFile.absolutePath)),
+            missingAssetIds = emptySet(),
+            selectedTrackId = "t_vid_stress",
+            selectedClipId = "c_vid_stress",
+            canUndo = false,
+            canRedo = false,
+            timelineZoom = 1f,
+            notification = null,
+            exportState = com.kimo.core.export.ExportState.Idle,
+            deviceCodecProfile = com.kimo.core.export.DeviceCodecProfile(
+                supportsH264 = true,
+                supportsHevc = true,
+                supportsAac = true,
+                supports4kH264 = false,
+                supports4kHevc = false,
+                maxSupportedFps = 60,
+                preferredVideoEncoderName = "c2.android.avc.encoder",
+                summaryLabel = "1080p 60fps"
+            ),
+            aiAnalysisMode = com.kimo.core.ai.AiAnalysisMode.LOCAL_OFFLINE,
+            aiAnalysisState = com.kimo.core.ai.AiAnalysisUiState.Idle,
+            asrMode = com.kimo.core.asr.AsrEngineMode.LOCAL_OFFLINE,
+            asrLanguage = com.kimo.core.asr.AsrLanguage.AUTO,
+            asrState = com.kimo.core.asr.AsrUiState.Idle,
+            translationMode = com.kimo.core.translation.TranslationEngineMode.LOCAL_OFFLINE,
+            targetTranslationLanguage = com.kimo.core.translation.TranslationLanguage.HINDI,
+            subtitleDisplayMode = com.kimo.core.translation.SubtitleDisplayMode.ORIGINAL,
+            translationState = com.kimo.core.translation.TranslationUiState.Idle,
+            voiceoverState = com.kimo.core.audio.VoiceoverUiState.Idle,
+            defaultNoiseCleanEnabled = false,
+            defaultNoiseCleanPreset = NoiseCleanPreset.STUDIO_SPEECH,
+            defaultBrandKit = com.kimo.core.model.BrandKitSpec(),
+            hapticsEnabled = false,
+            simpleStudioMode = false,
+            savedCameraLooks = listOf(duplicateLook)
+        )
+        val timelineActions = com.kimo.features.studio.StudioTimelineActions(
+            onUpdateAspect = {},
+            onUpdateCustomAspect = { _, _ -> },
+            onUpdateNotes = {},
+            onUpdateNoiseClean = { _, _ -> },
+            onUpdateAudioEnhancement = {},
+            onUpdateTrackVolume = { _, _ -> },
+            onGenerateVoiceover = { _, _, _, _, _, _, _ -> },
+            onSelectClip = { _, _ -> },
+            onTimelineZoomChange = {},
+            onUndo = {},
+            onRedo = {},
+            onMoveClip = { _, _, _, _ -> true },
+            onMoveClipAcrossTracks = { _, _, _, _, _, _ -> true },
+            onReorderClipInTrack = { _, _, _ -> },
+            onTrimClipStart = { _, _, _, _ -> },
+            onTrimClipEnd = { _, _, _, _ -> },
+            onSplitAtPlayhead = { true },
+            onDuplicateSelectedClip = {},
+            onDeleteSelectedClip = {},
+            onDeleteClipById = { _, _ -> },
+            onUpdateSelectedClipLabel = {},
+            onUpdateSelectedClipSpeed = {},
+            onAddTextOverlay = { _, _ -> },
+            onBeginTransformEdit = {},
+            onUpdateSelectedTransform = { _, _ -> },
+            onResetSelectedTransform = {},
+            onToggleTrackVisibility = {},
+            onToggleTrackMute = {},
+            onToggleTrackLock = {},
+            onApplyMotionPreset = {},
+            onAddKeyframeAtPlayhead = { _, _, _, _ -> },
+            onRemoveKeyframesNearPlayhead = {},
+            onUpdateSelectedClipEasing = { _, _ -> },
+            onToggleVisualEffect = {},
+            onUpdateVisualEffectIntensity = { _, _ -> },
+            onUpdateColorGrade = { grade ->
+                projectStateHolder = projectStateHolder.copy(
+                    tracks = projectStateHolder.tracks.map { tr ->
+                        tr.copy(clips = tr.clips.map { it.copy(colorGrade = grade) })
+                    }
+                )
+            }
+        )
+        val projectActions = com.kimo.features.studio.StudioProjectActions(
+            onLoadProject = {},
+            onBack = {},
+            onOpenBulkUploadInline = {},
+            onOpenBulkUploadStack = {},
+            onRelinkAsset = { _, _ -> },
+            onRenameProject = { _, _ -> },
+            onApplyBrandKit = { _, _, _, _, _ -> },
+            onImportBrandLogo = { _, _, _ -> },
+            onSetAiAnalysisMode = {},
+            onRunAiAnalysis = {},
+            onApplyAiSmartFraming = {},
+            onApplyAiSmartCut = { _, _ -> },
+            onSetAsrMode = {},
+            onSetAsrLanguage = {},
+            onGenerateSubtitles = {},
+            onAddManualSubtitleCue = { _, _, _ -> },
+            onUpdateSubtitleCue = { _, _, _, _ -> },
+            onDeleteSubtitleCue = {},
+            onSetTranslationMode = {},
+            onSetTargetTranslationLanguage = {},
+            onSetSubtitleDisplayMode = {},
+            onTranslateSubtitles = {},
+            onUpdateSubtitleCueTranslation = { _, _ -> },
+            onClearSubtitleTranslations = {},
+            onUpdateSubtitleStyle = {},
+            onApplySubtitlePreset = {},
+            onShowStudioNotification = { _, _ -> },
+            onStartMp4Export = {},
+            onCancelMp4Export = {},
+            onResetExportState = {},
+            onSaveExportToGallery = {},
+            onBuildShareIntent = { null },
+            onDismissNotification = {}
+        )
+
+        composeRule.setContent {
+            com.kimo.design.tokens.KimoTheme {
+                com.kimo.features.studio.StudioShellScreen(
+                    state = shellState.copy(projectState = ProjectLoadState.Ready(projectStateHolder)),
+                    timelineActions = timelineActions,
+                    projectActions = projectActions
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("dock_tool_color").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("studio_floating_panel_color").assertIsDisplayed()
+        composeRule.onNodeWithTag("color_before_after_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("color_tab_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("color_pro_subtab_1").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("color_pro_subtab_2").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("color_pro_subtab_3").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("color_import_lut_button").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun `colorGradingEngine and precision controls handle NaN floats and zero size canvases safely`() {
+        val corrupted = ColorGradeSpec(
+            enabled = true,
+            presetId = "copycat",
+            intensity = Float.NaN,
+            brightness = Float.NaN,
+            contrast = Float.POSITIVE_INFINITY,
+            saturation = Float.NEGATIVE_INFINITY,
+            temperature = Float.NaN,
+            exposure = Float.NaN
+        )
+        val matrix = ColorGradingEngine.computeColorMatrixArray(corrupted)
+        assertEquals(20, matrix.size)
+        assertTrue("Expected finite matrix entries", matrix.all { it.isFinite() })
+
+        composeRule.setContent {
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                    com.kimo.design.components.KimoGpuStudioReferenceCanvas(
+                        gradeSpec = corrupted,
+                        modifier = androidx.compose.ui.Modifier.size(0.dp)
+                    )
+                    StudioColorGradingPanel(
+                        colorGrade = corrupted,
+                        customPresets = emptyList(),
+                        compareBefore = false,
+                        hapticsEnabled = false,
+                        onCompareBeforeChange = {},
+                        onBeginEdit = {},
+                        onUpdateColorGrade = {},
+                        onResetColorGrade = {},
+                        onSaveCustomPreset = { _, _ -> }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("color_preset_intensity_slider").assertIsDisplayed()
+    }
 }
+

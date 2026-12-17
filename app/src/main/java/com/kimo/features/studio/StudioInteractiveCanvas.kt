@@ -1135,6 +1135,7 @@ fun StudioInteractiveCanvas(
                             .zIndex(0.25f)
                             .testTag("canvas_screen_demo_wallpaper")
                     ) {
+                        if (size.width <= 1f || size.height <= 1f) return@Canvas
                         val cx = size.width * 0.5f
                         val cy = size.height * 0.5f
                         val halfDiag = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.55f
@@ -1150,7 +1151,7 @@ fun StudioInteractiveCanvas(
                             brush = androidx.compose.ui.graphics.Brush.radialGradient(
                                 colors = listOf(Color(wAccent).copy(alpha = 0.16f), Color.Transparent),
                                 center = Offset(size.width * 0.28f, size.height * 0.22f),
-                                radius = size.maxDimension * 0.65f
+                                radius = (size.maxDimension * 0.65f).coerceAtLeast(1f)
                             )
                         )
                     }
@@ -4107,7 +4108,10 @@ private fun StudioHslCanvasTouchDragOverlay(
         frameBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             if (asset.mediaType == MediaType.IMAGE) {
                 asset.localPath?.let { path ->
-                    val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
+                    val opts = android.graphics.BitmapFactory.Options().apply {
+                        inSampleSize = 4
+                        inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+                    }
                     android.graphics.BitmapFactory.decodeFile(path, opts)
                 }
             } else {

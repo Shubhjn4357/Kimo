@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -697,7 +698,11 @@ object HardwarePreviewBuffer {
             0L
         }
         val key = "${asset.id}|$timeBucketUs|$targetWidthPx"
-        frameBitmapCache.get(key)?.let { return it }
+        frameBitmapCache.get(key)?.let { cached ->
+            val recycled = runCatching { cached.asAndroidBitmap().isRecycled }.getOrDefault(false)
+            if (!recycled) return cached
+            frameBitmapCache.remove(key)
+        }
 
         val decoded: ImageBitmap? = withContext(Dispatchers.IO) {
             if (asset.mediaType == MediaType.IMAGE) {
@@ -718,12 +723,14 @@ object HardwarePreviewBuffer {
     fun downsampleCameraBitmap(raw: Bitmap, targetWidthPx: Int = 160): ImageBitmap? {
         if (raw.isRecycled || raw.width <= 0 || raw.height <= 0) return null
         return runCatching {
-            val targetH = ((raw.height.toFloat() / raw.width.toFloat()) * targetWidthPx)
+            val softRaw = raw.ensureSoftwareArgb8888()
+            val targetH = ((softRaw.height.toFloat() / softRaw.width.toFloat()) * targetWidthPx)
                 .roundToInt()
                 .coerceIn(96, 220)
-            val scaled = Bitmap.createScaledBitmap(raw, targetWidthPx, targetH, true)
-            if (scaled !== raw) raw.recycle()
-            scaled.asImageBitmap()
+            val scaled = Bitmap.createScaledBitmap(softRaw, targetWidthPx, targetH, true)
+            if (scaled !== softRaw && !softRaw.isRecycled) softRaw.recycle()
+            if (softRaw !== raw && !raw.isRecycled) raw.recycle()
+            scaled.ensureSoftwareArgb8888().asImageBitmap()
         }.getOrNull()
     }
 
@@ -777,18 +784,20 @@ object HardwarePreviewBuffer {
                 retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                     ?: retriever.getFrameAtTime(0L)
             }
-            rawBmp?.let { bmp ->
+            rawBmp?.let { raw ->
+                val bmp = raw.ensureSoftwareArgb8888()
+                if (bmp !== raw && !raw.isRecycled) raw.recycle()
                 val out = if (bmp.width > targetWidthPx * 1.4f) {
                     val h = ((bmp.height.toFloat() / bmp.width.coerceAtLeast(1)) * targetWidthPx)
                         .roundToInt()
                         .coerceAtLeast(64)
                     val s = Bitmap.createScaledBitmap(bmp, targetWidthPx, h, true)
-                    if (s !== bmp) bmp.recycle()
+                    if (s !== bmp && !bmp.isRecycled) bmp.recycle()
                     s
                 } else {
                     bmp
                 }
-                out.asImageBitmap()
+                out.ensureSoftwareArgb8888().asImageBitmap()
             }
         } catch (_: Throwable) {
             null
@@ -812,9 +821,12 @@ object HardwarePreviewBuffer {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
             val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, targetWidthPx)
-            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
             context.contentResolver.openInputStream(uri)?.use {
-                BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
+                BitmapFactory.decodeStream(it, null, opts)?.ensureSoftwareArgb8888()?.asImageBitmap()
             }
         }.getOrNull()
     }
@@ -825,8 +837,11 @@ object HardwarePreviewBuffer {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
             val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, targetWidthPx)
-            val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeFile(file.absolutePath, opts)?.ensureSoftwareArgb8888()?.asImageBitmap()
         }.getOrNull()
     }
 
@@ -844,6 +859,12 @@ object HardwarePreviewBuffer {
     fun clearFrameCache() {
         frameBitmapCache.evictAll()
     }
+}
+
+private fun Bitmap.ensureSoftwareArgb8888(): Bitmap {
+    val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && config == Bitmap.Config.HARDWARE
+    if (!isHardware) return this
+    return runCatching { copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: this
 }
 
 /**
@@ -876,7 +897,12 @@ fun rememberStudioLivePreviewBitmap(
                 val thumbBmp = withContext(Dispatchers.IO) {
                     runCatching {
                         val f = File(fallbackThumbPath)
-                        if (f.exists() && f.length() > 0L) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+                        if (f.exists() && f.length() > 0L) {
+                            val opts = BitmapFactory.Options().apply {
+                                inPreferredConfig = Bitmap.Config.ARGB_8888
+                            }
+                            BitmapFactory.decodeFile(f.absolutePath, opts)?.ensureSoftwareArgb8888()?.asImageBitmap()
+                        } else null
                     }.getOrNull()
                 }
                 if (thumbBmp != null) bitmap = thumbBmp

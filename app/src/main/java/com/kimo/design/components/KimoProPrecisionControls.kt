@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -133,7 +134,10 @@ fun KimoGpuFilteredPreviewFrame(
     val vignetteAlpha = (gradeSpec.vignette * 0.65f).coerceIn(0f, 0.7f)
     val softHazeAlpha = (blurRadius.value * 0.09f).coerceIn(0f, 0.32f)
     val streamBitmap = if (liveBitmapProvider == null) liveBitmap else null
-    val resolvedBitmap = streamBitmap ?: (previewModel as? ImageBitmap)
+    val rawBitmap = streamBitmap ?: (previewModel as? ImageBitmap)
+    val resolvedBitmap = rawBitmap?.takeUnless {
+        runCatching { it.asAndroidBitmap().isRecycled }.getOrDefault(false)
+    }
     val resolvedAsyncModel = previewModel.takeUnless { it is ImageBitmap }
     val boundedAsyncRequest = remember(resolvedAsyncModel, fallbackDrawableRes, context) {
         val dataModel: Any? = resolvedAsyncModel ?: fallbackDrawableRes
@@ -141,6 +145,7 @@ fun KimoGpuFilteredPreviewFrame(
             ImageRequest.Builder(context)
                 .data(model)
                 .size(144, 180)
+                .allowHardware(false)
                 .crossfade(false)
                 .build()
         }
@@ -162,9 +167,10 @@ fun KimoGpuFilteredPreviewFrame(
                 }
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val bmp = liveBitmapProvider() ?: return@Canvas
+                    if (runCatching { bmp.asAndroidBitmap().isRecycled }.getOrDefault(false)) return@Canvas
                     val bw = bmp.width
                     val bh = bmp.height
-                    if (bw <= 0 || bh <= 0 || size.width <= 0f || size.height <= 0f) return@Canvas
+                    if (bw <= 0 || bh <= 0 || size.width <= 1f || size.height <= 1f) return@Canvas
                     val dstAspect = size.width / size.height
                     val srcAspect = bw.toFloat() / bh.toFloat()
                     val srcW: Int
@@ -182,13 +188,15 @@ fun KimoGpuFilteredPreviewFrame(
                         srcX = 0
                         srcY = ((bh - srcH) / 2).coerceAtLeast(0)
                     }
-                    drawImage(
-                        image = bmp,
-                        srcOffset = androidx.compose.ui.unit.IntOffset(srcX, srcY),
-                        srcSize = androidx.compose.ui.unit.IntSize(srcW, srcH),
-                        dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
-                        colorFilter = colorFilter
-                    )
+                    runCatching {
+                        drawImage(
+                            image = bmp,
+                            srcOffset = androidx.compose.ui.unit.IntOffset(srcX, srcY),
+                            srcSize = androidx.compose.ui.unit.IntSize(srcW, srcH),
+                            dstSize = androidx.compose.ui.unit.IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1)),
+                            colorFilter = colorFilter
+                        )
+                    }
                 }
             }
             resolvedBitmap != null -> {
@@ -282,6 +290,7 @@ fun KimoGpuStudioReferenceCanvas(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
         val topSky = gradeColor(accentHintColor ?: Color(0xFF3F6584))
         val midHorizon = gradeColor(Color(0xFFD9AE7E))
         val skinKey = gradeColor(Color(0xFFE7B690))
@@ -294,18 +303,19 @@ fun KimoGpuStudioReferenceCanvas(
             brush = Brush.verticalGradient(
                 colors = listOf(topSky, midHorizon),
                 startY = 0f,
-                endY = h * 0.68f
+                endY = (h * 0.68f).coerceAtLeast(1f)
             ),
             size = Size(w, h * 0.68f)
         )
         // Warm skin/sun calibration sphere
+        val orbRadius = (h * 0.28f).coerceAtLeast(1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(skinKey, midHorizon.copy(alpha = 0.0f)),
                 center = Offset(w * 0.68f, h * 0.34f),
-                radius = h * 0.28f
+                radius = orbRadius
             ),
-            radius = h * 0.28f,
+            radius = orbRadius,
             center = Offset(w * 0.68f, h * 0.34f)
         )
         // Subtle color-checker swatches in mid-ground
@@ -365,7 +375,8 @@ fun KimoPrecisionRulerSlider(
     val latestOnChange by rememberUpdatedState(onValueChange)
     val latestOnBegin by rememberUpdatedState(onBeginEdit)
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
-    val norm = ((value - valueRange.start) / span).coerceIn(0f, 1f)
+    val safeValue = value.takeIf { it.isFinite() } ?: valueRange.start
+    val norm = ((safeValue - valueRange.start) / span).let { if (it.isFinite()) it else 0f }.coerceIn(0f, 1f)
     var isInteracting by remember { mutableStateOf(false) }
     val expandFraction by animateFloatAsState(
         targetValue = if (isInteracting) 1f else 0f,
@@ -456,6 +467,7 @@ fun KimoPrecisionRulerSlider(
                     )
                 }
         ) {
+            if (size.width <= 1f || size.height <= 1f) return@Canvas
             val t = expandFraction.coerceIn(0f, 1f)
             val padX = 14.dp.toPx()
             val usableW = (size.width - padX * 2f).coerceAtLeast(1f)

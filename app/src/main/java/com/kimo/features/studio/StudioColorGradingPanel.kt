@@ -4,9 +4,6 @@ import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -41,18 +38,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import com.kimo.core.color.ColorGradeCategory
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.ColorGradeSpec
@@ -89,6 +83,8 @@ private enum class VideoScopeMode(val label: String) {
     VECTORSCOPE("Vectorscope")
 }
 
+private fun Float.safeFinite(fallback: Float = 0f): Float = if (isFinite()) this else fallback
+
 @Composable
 fun StudioColorGradingPanel(
     colorGrade: ColorGradeSpec,
@@ -100,9 +96,12 @@ fun StudioColorGradingPanel(
     onUpdateColorGrade: (ColorGradeSpec) -> Unit,
     onResetColorGrade: () -> Unit,
     onSaveCustomPreset: (String, ColorGradeSpec) -> Unit,
-    onImportCubeLut: (Uri) -> Unit,
+    onImportCubeLut: (Uri) -> Unit = {},
     onApplyToAllClips: ((ColorGradeSpec) -> Unit)? = null,
     onApplyCopycatGrade: ((ColorGradeSpec, String) -> Unit)? = null,
+    isAnalyzingCopycat: Boolean = false,
+    onRequestCopycatImagePicker: (() -> Unit)? = null,
+    onRequestImportCubeLutPicker: (() -> Unit)? = null,
     showFloatingScopes: Boolean = false,
     onToggleFloatingScopes: ((Boolean) -> Unit)? = null,
     selectedHslBand: HslColorBand = HslColorBand.RED,
@@ -117,18 +116,20 @@ fun StudioColorGradingPanel(
     modifier: Modifier = Modifier,
     previewModel: Any? = null
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var activeTab by rememberSaveable { mutableStateOf(ColorStudioTab.ESSENTIALS) }
+    var activeTabName by rememberSaveable { mutableStateOf(ColorStudioTab.ESSENTIALS.name) }
+    val activeTab = ColorStudioTab.entries.firstOrNull { it.name == activeTabName } ?: ColorStudioTab.ESSENTIALS
     var proGradeUnlocked by rememberSaveable(simpleStudioMode) { mutableStateOf(!simpleStudioMode) }
     var showMoreBasicSliders by rememberSaveable { mutableStateOf(false) }
-    var activeProSubTab by rememberSaveable { mutableStateOf(ProGradeSubTab.FINE_ADJUST) }
-    var selectedCategory by rememberSaveable { mutableStateOf(ColorGradeCategory.ALL) }
+    var activeProSubTabName by rememberSaveable { mutableStateOf(ProGradeSubTab.FINE_ADJUST.name) }
+    val activeProSubTab = ProGradeSubTab.entries.firstOrNull { it.name == activeProSubTabName } ?: ProGradeSubTab.FINE_ADJUST
+    var selectedCategoryName by rememberSaveable { mutableStateOf(ColorGradeCategory.ALL.name) }
+    val selectedCategory = ColorGradeCategory.entries.firstOrNull { it.name == selectedCategoryName } ?: ColorGradeCategory.ALL
     var showCategoryChips by rememberSaveable { mutableStateOf(false) }
     var selectedAdjustId by rememberSaveable { mutableStateOf("contrast") }
-    var presetIntensity by rememberSaveable(colorGrade.presetId) { mutableFloatStateOf(colorGrade.intensity) }
+    var presetIntensity by rememberSaveable(colorGrade.presetId) {
+        mutableFloatStateOf(colorGrade.intensity.safeFinite(1f).coerceIn(0f, 1f))
+    }
     var copycatBaseGrade by remember { mutableStateOf<ColorGradeSpec?>(null) }
-    var isAnalyzingCopycat by remember { mutableStateOf(false) }
     LaunchedEffect(colorGrade.presetId) {
         if (colorGrade.presetId == "copycat" && copycatBaseGrade == null) {
             copycatBaseGrade = colorGrade
@@ -140,40 +141,11 @@ fun StudioColorGradingPanel(
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetNameInput by rememberSaveable { mutableStateOf("") }
     var showScopes by rememberSaveable { mutableStateOf(false) }
-    var scopeMode by rememberSaveable { mutableStateOf(VideoScopeMode.WAVEFORM) }
-    var localSelectedHslBand by rememberSaveable { mutableStateOf(selectedHslBand) }
+    var scopeModeName by rememberSaveable { mutableStateOf(VideoScopeMode.WAVEFORM.name) }
+    val scopeMode = VideoScopeMode.entries.firstOrNull { it.name == scopeModeName } ?: VideoScopeMode.WAVEFORM
+    var localSelectedHslBandName by rememberSaveable { mutableStateOf(selectedHslBand.name) }
+    val localSelectedHslBand = HslColorBand.entries.firstOrNull { it.name == localSelectedHslBandName } ?: HslColorBand.RED
     val activeHslBand = if (onSelectHslBand != null) selectedHslBand else localSelectedHslBand
-
-    val lutLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onImportCubeLut(uri)
-        }
-    }
-
-    val copycatImageLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            isAnalyzingCopycat = true
-            scope.launch {
-                val extracted = ColorGradingEngine.extractColorGradeFromImageUri(context, uri)
-                isAnalyzingCopycat = false
-                if (extracted != null) {
-                    val (grade, sourceLabel) = extracted
-                    copycatBaseGrade = grade
-                    presetIntensity = 1.0f
-                    if (onApplyCopycatGrade != null) {
-                        onApplyCopycatGrade(grade, "Copycat · $sourceLabel")
-                    } else {
-                        onBeginEdit()
-                        onUpdateColorGrade(grade)
-                    }
-                }
-            }
-        }
-    }
 
     if (showSaveDialog) {
         AlertDialog(
@@ -262,11 +234,7 @@ fun StudioColorGradingPanel(
                     selected = colorGrade.enabled && colorGrade.presetId == "copycat",
                     onClick = {
                         if (!isAnalyzingCopycat) {
-                            copycatImageLauncher.launch(
-                                androidx.activity.result.PickVisualMediaRequest(
-                                    ActivityResultContracts.PickVisualMedia.ImageOnly
-                                )
-                            )
+                            onRequestCopycatImagePicker?.invoke()
                         }
                     },
                     hapticsEnabled = hapticsEnabled,
@@ -288,7 +256,7 @@ fun StudioColorGradingPanel(
                 items = ColorStudioTab.entries,
                 selectedItem = effectiveTab,
                 labelProvider = { it.label },
-                onSelect = { activeTab = it },
+                onSelect = { activeTabName = it.name },
                 hapticsEnabled = hapticsEnabled,
                 testTagPrefix = "color_tab"
             )
@@ -328,7 +296,7 @@ fun StudioColorGradingPanel(
                             EditsCustomChip(
                                 label = cat.label,
                                 selected = selectedCategory == cat,
-                                onClick = { selectedCategory = cat },
+                                onClick = { selectedCategoryName = cat.name },
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = "color_cat_${cat.name.lowercase()}"
                             )
@@ -402,6 +370,8 @@ fun StudioColorGradingPanel(
                             )
                         }
                     }
+                        .filter { it.id.isNotBlank() }
+                        .distinctBy { it.id }
                 }
 
                 val activeSelectedId = if (!colorGrade.enabled || colorGrade.presetId == null) "none" else colorGrade.presetId
@@ -466,11 +436,12 @@ fun StudioColorGradingPanel(
                         .fillMaxWidth()
                         .testTag("color_essentials_sliders_card")
                 ) {
-                    val brightInt = (colorGrade.brightness * 100f).roundToInt()
+                    val safeBright = colorGrade.brightness.safeFinite()
+                    val brightInt = (safeBright * 100f).roundToInt()
                     ColorSliderRow(
                         label = "Brightness",
                         valueText = if (brightInt > 0) "+$brightInt" else "$brightInt",
-                        value = colorGrade.brightness,
+                        value = safeBright,
                         valueRange = -0.5f..0.5f,
                         onValueChange = {
                             onBeginEdit()
@@ -478,11 +449,12 @@ fun StudioColorGradingPanel(
                         },
                         testTag = "color_brightness_slider"
                     )
-                    val contrastInt = (colorGrade.contrast * 100f).roundToInt()
+                    val safeContrast = colorGrade.contrast.safeFinite()
+                    val contrastInt = (safeContrast * 100f).roundToInt()
                     ColorSliderRow(
                         label = "Contrast",
                         valueText = if (contrastInt > 0) "+$contrastInt" else "$contrastInt",
-                        value = colorGrade.contrast,
+                        value = safeContrast,
                         valueRange = -0.5f..0.8f,
                         onValueChange = {
                             onBeginEdit()
@@ -490,11 +462,12 @@ fun StudioColorGradingPanel(
                         },
                         testTag = "color_contrast_slider"
                     )
-                    val satInt = (colorGrade.saturation * 100f).roundToInt()
+                    val safeSat = colorGrade.saturation.safeFinite()
+                    val satInt = (safeSat * 100f).roundToInt()
                     ColorSliderRow(
                         label = "Saturation",
                         valueText = if (satInt > 0) "+$satInt" else "$satInt",
-                        value = colorGrade.saturation,
+                        value = safeSat,
                         valueRange = -1f..1f,
                         onValueChange = {
                             onBeginEdit()
@@ -526,7 +499,7 @@ fun StudioColorGradingPanel(
                                 selected = false,
                                 onClick = {
                                     proGradeUnlocked = true
-                                    activeTab = ColorStudioTab.PRO_GRADE
+                                    activeTabName = ColorStudioTab.PRO_GRADE.name
                                 },
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = "color_unlock_pro_grade_button"
@@ -541,11 +514,12 @@ fun StudioColorGradingPanel(
                                 .padding(top = 6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            val expInt = (colorGrade.exposure * 50f).roundToInt()
+                            val safeExp = colorGrade.exposure.safeFinite()
+                            val expInt = (safeExp * 50f).roundToInt()
                             ColorSliderRow(
                                 label = "Exposure",
                                 valueText = if (expInt > 0) "+$expInt" else "$expInt",
-                                value = colorGrade.exposure,
+                                value = safeExp,
                                 valueRange = -2f..2f,
                                 onValueChange = {
                                     onBeginEdit()
@@ -553,11 +527,12 @@ fun StudioColorGradingPanel(
                                 },
                                 testTag = "color_basic_exposure_slider"
                             )
-                            val tempInt = (colorGrade.temperature * 100f).roundToInt()
+                            val safeTemp = colorGrade.temperature.safeFinite()
+                            val tempInt = (safeTemp * 100f).roundToInt()
                             ColorSliderRow(
                                 label = "Warmth",
                                 valueText = if (tempInt > 0) "+$tempInt" else "$tempInt",
-                                value = colorGrade.temperature,
+                                value = safeTemp,
                                 valueRange = -1f..1f,
                                 onValueChange = {
                                     onBeginEdit()
@@ -565,11 +540,12 @@ fun StudioColorGradingPanel(
                                 },
                                 testTag = "color_basic_warmth_slider"
                             )
-                            val sharpInt = (colorGrade.sharpness * 100f).roundToInt()
+                            val safeSharp = colorGrade.sharpness.safeFinite()
+                            val sharpInt = (safeSharp * 100f).roundToInt()
                             ColorSliderRow(
                                 label = "Sharpen",
                                 valueText = "$sharpInt%",
-                                value = colorGrade.sharpness,
+                                value = safeSharp,
                                 valueRange = 0f..1f,
                                 onValueChange = {
                                     onBeginEdit()
@@ -677,7 +653,7 @@ fun StudioColorGradingPanel(
                     items = ProGradeSubTab.entries,
                     selectedItem = activeProSubTab,
                     labelProvider = { it.label },
-                    onSelect = { activeProSubTab = it },
+                    onSelect = { activeProSubTabName = it.name },
                     darkChrome = false,
                     hapticsEnabled = hapticsEnabled,
                     testTagPrefix = "color_pro_subtab"
@@ -689,7 +665,7 @@ fun StudioColorGradingPanel(
                         colorGrade = if (compareBefore) ColorGradeSpec(enabled = false) else colorGrade,
                         scopeMode = scopeMode,
                         hapticsEnabled = hapticsEnabled,
-                        onSelectScopeMode = { scopeMode = it }
+                        onSelectScopeMode = { scopeModeName = it.name }
                     )
                 }
 
@@ -697,20 +673,20 @@ fun StudioColorGradingPanel(
                     ProGradeSubTab.FINE_ADJUST -> {
                         val adjustParams = remember(colorGrade) {
                             listOf(
-                                com.kimo.design.components.ProAdjustParam("contrast", "Contrast", EditorIcons.AdjustContrast, colorGrade.contrast, -0.5f..0.8f, (colorGrade.contrast * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("exposure", "Exposure", EditorIcons.AdjustExposure, colorGrade.exposure, -2f..2f, (colorGrade.exposure * 50f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("temperature", "Temp", EditorIcons.AdjustTemperature, colorGrade.temperature, -1f..1f, (colorGrade.temperature * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("saturation", "Saturation", EditorIcons.AdjustSaturation, colorGrade.saturation, -1f..1f, (colorGrade.saturation * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("sharpness", "Sharpen", EditorIcons.AdjustSharpen, colorGrade.sharpness, 0f..1f, (colorGrade.sharpness * 100f).roundToInt(), false),
-                                com.kimo.design.components.ProAdjustParam("fade", "Grain & Fade", EditorIcons.AdjustGrain, colorGrade.fade, 0f..1f, (colorGrade.fade * 100f).roundToInt(), false),
-                                com.kimo.design.components.ProAdjustParam("vignette", "Vignette", EditorIcons.AdjustVignette, colorGrade.vignette, 0f..1f, (colorGrade.vignette * 100f).roundToInt(), false),
-                                com.kimo.design.components.ProAdjustParam("brightness", "Brightness", EditorIcons.AdjustExposure, colorGrade.brightness, -0.5f..0.5f, (colorGrade.brightness * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("vibrance", "Vibrance", EditorIcons.AdjustSaturation, colorGrade.vibrance, -1f..1f, (colorGrade.vibrance * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("highlights", "Highlights", EditorIcons.AdjustContrast, colorGrade.highlights, -1f..1f, (colorGrade.highlights * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("shadows", "Shadows", EditorIcons.AdjustContrast, colorGrade.shadows, -1f..1f, (colorGrade.shadows * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("whites", "Whites", EditorIcons.AdjustExposure, colorGrade.whites, -1f..1f, (colorGrade.whites * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("blacks", "Blacks", EditorIcons.AdjustExposure, colorGrade.blacks, -1f..1f, (colorGrade.blacks * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("tint", "Tint", EditorIcons.AdjustTemperature, colorGrade.tint, -1f..1f, (colorGrade.tint * 100f).roundToInt(), true)
+                                com.kimo.design.components.ProAdjustParam("contrast", "Contrast", EditorIcons.AdjustContrast, colorGrade.contrast.safeFinite(), -0.5f..0.8f, (colorGrade.contrast.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("exposure", "Exposure", EditorIcons.AdjustExposure, colorGrade.exposure.safeFinite(), -2f..2f, (colorGrade.exposure.safeFinite() * 50f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("temperature", "Temp", EditorIcons.AdjustTemperature, colorGrade.temperature.safeFinite(), -1f..1f, (colorGrade.temperature.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("saturation", "Saturation", EditorIcons.AdjustSaturation, colorGrade.saturation.safeFinite(), -1f..1f, (colorGrade.saturation.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("sharpness", "Sharpen", EditorIcons.AdjustSharpen, colorGrade.sharpness.safeFinite(), 0f..1f, (colorGrade.sharpness.safeFinite() * 100f).roundToInt(), false),
+                                com.kimo.design.components.ProAdjustParam("fade", "Grain & Fade", EditorIcons.AdjustGrain, colorGrade.fade.safeFinite(), 0f..1f, (colorGrade.fade.safeFinite() * 100f).roundToInt(), false),
+                                com.kimo.design.components.ProAdjustParam("vignette", "Vignette", EditorIcons.AdjustVignette, colorGrade.vignette.safeFinite(), 0f..1f, (colorGrade.vignette.safeFinite() * 100f).roundToInt(), false),
+                                com.kimo.design.components.ProAdjustParam("brightness", "Brightness", EditorIcons.AdjustExposure, colorGrade.brightness.safeFinite(), -0.5f..0.5f, (colorGrade.brightness.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("vibrance", "Vibrance", EditorIcons.AdjustSaturation, colorGrade.vibrance.safeFinite(), -1f..1f, (colorGrade.vibrance.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("highlights", "Highlights", EditorIcons.AdjustContrast, colorGrade.highlights.safeFinite(), -1f..1f, (colorGrade.highlights.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("shadows", "Shadows", EditorIcons.AdjustContrast, colorGrade.shadows.safeFinite(), -1f..1f, (colorGrade.shadows.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("whites", "Whites", EditorIcons.AdjustExposure, colorGrade.whites.safeFinite(), -1f..1f, (colorGrade.whites.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("blacks", "Blacks", EditorIcons.AdjustExposure, colorGrade.blacks.safeFinite(), -1f..1f, (colorGrade.blacks.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("tint", "Tint", EditorIcons.AdjustTemperature, colorGrade.tint.safeFinite(), -1f..1f, (colorGrade.tint.safeFinite() * 100f).roundToInt(), true)
                             )
                         }
                         val activeParam = adjustParams.firstOrNull { it.id == selectedAdjustId } ?: adjustParams.first()
@@ -766,7 +742,7 @@ fun StudioColorGradingPanel(
                             isCanvasColorTouchActive = isCanvasColorTouchActive,
                             hapticsEnabled = hapticsEnabled,
                             onSelectBand = { band ->
-                                localSelectedHslBand = band
+                                localSelectedHslBandName = band.name
                                 onSelectHslBand?.invoke(band)
                             },
                             onToggleCanvasColorTouch = { active ->
@@ -795,24 +771,24 @@ fun StudioColorGradingPanel(
                             )
                             ColorSliderRow(
                                 label = "Hue",
-                                valueText = "${colorGrade.hslHueShift.roundToInt()}°",
-                                value = colorGrade.hslHueShift,
+                                valueText = "${colorGrade.hslHueShift.safeFinite().roundToInt()}°",
+                                value = colorGrade.hslHueShift.safeFinite(),
                                 valueRange = -180f..180f,
                                 onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, hslHueShift = it)) },
                                 testTag = "color_hsl_hue_slider"
                             )
                             ColorSliderRow(
                                 label = "Sat",
-                                valueText = String.format(Locale.US, "%+.0f%%", colorGrade.hslSaturation * 100f),
-                                value = colorGrade.hslSaturation,
+                                valueText = String.format(Locale.US, "%+.0f%%", colorGrade.hslSaturation.safeFinite() * 100f),
+                                value = colorGrade.hslSaturation.safeFinite(),
                                 valueRange = -1f..1f,
                                 onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, hslSaturation = it)) },
                                 testTag = "color_hsl_sat_slider"
                             )
                             ColorSliderRow(
                                 label = "Luma",
-                                valueText = String.format(Locale.US, "%+.0f%%", colorGrade.hslLuminance * 100f),
-                                value = colorGrade.hslLuminance,
+                                valueText = String.format(Locale.US, "%+.0f%%", colorGrade.hslLuminance.safeFinite() * 100f),
+                                value = colorGrade.hslLuminance.safeFinite(),
                                 valueRange = -0.5f..0.5f,
                                 onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, hslLuminance = it)) },
                                 testTag = "color_hsl_lum_slider"
@@ -853,17 +829,18 @@ fun StudioColorGradingPanel(
                                 EditsCustomActionPill(
                                     text = if (colorGrade.lutPath == null) "Import" else "Replace",
                                     leadingIcon = MediaIcons.Upload,
-                                    onClick = { lutLauncher.launch(arrayOf("*/*")) },
+                                    onClick = { onRequestImportCubeLutPicker?.invoke() },
                                     hapticsEnabled = hapticsEnabled,
                                     testTag = "color_import_lut_button"
                                 )
                             }
 
                             if (colorGrade.lutPath != null) {
+                                val safeLutMix = colorGrade.lutIntensity.safeFinite(1f).coerceIn(0f, 1f)
                                 ColorSliderRow(
                                     label = "LUT Mix",
-                                    valueText = "${(colorGrade.lutIntensity * 100f).roundToInt()}%",
-                                    value = colorGrade.lutIntensity,
+                                    valueText = "${(safeLutMix * 100f).roundToInt()}%",
+                                    value = safeLutMix,
                                     valueRange = 0f..1f,
                                     onValueChange = { onUpdateColorGrade(colorGrade.copy(enabled = true, lutIntensity = it)) },
                                     testTag = "color_lut_intensity_slider"
@@ -896,10 +873,11 @@ private fun ColorSliderRow(
     onValueChange: (Float) -> Unit,
     testTag: String
 ) {
+    val safeValue = value.safeFinite(valueRange.start).coerceIn(valueRange.start, valueRange.endInclusive)
     EditsSliderRow(
         label = label,
         valueText = valueText,
-        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+        value = safeValue,
         onValueChange = onValueChange,
         valueRange = valueRange,
         testTag = testTag
@@ -956,6 +934,7 @@ private fun LiveColorScopesCard(
                 .padding(6.dp)
         ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    if (size.width <= 1f || size.height <= 1f) return@Canvas
                     // Subtle IRE graticule lines (0%, 25%, 50%, 75%, 100%)
                     for (step in 1..3) {
                         val y = size.height * (step / 4f)

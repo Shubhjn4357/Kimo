@@ -660,6 +660,8 @@ object ColorGradingEngine {
         )
     }
 
+    private fun Float.finiteOr(fallback: Float = 0f): Float = if (isFinite()) this else fallback
+
     /**
      * Computes a 4x5 Android/Compose ColorMatrix array [20 floats] matching every active slider,
      * RGB channel gain, HSL saturation/luminance/hue, color wheel cast, fade, and LUT gain.
@@ -669,59 +671,93 @@ object ColorGradingEngine {
             return identityColorMatrix()
         }
 
-        val exposureMul = 2.0.pow(spec.exposure.coerceIn(-2f, 2f).toDouble()).toFloat()
-        val contrastScale = (1f + spec.contrast.coerceIn(-0.6f, 0.9f)).coerceIn(0.3f, 2.2f)
-        val gammaContrast = (1f / spec.rgbCurveGamma.coerceIn(0.6f, 1.6f)).coerceIn(0.6f, 1.6f)
-        val totalScale = (exposureMul * contrastScale * spec.lumaGain.coerceIn(0.5f, 1.6f) * (1f + spec.whites * 0.16f) * (0.85f + 0.15f * gammaContrast))
+        val safeExposure = spec.exposure.finiteOr(0f).coerceIn(-2f, 2f)
+        val safeContrast = spec.contrast.finiteOr(0f).coerceIn(-0.6f, 0.9f)
+        val safeGamma = spec.rgbCurveGamma.finiteOr(1f).coerceIn(0.6f, 1.6f)
+        val safeLumaGain = spec.lumaGain.finiteOr(1f).coerceIn(0.5f, 1.6f)
+        val safeWhites = spec.whites.finiteOr(0f).coerceIn(-1f, 1f)
+        val safeBrightness = spec.brightness.finiteOr(0f).coerceIn(-1f, 1f)
+        val safeHslLum = spec.hslLuminance.finiteOr(0f).coerceIn(-1f, 1f)
+        val safeLumaLift = spec.lumaLift.finiteOr(0f).coerceIn(-1f, 1f)
+        val safeShadows = spec.shadows.finiteOr(0f).coerceIn(-1f, 1f)
+        val safeHighlights = spec.highlights.finiteOr(0f).coerceIn(-1f, 1f)
+        val safeBlacks = spec.blacks.finiteOr(0f).coerceIn(-1f, 1f)
+        val safeFade = spec.fade.finiteOr(0f).coerceIn(0f, 1f)
+        val safeTemp = spec.temperature.finiteOr(0f).coerceIn(-1f, 1f)
+        val safeTint = spec.tint.finiteOr(0f).coerceIn(-1f, 1f)
+        val safeRedGain = spec.redGain.finiteOr(1f).coerceIn(0.2f, 2.5f)
+        val safeGreenGain = spec.greenGain.finiteOr(1f).coerceIn(0.2f, 2.5f)
+        val safeBlueGain = spec.blueGain.finiteOr(1f).coerceIn(0.2f, 2.5f)
+        val safeSat = spec.saturation.finiteOr(0f).coerceIn(-1f, 1.5f)
+        val safeVibrance = spec.vibrance.finiteOr(0f).coerceIn(-1f, 1.5f)
+        val safeHslSat = spec.hslSaturation.finiteOr(0f).coerceIn(-1f, 1.5f)
+
+        val exposureMul = 2.0.pow(safeExposure.toDouble()).toFloat()
+        val contrastScale = (1f + safeContrast).coerceIn(0.3f, 2.2f)
+        val gammaContrast = (1f / safeGamma).coerceIn(0.6f, 1.6f)
+        val totalScale = (exposureMul * contrastScale * safeLumaGain * (1f + safeWhites * 0.16f) * (0.85f + 0.15f * gammaContrast))
+            .finiteOr(1f)
             .coerceIn(0.25f, 3.0f)
 
         val baseOffset = (
-            spec.brightness * 255f +
-                spec.hslLuminance * 180f +
-                spec.lumaLift * 140f +
-                spec.shadows * 28f +
-                spec.highlights * 14f +
-                spec.blacks * 36f +
-                spec.fade * 46f +
+            safeBrightness * 255f +
+                safeHslLum * 180f +
+                safeLumaLift * 140f +
+                safeShadows * 28f +
+                safeHighlights * 14f +
+                safeBlacks * 36f +
+                safeFade * 46f +
                 (1f - contrastScale) * 127.5f
-            )
+            ).finiteOr(0f)
 
         // Color wheel vectors
         fun wheelRgb(wheel: ColorWheelOffset): Triple<Float, Float, Float> {
-            if (wheel.amount <= 0.001f) return Triple(0f, 0f, 0f)
-            val rad = wheel.hueDegrees * PI.toFloat() / 180f
-            val r = cos(rad) * wheel.amount
-            val g = cos(rad - 2.0943952f) * wheel.amount
-            val b = cos(rad + 2.0943952f) * wheel.amount
+            val amt = wheel.amount.finiteOr(0f).coerceIn(0f, 1f)
+            if (amt <= 0.001f) return Triple(0f, 0f, 0f)
+            val rad = wheel.hueDegrees.finiteOr(0f) * PI.toFloat() / 180f
+            val r = cos(rad) * amt
+            val g = cos(rad - 2.0943952f) * amt
+            val b = cos(rad + 2.0943952f) * amt
             return Triple(r, g, b)
         }
         val (sr, sg, sb) = wheelRgb(spec.shadowsWheel)
         val (mr, mg, mb) = wheelRgb(spec.midtonesWheel)
         val (hr, hg, hb) = wheelRgb(spec.highlightsWheel)
 
-        val lutK = spec.lutIntensity.coerceIn(0f, 1f)
-        val effLutR = 1f + (spec.lutRedGain - 1f) * lutK
-        val effLutG = 1f + (spec.lutGreenGain - 1f) * lutK
-        val effLutB = 1f + (spec.lutBlueGain - 1f) * lutK
+        val lutK = spec.lutIntensity.finiteOr(1f).coerceIn(0f, 1f)
+        val effLutR = 1f + (spec.lutRedGain.finiteOr(1f) - 1f) * lutK
+        val effLutG = 1f + (spec.lutGreenGain.finiteOr(1f) - 1f) * lutK
+        val effLutB = 1f + (spec.lutBlueGain.finiteOr(1f) - 1f) * lutK
 
-        val (masterSlope, masterBias) = SplineLutGenerator.approximateLinearTransform(spec.masterCurvePoints)
-        val (rCurveSlope, rCurveBias) = SplineLutGenerator.approximateLinearTransform(spec.redCurvePoints)
-        val (gCurveSlope, gCurveBias) = SplineLutGenerator.approximateLinearTransform(spec.greenCurvePoints)
-        val (bCurveSlope, bCurveBias) = SplineLutGenerator.approximateLinearTransform(spec.blueCurvePoints)
+        val (masterSlopeRaw, masterBiasRaw) = SplineLutGenerator.approximateLinearTransform(spec.masterCurvePoints)
+        val (rCurveSlopeRaw, rCurveBiasRaw) = SplineLutGenerator.approximateLinearTransform(spec.redCurvePoints)
+        val (gCurveSlopeRaw, gCurveBiasRaw) = SplineLutGenerator.approximateLinearTransform(spec.greenCurvePoints)
+        val (bCurveSlopeRaw, bCurveBiasRaw) = SplineLutGenerator.approximateLinearTransform(spec.blueCurvePoints)
+        val masterSlope = masterSlopeRaw.finiteOr(1f)
+        val masterBias = masterBiasRaw.finiteOr(0f)
+        val rCurveSlope = rCurveSlopeRaw.finiteOr(1f)
+        val rCurveBias = rCurveBiasRaw.finiteOr(0f)
+        val gCurveSlope = gCurveSlopeRaw.finiteOr(1f)
+        val gCurveBias = gCurveBiasRaw.finiteOr(0f)
+        val bCurveSlope = bCurveSlopeRaw.finiteOr(1f)
+        val bCurveBias = bCurveBiasRaw.finiteOr(0f)
 
-        val rGain = (spec.redGain * effLutR * masterSlope * rCurveSlope * (1f + spec.temperature * 0.22f + spec.tint * 0.08f + mr * 0.25f + hr * 0.18f))
+        val rGain = (safeRedGain * effLutR * masterSlope * rCurveSlope * (1f + safeTemp * 0.22f + safeTint * 0.08f + mr * 0.25f + hr * 0.18f))
+            .finiteOr(1f)
             .coerceIn(0.35f, 2.4f)
-        val gGain = (spec.greenGain * effLutG * masterSlope * gCurveSlope * (1f - spec.tint * 0.18f + mg * 0.25f + hg * 0.18f))
+        val gGain = (safeGreenGain * effLutG * masterSlope * gCurveSlope * (1f - safeTint * 0.18f + mg * 0.25f + hg * 0.18f))
+            .finiteOr(1f)
             .coerceIn(0.35f, 2.4f)
-        val bGain = (spec.blueGain * effLutB * masterSlope * bCurveSlope * (1f - spec.temperature * 0.22f + spec.tint * 0.08f + mb * 0.25f + hb * 0.18f))
+        val bGain = (safeBlueGain * effLutB * masterSlope * bCurveSlope * (1f - safeTemp * 0.22f + safeTint * 0.08f + mb * 0.25f + hb * 0.18f))
+            .finiteOr(1f)
             .coerceIn(0.35f, 2.4f)
 
-        val rOff = baseOffset + sr * 38f + (masterBias + rCurveBias) * 255f
-        val gOff = baseOffset + sg * 38f + (masterBias + gCurveBias) * 255f
-        val bOff = baseOffset + sb * 38f + (masterBias + bCurveBias) * 255f
+        val rOff = (baseOffset + sr * 38f + (masterBias + rCurveBias) * 255f).finiteOr(0f)
+        val gOff = (baseOffset + sg * 38f + (masterBias + gCurveBias) * 255f).finiteOr(0f)
+        val bOff = (baseOffset + sb * 38f + (masterBias + bCurveBias) * 255f).finiteOr(0f)
 
         // Saturation + Vibrance + HSL saturation combined into luminance-preserving saturation matrix
-        val totalSat = (1f + spec.saturation + spec.vibrance * 0.55f + spec.hslSaturation).coerceIn(0f, 2.5f)
+        val totalSat = (1f + safeSat + safeVibrance * 0.55f + safeHslSat).finiteOr(1f).coerceIn(0f, 2.5f)
         val invSat = 1f - totalSat
         val lumR = 0.2126f * invSat
         val lumG = 0.7152f * invSat
@@ -751,6 +787,11 @@ object ColorGradingEngine {
         m[17] = 0f
         m[18] = 1f
         m[19] = 0f
+
+        val fallback = identityColorMatrix()
+        for (i in m.indices) {
+            if (!m[i].isFinite()) m[i] = fallback[i]
+        }
         return m
     }
 

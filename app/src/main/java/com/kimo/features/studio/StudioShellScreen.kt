@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,6 +41,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.util.UnstableApi
+import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.DoodlePoint
 import com.kimo.core.model.DoodleStrokeSpec
 import com.kimo.core.model.EditorProject
@@ -50,6 +52,7 @@ import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoSpacing
 import com.kimo.features.ProjectLoadState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun StudioShellScreen(
@@ -242,6 +245,55 @@ private fun StudioShellReadyBody(
         ui.relinkTargetAssetId = null
         if (uri != null && targetId != null) {
             projectActions.onRelinkAsset(targetId, uri)
+        }
+    }
+
+    val studioScope = rememberCoroutineScope()
+    var isAnalyzingCopycat by remember { mutableStateOf(false) }
+
+    val handleCopycatUri: (android.net.Uri) -> Unit = { uri ->
+        isAnalyzingCopycat = true
+        studioScope.launch {
+            val extracted = runCatching {
+                ColorGradingEngine.extractColorGradeFromImageUri(context, uri)
+            }.getOrNull()
+            isAnalyzingCopycat = false
+            if (extracted != null) {
+                val (grade, sourceLabel) = extracted
+                timelineActions.onApplyCopycatColorGrade(grade, "Copycat · $sourceLabel")
+            }
+        }
+    }
+
+    val copycatImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            handleCopycatUri(uri)
+        }
+    }
+
+    val copycatFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            handleCopycatUri(uri)
+        }
+    }
+
+    val lutPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            timelineActions.onImportCubeLut(uri)
+        }
+    }
+
+    val lutFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            timelineActions.onImportCubeLut(uri)
         }
     }
 
@@ -744,7 +796,26 @@ private fun StudioShellReadyBody(
             ui = ui,
             playback = playback,
             timelineViewModel = timelineViewModel,
-            isDistractionFreeDrag = isDistractionFreeDrag
+            isDistractionFreeDrag = isDistractionFreeDrag,
+            isAnalyzingCopycat = isAnalyzingCopycat,
+            onRequestCopycatImagePicker = {
+                val primaryLaunched = runCatching {
+                    copycatImageLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }.isSuccess
+                if (!primaryLaunched) {
+                    runCatching { copycatFallbackLauncher.launch("image/*") }
+                }
+            },
+            onRequestImportCubeLutPicker = {
+                val primaryLaunched = runCatching {
+                    lutPickerLauncher.launch(arrayOf("*/*"))
+                }.isSuccess
+                if (!primaryLaunched) {
+                    runCatching { lutFallbackLauncher.launch("*/*") }
+                }
+            }
         )
 
         StudioBottomDockWrapper(
@@ -808,7 +879,10 @@ private fun BoxScope.StudioFloatingToolHost(
     ui: StudioShellUiState,
     playback: StudioPlaybackController,
     timelineViewModel: MultiTrackTimelineViewModel,
-    isDistractionFreeDrag: Boolean
+    isDistractionFreeDrag: Boolean,
+    isAnalyzingCopycat: Boolean = false,
+    onRequestCopycatImagePicker: (() -> Unit)? = null,
+    onRequestImportCubeLutPicker: (() -> Unit)? = null
 ) {
     val activeFloatingTool = ui.activeTool
     val isHubSubStripVisible = (playback.selectedTrackType == null || ui.forceGlobalTools) &&
@@ -930,6 +1004,9 @@ private fun BoxScope.StudioFloatingToolHost(
             onUpdateColorGrade = timelineActions.onUpdateColorGrade,
             onApplyColorGradeToAllClips = timelineActions.onApplyColorGradeToAllClips,
             onApplyCopycatColorGrade = timelineActions.onApplyCopycatColorGrade,
+            isAnalyzingCopycat = isAnalyzingCopycat,
+            onRequestCopycatImagePicker = onRequestCopycatImagePicker,
+            onRequestImportCubeLutPicker = onRequestImportCubeLutPicker,
             onResetColorGrade = timelineActions.onResetColorGrade,
             onSaveCustomColorPreset = timelineActions.onSaveCustomColorPreset,
             onImportCubeLut = timelineActions.onImportCubeLut,
