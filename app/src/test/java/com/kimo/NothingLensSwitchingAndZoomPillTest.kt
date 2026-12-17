@@ -1,0 +1,221 @@
+package com.kimo
+
+import android.app.Application
+import android.hardware.camera2.CameraCharacteristics
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.kimo.feature.camera.data.camera.CameraHardwareDescriptor
+import com.kimo.feature.camera.data.camera.CameraLensOption
+import com.kimo.feature.camera.data.camera.CameraLensResolver
+import com.kimo.feature.camera.data.camera.MultiCameraStrategy
+import com.kimo.feature.camera.domain.model.CameraCapabilities
+import com.kimo.feature.camera.presentation.CameraViewModel
+import com.kimo.feature.camera.presentation.components.ZoomSelectorPill
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class NothingLensSwitchingAndZoomPillTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `strategy A logical multi camera detects minZoom below 1x and exposes 0_6x 1x 2x`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.8f, 4.7f),
+                    sensorWidthMm = 7.1f,
+                    minZoomRatio = 0.6f,
+                    maxZoomRatio = 4.0f,
+                    isLogicalMultiCamera = true,
+                    isSelectableViaCameraX = true
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+
+        assertEquals(MultiCameraStrategy.LOGICAL_MULTI_CAMERA, result.strategy)
+        assertTrue(result.hasUltrawide)
+        assertEquals(0.6f, result.minZoomRatio, 0.01f)
+        assertEquals(
+            listOf("0.6x", "1x", "2x"),
+            result.availableLenses.map { it.label }
+        )
+        assertTrue(result.availableLenses[0] is CameraLensOption.Ultrawide)
+        assertTrue(result.availableLenses[1] is CameraLensOption.Wide)
+        assertTrue(result.availableLenses[2] is CameraLensOption.TeleCrop)
+    }
+
+    @Test
+    fun `strategy B separate physical camera IDs ranks widest FOV as 0_6x and id 0 as 1x`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.7f),
+                    sensorWidthMm = 7.0f, // ~24mm equiv
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isSelectableViaCameraX = true
+                ),
+                CameraHardwareDescriptor(
+                    cameraId = "2",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.65f),
+                    sensorWidthMm = 4.3f, // ~13.8mm equiv, much wider FOV
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 2.0f,
+                    isSelectableViaCameraX = true
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+
+        assertEquals(MultiCameraStrategy.PHYSICAL_CAMERA_SWITCH, result.strategy)
+        assertEquals("0", result.primaryCameraId)
+        assertEquals("2", result.ultrawideStandaloneId)
+        assertTrue(result.hasUltrawide)
+        val uw = result.availableLenses.first() as CameraLensOption.Ultrawide
+        val wide = result.availableLenses[1] as CameraLensOption.Wide
+        assertEquals("2", uw.physicalCameraId)
+        assertEquals(0.6f, uw.zoomRatio, 0.05f)
+        assertEquals("0", wide.physicalCameraId)
+        assertEquals(1.0f, wide.zoomRatio, 0.01f)
+    }
+
+    @Test
+    fun `fallback single 1_0x back camera hides 0_6x gracefully and shows only 1x and 2x`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.5f),
+                    sensorWidthMm = 6.4f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isSelectableViaCameraX = true
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+
+        assertEquals(MultiCameraStrategy.SINGLE_CAMERA_FALLBACK, result.strategy)
+        assertFalse(result.hasUltrawide)
+        assertEquals(1.0f, result.minZoomRatio, 0.001f)
+        assertEquals(listOf("1x", "2x"), result.availableLenses.map { it.label })
+    }
+
+    @Test
+    fun `switching between 0_6x and 1x resets tap-to-focus indicator cleanly`() {
+        val app = RuntimeEnvironment.getApplication() as Application
+        val container = com.kimo.application.KimoContainer(app)
+        val viewModel = CameraViewModel(
+            appContext = app,
+            repository = container.cameraStudioRepository,
+            recordingProcessor = container.cameraRecordingProcessor,
+            openSourceMusicRepository = container.openSourceMusicRepository,
+            isSegmentationModelInstalled = { false }
+        )
+        try {
+            val caps = CameraCapabilities(
+                hasUltraWideLens = true,
+                minZoomRatio = 0.6f,
+                maxZoomRatio = 4.0f
+            )
+            viewModel.onCapabilitiesReady(caps)
+            viewModel.onFocusTap(0.42f, 0.55f, lockAeAf = true)
+            assertTrue(viewModel.uiState.value.focusIndicator != null)
+
+            // Switching to ultrawide resets focus reticle
+            viewModel.setZoomRatio(0.6f)
+            assertNull(viewModel.uiState.value.focusIndicator)
+            assertTrue(viewModel.uiState.value.isWideAngleMode)
+
+            // Tapping focus on ultrawide and switching back to 1x via physical switch resets again
+            viewModel.onFocusTap(0.60f, 0.40f, lockAeAf = false)
+            assertTrue(viewModel.uiState.value.focusIndicator != null)
+            viewModel.onPhysicalLensSwitched(enteringUltrawide = false)
+            assertNull(viewModel.uiState.value.focusIndicator)
+        } finally {
+            viewModel.onCameraScreenDisposed()
+        }
+    }
+
+    @Test
+    fun `zoomSelectorPill shows monochrome Nothing badges triggers TextHandleMove and hides 0_6 on fallback`() {
+        var hapticEvents = 0
+        val recordingHaptic = object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                if (hapticFeedbackType == HapticFeedbackType.TextHandleMove) {
+                    hapticEvents++
+                }
+            }
+        }
+        val multiLenses = listOf(
+            CameraLensOption.Ultrawide(0.6f),
+            CameraLensOption.Wide(1.0f),
+            CameraLensOption.TeleCrop(2.0f)
+        )
+        var activeLenses by androidx.compose.runtime.mutableStateOf<List<CameraLensOption>>(multiLenses)
+        var currentZoom by mutableFloatStateOf(1.0f)
+
+        composeRule.setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalHapticFeedback provides recordingHaptic) {
+                    ZoomSelectorPill(
+                        lenses = activeLenses,
+                        currentZoom = currentZoom,
+                        hapticsEnabled = true,
+                        onSelectLens = { currentZoom = it.zoomRatio }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("0.6").assertIsDisplayed()
+        composeRule.onNodeWithText("1").assertIsDisplayed()
+        composeRule.onNodeWithText("2").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("camera_zoom_stop_0.6x").performClick()
+        assertEquals(0.6f, currentZoom, 0.001f)
+        assertTrue("Expected TextHandleMove haptic on lens tap", hapticEvents >= 1)
+
+        // Single-camera fallback list hides 0.6 gracefully
+        activeLenses = listOf(
+            CameraLensOption.Wide(1.0f),
+            CameraLensOption.TeleCrop(2.0f)
+        )
+        currentZoom = 1.0f
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("camera_zoom_stop_0.6x").assertDoesNotExist()
+        composeRule.onNodeWithTag("camera_zoom_stop_1x").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_zoom_stop_2x").assertIsDisplayed()
+    }
+}

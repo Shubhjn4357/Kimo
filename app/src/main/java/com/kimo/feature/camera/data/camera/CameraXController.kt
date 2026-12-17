@@ -171,10 +171,16 @@ class CameraXController(
     private var cachedMaxZoom: Float = 4.0f
 
     @Volatile
+    private var primaryBackCameraId: String? = null
+
+    @Volatile
     private var physicalUltraWideCameraId: String? = null
 
     @Volatile
     private var logicalSubUltraWideCameraId: String? = null
+
+    @Volatile
+    private var lastLensResolution: LensResolutionResult? = null
 
     @Volatile
     private var mainBackLogicalMinZoom: Float = 1.0f
@@ -269,6 +275,7 @@ class CameraXController(
         val onCapabilitiesReady: (CameraCapabilities) -> Unit,
         val onZoomChanged: (Float) -> Unit,
         val onGlProcessorActiveChanged: (Boolean) -> Unit,
+        val onPhysicalLensSwitched: (Boolean) -> Unit,
         val onReady: () -> Unit,
         val onError: (String) -> Unit
     )
@@ -356,6 +363,7 @@ class CameraXController(
         onCapabilitiesReady: (CameraCapabilities) -> Unit,
         onZoomChanged: (Float) -> Unit,
         onGlProcessorActiveChanged: (Boolean) -> Unit = {},
+        onPhysicalLensSwitched: (Boolean) -> Unit = {},
         onReady: () -> Unit,
         onError: (String) -> Unit
     ) {
@@ -397,6 +405,7 @@ class CameraXController(
             onCapabilitiesReady = onCapabilitiesReady,
             onZoomChanged = onZoomChanged,
             onGlProcessorActiveChanged = onGlProcessorActiveChanged,
+            onPhysicalLensSwitched = onPhysicalLensSwitched,
             onReady = onReady,
             onError = onError
         )
@@ -452,6 +461,7 @@ class CameraXController(
                     onCapabilitiesReady = onCapabilitiesReady,
                     onZoomChanged = onZoomChanged,
                     onGlProcessorActiveChanged = onGlProcessorActiveChanged,
+                    onPhysicalLensSwitched = onPhysicalLensSwitched,
                     onReady = onReady,
                     onError = onError
                 )
@@ -482,8 +492,12 @@ class CameraXController(
             val detectedBackHardware = if (lensFacing == CameraLensFacing.BACK && hasBack) {
                 detectUltraWideBackHardware(provider)
             } else null
+            val detectedPrimaryId = detectedBackHardware?.primaryCameraId
             val detectedUltraWideId = detectedBackHardware?.standalonePhysicalId
             val detectedSubUwId = detectedBackHardware?.logicalSubPhysicalId
+            if (detectedPrimaryId != null) {
+                primaryBackCameraId = detectedPrimaryId
+            }
             if (detectedUltraWideId != null) {
                 physicalUltraWideCameraId = detectedUltraWideId
             }
@@ -495,6 +509,8 @@ class CameraXController(
                 lensFacing == CameraLensFacing.FRONT && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
                 lensFacing == CameraLensFacing.BACK && hasBack && activeUsingPhysicalUltraWide && detectedUltraWideId != null ->
                     buildPhysicalCameraSelector(detectedUltraWideId)
+                lensFacing == CameraLensFacing.BACK && hasBack && detectedPrimaryId != null && !activeUsingPhysicalUltraWide ->
+                    buildPhysicalCameraSelectorIfSelectable(provider, detectedPrimaryId) ?: CameraSelector.DEFAULT_BACK_CAMERA
                 lensFacing == CameraLensFacing.BACK && hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 else -> CameraSelector.DEFAULT_FRONT_CAMERA
@@ -1009,9 +1025,11 @@ class CameraXController(
                         isGlPreviewEffectActive = false
                         isVideoCaptureGlEffectActive = false
                         val failedProc = liveGlProcessor
+                        val savedParams = failedProc.currentParamsSnapshot()
                         liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor().also {
                             it.setHorizonGyroBuffer(horizonGyroBuffer)
                             it.setMaskStore(doubleBufferedMaskStore)
+                            it.updateRenderParams(savedParams)
                         }
                         failedProc.release()
                         mainExecutor.execute {
@@ -1034,6 +1052,7 @@ class CameraXController(
                                     onCapabilitiesReady = req.onCapabilitiesReady,
                                     onZoomChanged = req.onZoomChanged,
                                     onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
+                                    onPhysicalLensSwitched = req.onPhysicalLensSwitched,
                                     onReady = req.onReady,
                                     onError = req.onError
                                 )
@@ -1138,9 +1157,11 @@ class CameraXController(
                         }
                         glVideoEffectBound = false
                         val failedProc = liveGlProcessor
+                        val savedParams = failedProc.currentParamsSnapshot()
                         liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor().also {
                             it.setHorizonGyroBuffer(horizonGyroBuffer)
                             it.setMaskStore(doubleBufferedMaskStore)
+                            it.updateRenderParams(savedParams)
                         }
                         failedProc.release()
                         provider.unbindAll()
@@ -1325,8 +1346,10 @@ class CameraXController(
                             mainBackLogicalMinZoom = zoomState.minZoomRatio.coerceAtLeast(0.1f)
                         }
                         val obsMin = zoomState.minZoomRatio.coerceAtLeast(0.1f)
-                        val backWideFloor = if (lensFacing == CameraLensFacing.BACK && hasBack) {
-                            if (physicalUltraWideCameraId != null || logicalSubUltraWideCameraId != null) physicalUltraWideMinZoom else 0.6f
+                        val backWideFloor = if (lensFacing == CameraLensFacing.BACK && hasBack &&
+                            (physicalUltraWideCameraId != null || logicalSubUltraWideCameraId != null)
+                        ) {
+                            physicalUltraWideMinZoom
                         } else {
                             obsMin
                         }
@@ -2347,175 +2370,29 @@ class CameraXController(
     }
 
     data class DetectedUltraWideHardware(
+        val primaryCameraId: String? = null,
         val hasLogicalWide: Boolean = false,
         val standalonePhysicalId: String? = null,
         val logicalSubPhysicalId: String? = null,
-        val estimatedMinZoom: Float = 0.6f
+        val estimatedMinZoom: Float = 0.6f,
+        val resolutionResult: LensResolutionResult? = null
     )
 
     @OptIn(ExperimentalCamera2Interop::class)
     private fun detectUltraWideBackHardware(provider: ProcessCameraProvider): DetectedUltraWideHardware {
         return runCatching {
-            val defaultBack = runCatching { provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrNull()
-                ?: return@runCatching DetectedUltraWideHardware()
-            val stateLogicalMin = defaultBack.zoomState.value?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
-            val defaultC2 = runCatching { Camera2CameraInfo.from(defaultBack) }.getOrNull()
-            val c2LogicalMin = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                runCatching {
-                    defaultC2?.getCameraCharacteristic(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.lower
-                }.getOrNull()?.takeIf { it > 0.1f } ?: 1.0f
-            } else 1.0f
-            val defaultLogicalMin = minOf(stateLogicalMin, c2LogicalMin)
-            val hasLogicalWide = defaultLogicalMin < 0.92f
-
-            val defaultId = defaultC2?.cameraId
-            val defaultFocalList = defaultC2?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                ?.filter { it > 0f }
-                ?.sorted()
-                .orEmpty()
-            val defaultMainFocal = defaultFocalList.firstOrNull { it >= 3.2f }
-                ?: defaultFocalList.maxOrNull()
-                ?: 4.2f
-            val defaultSensorWidthMm = defaultC2?.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                ?.width
-                ?.takeIf { it > 0.5f }
-                ?: 5.6f
-            val defaultTanHalfFov = (defaultSensorWidthMm / (2.0 * defaultMainFocal)).toFloat().coerceAtLeast(0.1f)
-
-            var standaloneUwId: String? = null
-            var bestStandaloneFocal = defaultMainFocal
-            var bestStandaloneTanHalf = defaultTanHalfFov
-
-            // 1) Standalone back cameras exposed directly in CameraX availableCameraInfos
-            for (info in provider.availableCameraInfos) {
-                val c2 = runCatching { Camera2CameraInfo.from(info) }.getOrNull() ?: continue
-                val facing = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
-                if (facing != CameraCharacteristics.LENS_FACING_BACK) continue
-                if (c2.cameraId == defaultId) continue
-                val caps = c2.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-                if (caps != null && CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in caps) {
-                    continue
-                }
-                val streamMap = c2.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                val previewSizes = streamMap?.getOutputSizes(android.graphics.SurfaceTexture::class.java)
-                if (previewSizes.isNullOrEmpty() || previewSizes.none { maxOf(it.width, it.height) >= 1280 && minOf(it.width, it.height) >= 720 }) continue
-
-                val minFocal = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                    ?.filter { it > 0f }
-                    ?.minOrNull() ?: continue
-                val sensorW = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                    ?.width
-                    ?.takeIf { it > 0.5f }
-                    ?: defaultSensorWidthMm
-                val candTanHalfFov = (sensorW / (2.0 * minFocal)).toFloat().coerceAtLeast(0.1f)
-                val isWiderByFov = candTanHalfFov > defaultTanHalfFov * 1.15f && candTanHalfFov >= bestStandaloneTanHalf
-                val isWiderByFocal = minFocal < defaultMainFocal * 0.78f && (standaloneUwId == null || minFocal < bestStandaloneFocal)
-                if (isWiderByFov || isWiderByFocal) {
-                    bestStandaloneFocal = minFocal
-                    bestStandaloneTanHalf = maxOf(bestStandaloneTanHalf, candTanHalfFov)
-                    standaloneUwId = c2.cameraId
-                }
-            }
-
-            // 2) Physical sub-cameras hidden inside the logical back multi-camera (CameraX physicalCameraInfos + Camera2 physicalCameraIds)
-            var subUwId: String? = null
-            var bestSubFocal = defaultMainFocal
-            var bestSubTanHalf = defaultTanHalfFov
-            var bestSubRatio = 0.6f
-            val subInfos = runCatching { defaultBack.physicalCameraInfos }.getOrDefault(emptySet())
-            for (subInfo in subInfos) {
-                val c2 = runCatching { Camera2CameraInfo.from(subInfo) }.getOrNull() ?: continue
-                if (c2.cameraId == defaultId) continue
-                val facing = c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING)
-                if (facing != null && facing != CameraCharacteristics.LENS_FACING_BACK) continue
-                val subCaps = c2.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-                if (subCaps != null && CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in subCaps) continue
-                val subStreamMap = c2.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                if (subStreamMap != null) {
-                    val subSizes = subStreamMap.getOutputSizes(android.graphics.SurfaceTexture::class.java)
-                    if (subSizes != null && subSizes.none { maxOf(it.width, it.height) >= 1280 && minOf(it.width, it.height) >= 720 }) continue
-                }
-                val intrinsic = runCatching { subInfo.intrinsicZoomRatio }.getOrDefault(1.0f)
-                val minFocal = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                    ?.filter { it > 0f }
-                    ?.minOrNull()
-                val sensorW = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                    ?.width
-                    ?.takeIf { it > 0.5f }
-                    ?: defaultSensorWidthMm
-                val candTanHalfFov = if (minFocal != null) (sensorW / (2.0 * minFocal)).toFloat().coerceAtLeast(0.1f) else defaultTanHalfFov
-                val isWideByIntrinsic = intrinsic in 0.25f..0.90f
-                val isWideByFov = minFocal != null && candTanHalfFov > defaultTanHalfFov * 1.15f
-                val isWideByFocal = minFocal != null && minFocal < defaultMainFocal * 0.78f
-                if (isWideByIntrinsic || isWideByFov || isWideByFocal) {
-                    val fovRatio = if (minFocal != null) (defaultTanHalfFov / candTanHalfFov.coerceAtLeast(0.1f)) else 0.6f
-                    val focalRatio = if (minFocal != null) (minFocal / defaultMainFocal) else 0.6f
-                    val est = if (isWideByIntrinsic) intrinsic else minOf(fovRatio, focalRatio)
-                    if (subUwId == null || candTanHalfFov >= bestSubTanHalf || (minFocal != null && minFocal < bestSubFocal)) {
-                        subUwId = c2.cameraId
-                        if (minFocal != null) bestSubFocal = minFocal
-                        bestSubTanHalf = maxOf(bestSubTanHalf, candTanHalfFov)
-                        bestSubRatio = est.coerceIn(0.5f, 0.7f)
-                    }
-                }
-            }
-
-            if (subUwId == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && defaultId != null) {
-                runCatching {
-                    val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
-                    val logicalChars = camMgr?.getCameraCharacteristics(defaultId)
-                    val physIds = logicalChars?.physicalCameraIds.orEmpty()
-                    for (pid in physIds) {
-                        if (pid == defaultId) continue
-                        val pChars = runCatching { camMgr?.getCameraCharacteristics(pid) }.getOrNull() ?: continue
-                        val facing = pChars.get(CameraCharacteristics.LENS_FACING)
-                        if (facing != null && facing != CameraCharacteristics.LENS_FACING_BACK) continue
-                        val pCaps = pChars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-                        if (pCaps != null && CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE !in pCaps) continue
-                        val pStreamMap = pChars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                        if (pStreamMap != null) {
-                            val pSizes = pStreamMap.getOutputSizes(android.graphics.SurfaceTexture::class.java)
-                            if (pSizes != null && pSizes.none { maxOf(it.width, it.height) >= 1280 && minOf(it.width, it.height) >= 720 }) continue
-                        }
-                        val minFocal = pChars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                            ?.filter { it > 0f }
-                            ?.minOrNull() ?: continue
-                        val sensorW = pChars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-                            ?.width
-                            ?.takeIf { it > 0.5f }
-                            ?: defaultSensorWidthMm
-                        val candTanHalfFov = (sensorW / (2.0 * minFocal)).toFloat().coerceAtLeast(0.1f)
-                        if (candTanHalfFov > defaultTanHalfFov * 1.15f || minFocal < defaultMainFocal * 0.78f) {
-                            if (subUwId == null || candTanHalfFov >= bestSubTanHalf || minFocal < bestSubFocal) {
-                                subUwId = pid
-                                bestSubFocal = minFocal
-                                bestSubTanHalf = maxOf(bestSubTanHalf, candTanHalfFov)
-                                bestSubRatio = minOf(defaultTanHalfFov / candTanHalfFov, minFocal / defaultMainFocal).coerceIn(0.5f, 0.7f)
-                            }
-                        }
-                    }
-                }
-            }
-
-            val estRatio = when {
-                standaloneUwId != null && defaultMainFocal > 0f -> {
-                    val fovRatio = defaultTanHalfFov / bestStandaloneTanHalf.coerceAtLeast(0.1f)
-                    val focalRatio = bestStandaloneFocal / defaultMainFocal
-                    val r = minOf(fovRatio, focalRatio).coerceIn(0.5f, 0.7f)
-                    ((r * 10f).let { kotlin.math.round(it) / 10f }).coerceIn(0.5f, 0.7f)
-                }
-                subUwId != null -> ((bestSubRatio * 10f).let { kotlin.math.round(it) / 10f }).coerceIn(0.5f, 0.7f)
-                hasLogicalWide -> defaultLogicalMin.coerceIn(0.5f, 0.8f)
-                else -> 0.6f
-            }
-            if (standaloneUwId != null || subUwId != null) {
-                physicalUltraWideMinZoom = estRatio
+            val resolved = CameraLensResolver.resolveBackLenses(context, provider)
+            lastLensResolution = resolved
+            if (resolved.ultrawideStandaloneId != null || resolved.ultrawideLogicalSubId != null) {
+                physicalUltraWideMinZoom = resolved.estimatedUltrawideRatio.coerceIn(0.5f, 0.7f)
             }
             DetectedUltraWideHardware(
-                hasLogicalWide = hasLogicalWide,
-                standalonePhysicalId = standaloneUwId,
-                logicalSubPhysicalId = subUwId,
-                estimatedMinZoom = estRatio
+                primaryCameraId = resolved.primaryCameraId,
+                hasLogicalWide = resolved.hasLogicalUltraWideZoom,
+                standalonePhysicalId = resolved.ultrawideStandaloneId,
+                logicalSubPhysicalId = resolved.ultrawideLogicalSubId,
+                estimatedMinZoom = resolved.estimatedUltrawideRatio,
+                resolutionResult = resolved
             )
         }.getOrDefault(DetectedUltraWideHardware())
     }
@@ -2533,6 +2410,17 @@ class CameraXController(
                 }
             }
             .build()
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
+    private fun buildPhysicalCameraSelectorIfSelectable(
+        provider: ProcessCameraProvider,
+        cameraId: String
+    ): CameraSelector? {
+        val existsInCameraX = provider.availableCameraInfos.any { info ->
+            runCatching { Camera2CameraInfo.from(info).cameraId == cameraId }.getOrDefault(false)
+        }
+        return if (existsInCameraX) buildPhysicalCameraSelector(cameraId) else null
     }
 
     @OptIn(ExperimentalCamera2Interop::class, ExperimentalZeroShutterLag::class)
@@ -2556,13 +2444,13 @@ class CameraXController(
         val c2Min = c2ZoomRange?.lower?.takeIf { it > 0.1f } ?: 1.0f
         val stateMin = zoomState?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
         val logicalMinZoom = minOf(stateMin, c2Min).coerceAtLeast(0.1f)
-        val hasHardwareUltraWide = logicalMinZoom < 0.92f || hasSeparatePhysicalUltraWide
-        val enableBackWideStop = hasBack && lensFacing == CameraLensFacing.BACK
-        val hasUltraWide = hasHardwareUltraWide || enableBackWideStop
+        val hasHardwareUltraWide = lensFacing == CameraLensFacing.BACK &&
+            (logicalMinZoom < 0.92f || hasSeparatePhysicalUltraWide)
+        val hasUltraWide = hasHardwareUltraWide
         val minZoom = when {
+            lensFacing != CameraLensFacing.BACK -> logicalMinZoom
             logicalMinZoom < 0.92f -> logicalMinZoom
             hasSeparatePhysicalUltraWide -> physicalUltraWideMinZoom.coerceIn(0.5f, 0.7f)
-            enableBackWideStop -> 0.6f
             else -> logicalMinZoom
         }
         val c2Max = c2ZoomRange?.upper?.takeIf { it >= minZoom } ?: 1.0f
@@ -2846,6 +2734,10 @@ class CameraXController(
             }
             WideLensAction.APPLY_HW_ZOOM -> return
         }
+        // Reset tap-to-focus & AE/AF lock cleanly when switching physical optics
+        unlockFocusAndExposure()
+        liveGlProcessor.clearUserFocusOverride()
+        req.onPhysicalLensSwitched(action != WideLensAction.RESTORE_MAIN_PROFILE)
         lastBindSignature = null
         bindCamera(
             lifecycleOwner = req.lifecycleOwner,
@@ -2862,6 +2754,7 @@ class CameraXController(
             onCapabilitiesReady = req.onCapabilitiesReady,
             onZoomChanged = req.onZoomChanged,
             onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
+            onPhysicalLensSwitched = req.onPhysicalLensSwitched,
             onReady = req.onReady,
             onError = req.onError
         )
@@ -2988,6 +2881,7 @@ class CameraXController(
             onCapabilitiesReady = req.onCapabilitiesReady,
             onZoomChanged = req.onZoomChanged,
             onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
+            onPhysicalLensSwitched = req.onPhysicalLensSwitched,
             onReady = {
                 req.onReady()
                 onResult(videoCapture != null)

@@ -56,6 +56,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -77,11 +78,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -285,12 +288,14 @@ fun CameraPreview(
     onClearMultiPanelSlotMedia: (Int) -> Unit = {},
     onMultiPanelVideoPositionChanged: (Int, Long) -> Unit = { _, _ -> },
     onRequestLocationPermission: () -> Unit = {},
+    onPhysicalLensSwitched: (Boolean) -> Unit = {},
     onReady: () -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var secondaryPreviewViewRef by remember { mutableStateOf<PreviewView?>(null) }
@@ -298,6 +303,9 @@ fun CameraPreview(
     var containerSize by remember { mutableStateOf(IntSize(1, 1)) }
     var isStreaming by remember { mutableStateOf(false) }
     var glProcessorActive by remember { mutableStateOf(true) }
+    var physicalLensSwitchNonce by remember { mutableIntStateOf(0) }
+    var lastPhysicalSwitchIsUw by remember { mutableStateOf(false) }
+    val latestOnPhysicalLensSwitched by rememberUpdatedState(onPhysicalLensSwitched)
 
     // Track last applied GPU RenderEffect signature so AndroidView.update NEVER rebuilds RenderThread needlessly
     var lastAppliedEffectSignature by remember { mutableStateOf<String?>(null) }
@@ -743,6 +751,11 @@ fun CameraPreview(
                 },
                 onZoomChanged = onZoomObserved,
                 onGlProcessorActiveChanged = { active -> glProcessorActive = active },
+                onPhysicalLensSwitched = { enteringUw ->
+                    lastPhysicalSwitchIsUw = enteringUw
+                    physicalLensSwitchNonce++
+                    latestOnPhysicalLensSwitched(enteringUw)
+                },
                 onReady = onReady,
                 onError = onError
             )
@@ -1159,18 +1172,22 @@ fun CameraPreview(
 
     // Smooth optical crossfade + micro-scale settle across 1x <-> 0.6x ultra-wide physical lens switch
     var prevWideAngleMode by remember { mutableStateOf(state.isWideAngleMode) }
+    var handledSwitchNonce by remember { mutableIntStateOf(0) }
     val uwLensVeilAlpha = remember { Animatable(0f) }
     val uwLensScale = remember { Animatable(1f) }
-    LaunchedEffect(state.isWideAngleMode) {
-        if (state.isWideAngleMode != prevWideAngleMode) {
-            val enteringWide = state.isWideAngleMode
-            prevWideAngleMode = enteringWide
+    LaunchedEffect(state.isWideAngleMode, physicalLensSwitchNonce) {
+        val wideToggled = state.isWideAngleMode != prevWideAngleMode
+        val physicalRebound = physicalLensSwitchNonce != handledSwitchNonce
+        if (wideToggled || physicalRebound) {
+            val enteringWide = if (physicalRebound) lastPhysicalSwitchIsUw else state.isWideAngleMode
+            prevWideAngleMode = state.isWideAngleMode
+            handledSwitchNonce = physicalLensSwitchNonce
             uwLensScale.snapTo(if (enteringWide) 1.045f else 0.955f)
-            uwLensVeilAlpha.snapTo(0.24f)
+            uwLensVeilAlpha.snapTo(if (physicalRebound) 0.28f else 0.22f)
             launch {
                 uwLensScale.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f)
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f)
                 )
             }
             uwLensVeilAlpha.animateTo(
@@ -1396,7 +1413,16 @@ fun CameraPreview(
                                 if (abs(pinchZoom - latestZoom) > 0.12f) {
                                     pinchZoom = latestZoom
                                 }
+                                val prevPinch = pinchZoom
                                 pinchZoom = (pinchZoom * zoomChange).coerceIn(latestMinZoom, latestMaxZoom)
+                                val crossedDetent = (prevPinch < 1.0f && pinchZoom >= 1.0f) ||
+                                    (prevPinch >= 1.0f && pinchZoom < 1.0f) ||
+                                    (prevPinch < 0.92f && pinchZoom >= 0.92f) ||
+                                    (prevPinch >= 0.92f && pinchZoom < 0.92f)
+                                if (crossedDetent && latestHaptics) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    KimoHaptics.performSnapTick(view, true)
+                                }
                                 latestOnSetZoom(pinchZoom)
                             }
                         }

@@ -465,6 +465,7 @@ fun CameraScreen(
                 onClearMultiPanelSlotMedia = viewModel::clearMultiPanelSlotMedia,
                 onMultiPanelVideoPositionChanged = viewModel::onMultiPanelVideoSlotPositionChanged,
                 onRequestLocationPermission = requestLocationForFrameStamp,
+                onPhysicalLensSwitched = viewModel::onPhysicalLensSwitched,
                 onSplitScreenDrag = viewModel::setSplitScreenPosition,
                 onReady = viewModel::onCameraReady,
                 onError = viewModel::onCameraError,

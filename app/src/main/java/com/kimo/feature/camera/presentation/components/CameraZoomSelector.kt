@@ -1,10 +1,8 @@
 package com.kimo.feature.camera.presentation.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,17 +14,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -51,9 +47,11 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.PlatformTextStyle
@@ -67,6 +65,8 @@ import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.tokens.JetBrainsMonoFontFamily
 import com.kimo.design.tokens.KimoHaptics
 import com.kimo.design.tokens.KimoPalette
+import com.kimo.feature.camera.data.camera.CameraLensOption
+import com.kimo.feature.camera.data.camera.formatNothingZoomBadge
 import com.kimo.feature.camera.domain.model.CameraZoomStop
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -79,7 +79,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Single radial tick on the circular "Big D" zoom dial, aligned mathematically with numeric zoom stops.
+ * Single radial tick on the circular zoom dial, aligned mathematically with numeric zoom stops.
  */
 data class ZoomDialTick(
     val zoomRatio: Float,
@@ -109,7 +109,7 @@ fun zoomRatioToNormalized(zoom: Float, minZoom: Float, maxZoom: Float): Float {
 
 /**
  * Generates radial dial ticks whose major ticks sit at the EXACT logarithmic angle of every optical
- * zoom stop (`0.5x`, `1x`, `2x`, `3x`, `5x`, etc.) with clean evenly subdivided minor ticks between stops.
+ * zoom stop (`0.6`, `1`, `2`, `3`, `5`, etc.) with clean evenly subdivided minor ticks between stops.
  */
 fun buildAlignedZoomDialTicks(
     minZoom: Float,
@@ -157,11 +157,268 @@ fun buildAlignedZoomDialTicks(
 }
 
 /**
- * Concentric Curved Zoom Crescent Pill & Smooth Big "D" Semicircular Radial Zoom Wheel:
- * - Collapsed state hugs the top outline of the circular capture button concentrically with zero
- *   internal divider lines, crisp white tangentially tilted active pill, and smooth tap selection.
- * - Long-press or horizontal drag expands cleanly into a clipped concentric semicircular radial
- *   dial with mathematically stop-aligned ticks, 35mm focal labels, and zero overflow artifacts.
+ * Nothing OS-style monochrome floating Zoom Pill Bar accepting sealed [CameraLensOption] lenses.
+ */
+@Composable
+fun ZoomSelectorPill(
+    lenses: List<CameraLensOption>,
+    currentZoom: Float,
+    hapticsEnabled: Boolean = true,
+    onSelectLens: (CameraLensOption) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (lenses.isEmpty()) return
+    val stops = remember(lenses) {
+        lenses.map { lens ->
+            CameraZoomStop(
+                label = lens.label,
+                ratio = lens.zoomRatio,
+                isOpticalEquivalent = lens.isOptical
+            )
+        }
+    }
+    ZoomSelectorPill(
+        stops = stops,
+        currentZoom = currentZoom,
+        hapticsEnabled = hapticsEnabled,
+        onSelectStop = { stop ->
+            val matched = lenses.firstOrNull { abs(it.zoomRatio - stop.ratio) < 0.05f } ?: lenses.first()
+            onSelectLens(matched)
+        },
+        modifier = modifier
+    )
+}
+
+/**
+ * Nothing OS-style floating monochrome lens selector pill (`0.6`, `1`, `2`, ...) with:
+ * - High-contrast inverted white/black circular active badge
+ * - Geometric/monospace tabular typography (`JetBrainsMonoFontFamily`)
+ * - `HapticFeedbackType.TextHandleMove` + `CLOCK_TICK` tactile feedback
+ * - Concentric hairline rim & dot-matrix micro ticks above the shutter row
+ */
+@Composable
+fun ZoomSelectorPill(
+    stops: List<CameraZoomStop>,
+    currentZoom: Float,
+    hapticsEnabled: Boolean = true,
+    enabled: Boolean = true,
+    onSelectStop: (CameraZoomStop) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (stops.isEmpty()) return
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val latestHaptics by rememberUpdatedState(hapticsEnabled)
+
+    val closestStop = stops.minByOrNull { abs(it.ratio - currentZoom) }
+    val textShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.55f),
+            offset = Offset(0f, 1f),
+            blurRadius = 2.5f
+        )
+    }
+    val basePillStyle = MaterialTheme.typography.labelSmall
+    val selectedPillTextStyle = remember(basePillStyle) {
+        basePillStyle.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontFeatureSettings = "tnum",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+            lineHeight = 12.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.Both
+            )
+        )
+    }
+    val unselectedPillTextStyle = remember(basePillStyle, textShadow) {
+        basePillStyle.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontFeatureSettings = "tnum",
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 12.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.Both
+            ),
+            shadow = textShadow
+        )
+    }
+
+    val pillWidthDp = (stops.size * 42 + 20).coerceIn(96, 240).dp
+    val monochromeRimBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.44f),
+                Color.White.copy(alpha = 0.14f)
+            )
+        )
+    }
+
+    BoxWithConstraints(
+        contentAlignment = Alignment.TopCenter,
+        modifier = modifier
+            .width(pillWidthDp)
+            .height(58.dp)
+            .testTag("camera_zoom_curved_pill")
+    ) {
+        val density = LocalDensity.current
+        val wPx = with(density) { maxWidth.toPx() }
+        val arcRadiusPx = with(density) { 180.dp.toPx() }
+        val crestYPx = with(density) { 18.dp.toPx() }
+        val centerX = wPx / 2f
+        val centerY = crestYPx + arcRadiusPx
+        val stepDeg = when {
+            stops.size <= 2 -> 15.0f
+            stops.size == 3 -> 14.5f
+            stops.size == 4 -> 13.5f
+            else -> 12.5f
+        }
+        val midIdx = (stops.size - 1) / 2f
+        val totalSweepDeg = ((stops.size - 1).coerceAtLeast(1) * stepDeg) + 12.0f
+        val startAngleDeg = 270f - totalSweepDeg / 2f
+
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val bandStrokePx = 30.dp.toPx()
+            val topLeft = Offset(centerX - arcRadiusPx, centerY - arcRadiusPx)
+            val arcSize = Size(arcRadiusPx * 2f, arcRadiusPx * 2f)
+
+            // Monochrome dark frosted Nothing pill capsule
+            drawArc(
+                color = Color.Black.copy(alpha = 0.68f),
+                startAngle = startAngleDeg,
+                sweepAngle = totalSweepDeg,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = bandStrokePx, cap = StrokeCap.Round)
+            )
+            drawArc(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.14f),
+                        Color.White.copy(alpha = 0.04f)
+                    ),
+                    startY = centerY - arcRadiusPx - bandStrokePx / 2f,
+                    endY = centerY - arcRadiusPx + bandStrokePx / 2f
+                ),
+                startAngle = startAngleDeg,
+                sweepAngle = totalSweepDeg,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = bandStrokePx, cap = StrokeCap.Round)
+            )
+
+            val outerRimR = arcRadiusPx + bandStrokePx / 2f - 0.5.dp.toPx()
+            drawArc(
+                brush = monochromeRimBrush,
+                startAngle = startAngleDeg + 1f,
+                sweepAngle = (totalSweepDeg - 2f).coerceAtLeast(8f),
+                useCenter = false,
+                topLeft = Offset(centerX - outerRimR, centerY - outerRimR),
+                size = Size(outerRimR * 2f, outerRimR * 2f),
+                style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round)
+            )
+            val innerRimR = arcRadiusPx - bandStrokePx / 2f + 0.5.dp.toPx()
+            drawArc(
+                color = Color.White.copy(alpha = 0.18f),
+                startAngle = startAngleDeg + 1f,
+                sweepAngle = (totalSweepDeg - 2f).coerceAtLeast(8f),
+                useCenter = false,
+                topLeft = Offset(centerX - innerRimR, centerY - innerRimR),
+                size = Size(innerRimR * 2f, innerRimR * 2f),
+                style = Stroke(width = 0.75.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // Subtle Nothing dot-matrix micro ticks along the inner curve
+            val tickCount = ((stops.size - 1).coerceAtLeast(1) * 4)
+            val innerTickR = arcRadiusPx + 11.5.dp.toPx()
+            for (t in 0..tickCount) {
+                val frac = t.toFloat() / tickCount.coerceAtLeast(1).toFloat()
+                val aDeg = (startAngleDeg + 6.0f) + frac * (totalSweepDeg - 12.0f)
+                val aRad = aDeg * (PI / 180.0)
+                val isMajor = t % 4 == 0
+                val tx = centerX + (cos(aRad) * innerTickR).toFloat()
+                val ty = centerY + (sin(aRad) * innerTickR).toFloat()
+                drawCircle(
+                    color = if (isMajor) Color.White.copy(alpha = 0.58f) else Color.White.copy(alpha = 0.24f),
+                    radius = if (isMajor) 1.15.dp.toPx() else 0.75.dp.toPx(),
+                    center = Offset(tx, ty)
+                )
+            }
+        }
+
+        val touchSlotPx = with(density) { 48.dp.toPx() }
+        val halfTouchPx = touchSlotPx / 2f
+        stops.forEachIndexed { idx, stop ->
+            val isSelected = stop == closestStop
+            val isFractional = isSelected && abs(currentZoom - stop.ratio) >= 0.12f
+            val badgeText = if (isFractional) {
+                formatNothingZoomBadge(currentZoom)
+            } else {
+                formatNothingZoomBadge(stop.ratio)
+            }
+            val angleOffsetDeg = (idx - midIdx) * stepDeg
+            val angleRad = (angleOffsetDeg - 90f) * (PI / 180.0)
+            val sx = centerX + (cos(angleRad) * arcRadiusPx).toFloat()
+            val sy = centerY + (sin(angleRad) * arcRadiusPx).toFloat()
+            val badgeWidth = if (badgeText.length >= 3) 34.dp else 26.dp
+            val badgeHeight = 26.dp
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset {
+                        IntOffset((sx - halfTouchPx).roundToInt(), (sy - halfTouchPx).roundToInt())
+                    }
+                    .width(48.dp)
+                    .height(48.dp)
+                    .clickable(enabled = enabled) {
+                        if (latestHaptics) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            KimoHaptics.performSnapTick(view, true)
+                        }
+                        onSelectStop(stop)
+                    }
+                    .testTag("camera_zoom_stop_${stop.label}")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .width(badgeWidth)
+                        .height(badgeHeight)
+                        .graphicsLayer { rotationZ = angleOffsetDeg }
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) Color.White else Color.White.copy(alpha = 0.08f)
+                        )
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = if (isSelected) selectedPillTextStyle else unselectedPillTextStyle,
+                        textAlign = TextAlign.Center,
+                        color = if (isSelected) Color.Black else Color.White.copy(alpha = 0.90f),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Nothing OS-style Concentric Monochrome Zoom Pill & Smooth Semicircular Fine-Zoom Arc/Ruler:
+ * - Collapsed state delegates to [ZoomSelectorPill] showing crisp inverted white/black badges (`0.6`, `1`, `2`).
+ * - Long-press or horizontal drag expands cleanly into a clipped semicircular fine-zoom ruler with
+ *   subtle Nothing crimson (`KimoPalette.HardwareRed`) needle & active dot accent, 35mm focal equivalents,
+ *   and `TextHandleMove` + `CLOCK_TICK` haptic ticks when crossing the `1.0x` detent.
  */
 @Composable
 fun CameraZoomSelector(
@@ -176,6 +433,7 @@ fun CameraZoomSelector(
 ) {
     if (stops.isEmpty()) return
     val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
 
     var dialExpanded by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
@@ -239,18 +497,24 @@ fun CameraZoomSelector(
             (activeZoom < stop.ratio && rawNextZoom >= stop.ratio) ||
                 (activeZoom > stop.ratio && rawNextZoom <= stop.ratio)
         }
-        val crossedWideThreshold = (activeZoom < 0.92f && rawNextZoom >= 0.92f) ||
+        val crossedOneXDetent = (activeZoom < 1.0f && rawNextZoom >= 1.0f) ||
+            (activeZoom >= 1.0f && rawNextZoom < 1.0f) ||
+            (activeZoom < 0.92f && rawNextZoom >= 0.92f) ||
             (activeZoom >= 0.92f && rawNextZoom < 0.92f)
         val prevStep = (activeZoom * 10f).roundToInt()
         val nextStep = (rawNextZoom * 10f).roundToInt()
         activeZoom = rawNextZoom
 
-        if ((crossedStop != null && crossedStop.isOpticalEquivalent) || crossedWideThreshold) {
-            KimoHaptics.performConfirm(view, latestHaptics)
-        } else if (crossedStop != null) {
-            KimoHaptics.performSegmentSelect(view, latestHaptics)
-        } else if (prevStep != nextStep) {
-            KimoHaptics.performSnapTick(view, latestHaptics)
+        if (latestHaptics) {
+            if ((crossedStop != null && crossedStop.isOpticalEquivalent) || crossedOneXDetent) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                KimoHaptics.performSnapTick(view, true)
+            } else if (crossedStop != null) {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                KimoHaptics.performSegmentSelect(view, true)
+            } else if (prevStep != nextStep) {
+                KimoHaptics.performSnapTick(view, true)
+            }
         }
         latestOnSelectZoom(rawNextZoom)
     }
@@ -270,7 +534,10 @@ fun CameraZoomSelector(
                         isDragging = true
                         dialExpanded = true
                         lastInteractionMs = System.currentTimeMillis()
-                        KimoHaptics.performConfirm(view, latestHaptics)
+                        if (latestHaptics) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            KimoHaptics.performConfirm(view, true)
+                        }
                     },
                     onDragEnd = {
                         isDragging = false
@@ -309,291 +576,33 @@ fun CameraZoomSelector(
             }
             .testTag("camera_zoom_selector")
     ) {
-        // Layer 1: Concentric Curved Crescent Zoom Pill & Curved Number Line hugging the circular capture button
+        // Layer 1: Nothing OS Monochrome Zoom Pill Bar
         if (expandProgress < 0.98f) {
-            val closestStop = stops.minByOrNull { abs(it.ratio - displayedZoom) }
-            val textShadow = remember {
-                Shadow(
-                    color = Color.Black.copy(alpha = 0.72f),
-                    offset = Offset(0f, 1f),
-                    blurRadius = 3f
-                )
-            }
-            val basePillStyle = MaterialTheme.typography.labelSmall
-            val selectedPillTextStyle = remember(basePillStyle, textShadow) {
-                basePillStyle.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontFeatureSettings = "tnum",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 12.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    lineHeightStyle = LineHeightStyle(
-                        alignment = LineHeightStyle.Alignment.Center,
-                        trim = LineHeightStyle.Trim.Both
-                    ),
-                    shadow = textShadow
-                )
-            }
-            val unselectedPillTextStyle = remember(basePillStyle, textShadow) {
-                basePillStyle.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontFeatureSettings = "tnum",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 12.sp,
-                    platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    lineHeightStyle = LineHeightStyle(
-                        alignment = LineHeightStyle.Alignment.Center,
-                        trim = LineHeightStyle.Trim.Both
-                    ),
-                    shadow = textShadow
-                )
-            }
-
-            val pillWidthDp = (stops.size * 40 + 28).coerceIn(136, 268).dp
-            val frostedFillBrush = remember {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.22f),
-                        Color.White.copy(alpha = 0.10f),
-                        Color.White.copy(alpha = 0.16f)
-                    )
-                )
-            }
-            val frostedRimBrush = remember {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.56f),
-                        Color.White.copy(alpha = 0.16f)
-                    )
-                )
-            }
-            val frostedActivePillBrush = remember {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.30f),
-                        Color.White.copy(alpha = 0.15f),
-                        Color.White.copy(alpha = 0.22f)
-                    )
-                )
-            }
-            val frostedActiveGoldBorder = remember {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        KimoPalette.FocusGold.copy(alpha = 0.96f),
-                        Color.White.copy(alpha = 0.42f)
-                    )
-                )
-            }
-            BoxWithConstraints(
-                contentAlignment = Alignment.TopCenter,
-                modifier = Modifier
-                    .width(pillWidthDp)
-                    .height(58.dp)
-                    .graphicsLayer {
-                        val inv = 1f - expandProgress
-                        alpha = inv
-                        scaleX = 0.90f + 0.10f * inv
-                        scaleY = 0.90f + 0.10f * inv
-                    }
-                    .testTag("camera_zoom_curved_pill")
-            ) {
-                val density = LocalDensity.current
-                val wPx = with(density) { maxWidth.toPx() }
-                // Concentric arc with generous chord spacing so pills never overlap or clip
-                val arcRadiusPx = with(density) { 180.dp.toPx() }
-                val crestYPx = with(density) { 18.dp.toPx() }
-                val centerX = wPx / 2f
-                val centerY = crestYPx + arcRadiusPx
-                val stepDeg = when {
-                    stops.size <= 2 -> 16.5f
-                    stops.size == 3 -> 15.5f
-                    stops.size == 4 -> 14.5f
-                    else -> 13.5f
+            ZoomSelectorPill(
+                stops = stops,
+                currentZoom = displayedZoom,
+                hapticsEnabled = hapticsEnabled,
+                enabled = !dialExpanded,
+                onSelectStop = { stop ->
+                    activeZoom = stop.ratio
+                    latestOnAnimateZoom(stop.ratio)
+                },
+                modifier = Modifier.graphicsLayer {
+                    val inv = 1f - expandProgress
+                    alpha = inv
+                    scaleX = 0.90f + 0.10f * inv
+                    scaleY = 0.90f + 0.10f * inv
                 }
-                val midIdx = (stops.size - 1) / 2f
-                val totalSweepDeg = ((stops.size - 1).coerceAtLeast(1) * stepDeg) + 12.5f
-                val startAngleDeg = 270f - totalSweepDeg / 2f
-
-                // Frosted curved crescent pill track + curved number-line micro-ticks
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val bandStrokePx = 30.dp.toPx()
-                    val topLeft = Offset(centerX - arcRadiusPx, centerY - arcRadiusPx)
-                    val arcSize = Size(arcRadiusPx * 2f, arcRadiusPx * 2f)
-                    val arcTopY = centerY - arcRadiusPx - bandStrokePx / 2f
-                    val arcBotY = arcTopY + bandStrokePx + 14.dp.toPx()
-
-                    // Soft ambient depth shadow beneath frosted glass track
-                    drawArc(
-                        color = Color.Black.copy(alpha = 0.18f),
-                        startAngle = startAngleDeg,
-                        sweepAngle = totalSweepDeg,
-                        useCenter = false,
-                        topLeft = Offset(topLeft.x, topLeft.y + 1.5.dp.toPx()),
-                        size = arcSize,
-                        style = Stroke(width = bandStrokePx + 1.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    // Translucent frosted smoky base
-                    drawArc(
-                        color = Color.Black.copy(alpha = 0.26f),
-                        startAngle = startAngleDeg,
-                        sweepAngle = totalSweepDeg,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = bandStrokePx, cap = StrokeCap.Round)
-                    )
-                    // Multi-stop vertical translucent frosted glass sheen
-                    drawArc(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.24f),
-                                Color.White.copy(alpha = 0.10f),
-                                Color.White.copy(alpha = 0.16f)
-                            ),
-                            startY = arcTopY,
-                            endY = arcBotY
-                        ),
-                        startAngle = startAngleDeg,
-                        sweepAngle = totalSweepDeg,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = bandStrokePx, cap = StrokeCap.Round)
-                    )
-                    // Specular outer glass hairline rim
-                    val outerRimR = arcRadiusPx + bandStrokePx / 2f - 0.5.dp.toPx()
-                    drawArc(
-                        brush = frostedRimBrush,
-                        startAngle = startAngleDeg + 1f,
-                        sweepAngle = (totalSweepDeg - 2f).coerceAtLeast(8f),
-                        useCenter = false,
-                        topLeft = Offset(centerX - outerRimR, centerY - outerRimR),
-                        size = Size(outerRimR * 2f, outerRimR * 2f),
-                        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    // Crisp inner glass hairline rim
-                    val innerRimR = arcRadiusPx - bandStrokePx / 2f + 0.5.dp.toPx()
-                    drawArc(
-                        color = Color.White.copy(alpha = 0.22f),
-                        startAngle = startAngleDeg + 1f,
-                        sweepAngle = (totalSweepDeg - 2f).coerceAtLeast(8f),
-                        useCenter = false,
-                        topLeft = Offset(centerX - innerRimR, centerY - innerRimR),
-                        size = Size(innerRimR * 2f, innerRimR * 2f),
-                        style = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round)
-                    )
-
-                    // Subtle curved number-line tick dots along the inner rim hugging the shutter button
-                    val tickCount = ((stops.size - 1).coerceAtLeast(1) * 4)
-                    val innerTickR = arcRadiusPx + 11.dp.toPx()
-                    for (t in 0..tickCount) {
-                        val frac = t.toFloat() / tickCount.coerceAtLeast(1).toFloat()
-                        val aDeg = (startAngleDeg + 6.25f) + frac * (totalSweepDeg - 12.5f)
-                        val aRad = aDeg * (PI / 180.0)
-                        val isMajor = t % 4 == 0
-                        val tx = centerX + (cos(aRad) * innerTickR).toFloat()
-                        val ty = centerY + (sin(aRad) * innerTickR).toFloat()
-                        drawCircle(
-                            color = if (isMajor) KimoPalette.FocusGold.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.34f),
-                            radius = if (isMajor) 1.35.dp.toPx() else 0.85.dp.toPx(),
-                            center = Offset(tx, ty)
-                        )
-                    }
-                }
-
-                // Curved frosted stop medallions positioned and tangentially rotated along the arc with clean separation
-                val touchSlotPx = with(density) { 48.dp.toPx() }
-                stops.forEachIndexed { idx, stop ->
-                    val isSelected = stop == closestStop
-                    val isFractional = isSelected && abs(displayedZoom - stop.ratio) >= 0.12f
-                    val displayLabel = if (isFractional) {
-                        String.format(Locale.US, "%.1fx", displayedZoom)
-                    } else {
-                        stop.label
-                    }
-                    val angleOffsetDeg = (idx - midIdx) * stepDeg
-                    val angleRad = (angleOffsetDeg - 90f) * (PI / 180.0)
-                    val sx = centerX + (cos(angleRad) * arcRadiusPx).toFloat()
-                    val sy = centerY + (sin(angleRad) * arcRadiusPx).toFloat()
-                    val pillW = if (isFractional) 38.dp else 32.dp
-                    val pillH = 24.dp
-                    val halfTouchPx = touchSlotPx / 2f
-
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .offset {
-                                IntOffset((sx - halfTouchPx).roundToInt(), (sy - halfTouchPx).roundToInt())
-                            }
-                            .width(48.dp)
-                            .height(48.dp)
-                            .clickable(enabled = !dialExpanded) {
-                                KimoHaptics.performSnapTick(view, latestHaptics)
-                                activeZoom = stop.ratio
-                                latestOnAnimateZoom(stop.ratio)
-                            }
-                            .testTag("camera_zoom_stop_${stop.label}")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .width(pillW)
-                                .height(pillH)
-                                .graphicsLayer { rotationZ = angleOffsetDeg }
-                                .clip(CircleShape)
-                                .background(
-                                    if (isSelected) Color.Black.copy(alpha = 0.28f)
-                                    else Color.Transparent
-                                )
-                                .then(
-                                    if (isSelected) {
-                                        Modifier
-                                            .background(frostedActivePillBrush)
-                                            .border(
-                                                width = 1.dp,
-                                                brush = frostedActiveGoldBorder,
-                                                shape = CircleShape
-                                            )
-                                    } else {
-                                        Modifier.background(frostedFillBrush.let {
-                                            Color.White.copy(alpha = 0.05f)
-                                        })
-                                    }
-                                )
-                        ) {
-                            Text(
-                                text = displayLabel,
-                                style = if (isSelected) selectedPillTextStyle else unselectedPillTextStyle,
-                                textAlign = TextAlign.Center,
-                                color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.90f),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
+            )
         }
 
-        // Layer 2: Clipped Smooth Big "D" Concentric Semicircular Frosted Radial Zoom Wheel
+        // Layer 2: Clipped Nothing OS Monochrome Semicircular Fine-Zoom Ruler with Crimson Accent
         if (expandProgress > 0.02f) {
-            val dialFrostedFill = remember {
+            val dialBorderBrush = remember {
                 Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.24f),
-                        Color.White.copy(alpha = 0.11f),
-                        Color.White.copy(alpha = 0.16f)
-                    )
-                )
-            }
-            val dialFrostedBorder = remember {
-                Brush.verticalGradient(
-                    colors = listOf(
-                        KimoPalette.FocusGold.copy(alpha = 0.72f),
-                        Color.White.copy(alpha = 0.28f)
+                        Color.White.copy(alpha = 0.48f),
+                        Color.White.copy(alpha = 0.18f)
                     )
                 )
             }
@@ -612,31 +621,38 @@ fun CameraZoomSelector(
             ) {
                 val activeFocalMm = zoomRatioToFocalMm(displayedZoom)
                 val isWideLensActive = displayedZoom < 0.92f
-                Box(
-                    contentAlignment = Alignment.Center,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .height(30.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .background(dialFrostedFill)
-                        .border(1.dp, dialFrostedBorder, CircleShape)
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .border(0.9.dp, dialBorderBrush, CircleShape)
                         .clickable { dialExpanded = false }
                         .padding(horizontal = 14.dp, vertical = 4.dp)
                         .testTag("camera_zoom_dial_readout")
                 ) {
+                    // Subtle Nothing crimson recording/calibration dot in expanded ruler
+                    Box(
+                        modifier = Modifier
+                            .size(5.5.dp)
+                            .clip(CircleShape)
+                            .background(KimoPalette.HardwareRed)
+                    )
                     StudioOdometerText(
                         text = if (isWideLensActive) {
-                            String.format(Locale.US, "%.1fx • WIDE • %dMM", displayedZoom, activeFocalMm)
+                            String.format(Locale.US, "%.1fx • UW • %dMM", displayedZoom, activeFocalMm)
                         } else {
                             String.format(Locale.US, "%.1fx • %dMM", displayedZoom, activeFocalMm)
                         },
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFamily = JetBrainsMonoFontFamily,
-                            letterSpacing = 0.5.sp
+                            letterSpacing = 0.6.sp
                         ),
                         fontWeight = FontWeight.Bold,
-                        color = KimoPalette.FocusGold
+                        color = Color.White
                     )
                 }
 
@@ -672,9 +688,9 @@ fun CameraZoomSelector(
                         val arcTopLeft = Offset(center.x - midRadius, center.y - midRadius)
                         val arcSize = Size(midRadius * 2f, midRadius * 2f)
 
-                        // Smooth concentric curved Frosted Glass band — zero horizontal bottom bar or spill
+                        // Monochrome dark frosted dial arc
                         drawArc(
-                            color = Color.Black.copy(alpha = 0.26f),
+                            color = Color.Black.copy(alpha = 0.72f),
                             startAngle = 208f,
                             sweepAngle = 124f,
                             useCenter = false,
@@ -685,8 +701,8 @@ fun CameraZoomSelector(
                         drawArc(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.22f),
-                                    Color.White.copy(alpha = 0.10f),
+                                    Color.White.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.04f),
                                     Color.Transparent
                                 ),
                                 startY = center.y - wheelRadiusPx,
@@ -700,12 +716,12 @@ fun CameraZoomSelector(
                             style = Stroke(width = bandThickness, cap = StrokeCap.Round)
                         )
 
-                        // Crisp specular frosted outer rim highlight along the top curve
+                        // Hairline monochrome outer rim
                         drawArc(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.54f),
-                                    Color.White.copy(alpha = 0.14f)
+                                    Color.White.copy(alpha = 0.46f),
+                                    Color.White.copy(alpha = 0.12f)
                                 ),
                                 startY = center.y - wheelRadiusPx,
                                 endY = hPx
@@ -715,10 +731,10 @@ fun CameraZoomSelector(
                             useCenter = false,
                             topLeft = Offset(center.x - wheelRadiusPx, center.y - wheelRadiusPx),
                             size = Size(wheelRadiusPx * 2f, wheelRadiusPx * 2f),
-                            style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
+                            style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
                         )
 
-                        // Mathematically aligned radial tick marks: major ticks match optical stops 1:1
+                        // Mathematically aligned radial tick marks
                         alignedTicks.forEach { tick ->
                             val relDeg = (tick.normalizedPos - curNorm) * spanDeg
                             if (abs(relDeg) > 50f) return@forEach
@@ -738,9 +754,9 @@ fun CameraZoomSelector(
                             val alpha = (1f - (abs(relDeg) / 50f) * 0.78f).coerceIn(0.14f, 1f)
                             drawLine(
                                 color = when {
-                                    isNearCenter -> KimoPalette.FocusGold
+                                    isNearCenter -> KimoPalette.HardwareRed
                                     isMajor -> Color.White.copy(alpha = alpha)
-                                    else -> Color.White.copy(alpha = alpha * 0.45f)
+                                    else -> Color.White.copy(alpha = alpha * 0.42f)
                                 },
                                 start = start,
                                 end = end,
@@ -749,27 +765,26 @@ fun CameraZoomSelector(
                             )
                         }
 
-                        // Fixed gold center needle + crisp triangle pointer above rim
+                        // Nothing crimson center needle + triangle pointer above rim
                         val needleTop = Offset(center.x, center.y - wheelRadiusPx + 3.dp.toPx())
                         val needleBottom = Offset(center.x, center.y - wheelRadiusPx + 22.dp.toPx())
                         drawLine(
-                            color = KimoPalette.FocusGold,
+                            color = KimoPalette.HardwareRed,
                             start = needleTop,
                             end = needleBottom,
-                            strokeWidth = 2.6.dp.toPx(),
+                            strokeWidth = 2.5.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                         val tipY = center.y - wheelRadiusPx - 1.dp.toPx()
                         needlePath.reset()
                         needlePath.moveTo(center.x, tipY)
-                        needlePath.lineTo(center.x - 4.2.dp.toPx(), tipY - 5.5.dp.toPx())
-                        needlePath.lineTo(center.x + 4.2.dp.toPx(), tipY - 5.5.dp.toPx())
+                        needlePath.lineTo(center.x - 4.0.dp.toPx(), tipY - 5.2.dp.toPx())
+                        needlePath.lineTo(center.x + 4.0.dp.toPx(), tipY - 5.2.dp.toPx())
                         needlePath.close()
-                        drawPath(needlePath, color = KimoPalette.FocusGold)
+                        drawPath(needlePath, color = KimoPalette.HardwareRed)
                     }
 
-                    // Positioned curved optical stops (`0.6x / 14MM`, `1x / 24MM`, `2x / 48MM`, etc.)
-                    // Aligned 1:1 radially along each stop's major tick ray with zero vertical font-padding drift
+                    // Positioned curved optical stops along each major tick ray
                     val baseDialStyle = MaterialTheme.typography.labelSmall
                     val stopRatioStyle = remember(baseDialStyle) {
                         baseDialStyle.copy(
@@ -825,10 +840,10 @@ fun CameraZoomSelector(
                                         .then(
                                             if (isNear) {
                                                 Modifier
-                                                    .background(Color.White.copy(alpha = 0.16f))
+                                                    .background(Color.White)
                                                     .border(
                                                         width = 0.8.dp,
-                                                        color = KimoPalette.FocusGold.copy(alpha = 0.65f),
+                                                        color = KimoPalette.HardwareRed.copy(alpha = 0.85f),
                                                         shape = CircleShape
                                                     )
                                             } else {
@@ -836,7 +851,10 @@ fun CameraZoomSelector(
                                             }
                                         )
                                         .clickable(enabled = dialExpanded) {
-                                            KimoHaptics.performSnapTick(view, latestHaptics)
+                                            if (latestHaptics) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                KimoHaptics.performSnapTick(view, true)
+                                            }
                                             activeZoom = stop.ratio
                                             lastInteractionMs = System.currentTimeMillis()
                                             latestOnAnimateZoom(stop.ratio)
@@ -844,11 +862,11 @@ fun CameraZoomSelector(
                                         .testTag("camera_dial_focal_${stop.label}")
                                 ) {
                                     Text(
-                                        text = stop.label.uppercase(),
+                                        text = formatNothingZoomBadge(stop.ratio),
                                         style = stopRatioStyle,
                                         textAlign = TextAlign.Center,
                                         fontWeight = if (isNear) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                        color = if (isNear) KimoPalette.FocusGold else Color.White,
+                                        color = if (isNear) Color.Black else Color.White,
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -857,7 +875,7 @@ fun CameraZoomSelector(
                                         style = stopFocalStyle,
                                         textAlign = TextAlign.Center,
                                         fontWeight = FontWeight.Medium,
-                                        color = if (isNear) KimoPalette.FocusGold.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.62f),
+                                        color = if (isNear) Color.Black.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.62f),
                                         maxLines = 1,
                                         softWrap = false
                                     )

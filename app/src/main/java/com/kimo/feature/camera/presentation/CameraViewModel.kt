@@ -1707,14 +1707,30 @@ class CameraViewModel(
         cameraController.setZoomRatio(clamped)
         _uiState.update { cur ->
             val wideSynced = (caps.hasUltraWideLens || caps.minZoomRatio < 0.92f) && clamped < 0.92f
-            if (kotlin.math.abs(cur.zoomRatio - clamped) > 0.003f || cur.isWideAngleMode != wideSynced) {
+            val crossedOpticalBoundary = (caps.hasUltraWideLens || caps.minZoomRatio < 0.92f) &&
+                ((cur.zoomRatio < 0.92f && clamped >= 0.96f) || (cur.zoomRatio >= 0.96f && clamped < 0.92f))
+            if (crossedOpticalBoundary) {
+                cameraController.unlockFocusAndExposure()
+                cameraController.liveGlProcessor.clearUserFocusOverride()
+            }
+            if (kotlin.math.abs(cur.zoomRatio - clamped) > 0.003f || cur.isWideAngleMode != wideSynced || crossedOpticalBoundary) {
                 cur.copy(
                     zoomRatio = clamped,
-                    isWideAngleMode = wideSynced
+                    isWideAngleMode = wideSynced,
+                    focusIndicator = if (crossedOpticalBoundary) null else cur.focusIndicator
                 )
             } else {
                 cur
             }
+        }
+    }
+
+    fun onPhysicalLensSwitched(enteringUltrawide: Boolean = false) {
+        _uiState.update { cur ->
+            cur.copy(
+                focusIndicator = null,
+                isWideAngleMode = enteringUltrawide || (cur.zoomRatio < 0.92f)
+            )
         }
     }
 

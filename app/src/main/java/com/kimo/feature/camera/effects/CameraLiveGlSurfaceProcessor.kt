@@ -2889,6 +2889,8 @@ class CameraLiveGlSurfaceProcessor : SurfaceProcessor {
         hasLiveManualWbOverride = false
     }
 
+    fun currentParamsSnapshot(): LiveCameraRenderParams = currentParams
+
     /**
      * Enables or disables ~8Hz real-time 32-bin luminance histogram sampling on the GL thread.
      */
