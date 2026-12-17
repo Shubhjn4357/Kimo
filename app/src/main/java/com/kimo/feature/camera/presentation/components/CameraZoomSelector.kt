@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -219,7 +220,7 @@ fun CameraZoomSelector(
         label = "zoom_dial_expand"
     )
     val containerHeight by animateDpAsState(
-        targetValue = if (dialExpanded) 144.dp else 54.dp,
+        targetValue = if (dialExpanded) 156.dp else 58.dp,
         animationSpec = spring(dampingRatio = 0.82f, stiffness = 460f),
         label = "zoom_container_height"
     )
@@ -350,12 +351,46 @@ fun CameraZoomSelector(
                 )
             }
 
-            val pillWidthDp = (stops.size * 46 + 34).coerceIn(156, 290).dp
+            val pillWidthDp = (stops.size * 50 + 44).coerceIn(168, 320).dp
+            val frostedFillBrush = remember {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.22f),
+                        Color.White.copy(alpha = 0.10f),
+                        Color.White.copy(alpha = 0.16f)
+                    )
+                )
+            }
+            val frostedRimBrush = remember {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.56f),
+                        Color.White.copy(alpha = 0.16f)
+                    )
+                )
+            }
+            val frostedActivePillBrush = remember {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.30f),
+                        Color.White.copy(alpha = 0.15f),
+                        Color.White.copy(alpha = 0.22f)
+                    )
+                )
+            }
+            val frostedActiveGoldBorder = remember {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        KimoPalette.FocusGold.copy(alpha = 0.96f),
+                        Color.White.copy(alpha = 0.42f)
+                    )
+                )
+            }
             BoxWithConstraints(
                 contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
                     .width(pillWidthDp)
-                    .height(54.dp)
+                    .height(58.dp)
                     .graphicsLayer {
                         val inv = 1f - expandProgress
                         alpha = inv
@@ -367,28 +402,41 @@ fun CameraZoomSelector(
                 val density = LocalDensity.current
                 val wPx = with(density) { maxWidth.toPx() }
                 // Concentric arc with generous chord spacing so pills never overlap or clip
-                val arcRadiusPx = with(density) { 176.dp.toPx() }
-                val crestYPx = with(density) { 16.dp.toPx() }
+                val arcRadiusPx = with(density) { 180.dp.toPx() }
+                val crestYPx = with(density) { 18.dp.toPx() }
                 val centerX = wPx / 2f
                 val centerY = crestYPx + arcRadiusPx
                 val stepDeg = when {
-                    stops.size <= 2 -> 16f
-                    stops.size == 3 -> 15f
-                    stops.size == 4 -> 13.5f
-                    else -> 12.5f
+                    stops.size <= 2 -> 16.5f
+                    stops.size == 3 -> 15.5f
+                    stops.size == 4 -> 14.5f
+                    else -> 13.5f
                 }
                 val midIdx = (stops.size - 1) / 2f
-                val totalSweepDeg = ((stops.size - 1).coerceAtLeast(1) * stepDeg) + 20f
+                val totalSweepDeg = ((stops.size - 1).coerceAtLeast(1) * stepDeg) + 22f
                 val startAngleDeg = 270f - totalSweepDeg / 2f
 
-                // Curved crescent pill track + curved number-line micro-ticks
+                // Frosted curved crescent pill track + curved number-line micro-ticks
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val bandStrokePx = 27.dp.toPx()
+                    val bandStrokePx = 30.dp.toPx()
                     val topLeft = Offset(centerX - arcRadiusPx, centerY - arcRadiusPx)
                     val arcSize = Size(arcRadiusPx * 2f, arcRadiusPx * 2f)
+                    val arcTopY = centerY - arcRadiusPx - bandStrokePx / 2f
+                    val arcBotY = arcTopY + bandStrokePx + 14.dp.toPx()
 
+                    // Soft ambient depth shadow beneath frosted glass track
                     drawArc(
-                        color = Color.Black.copy(alpha = 0.44f),
+                        color = Color.Black.copy(alpha = 0.18f),
+                        startAngle = startAngleDeg,
+                        sweepAngle = totalSweepDeg,
+                        useCenter = false,
+                        topLeft = Offset(topLeft.x, topLeft.y + 1.5.dp.toPx()),
+                        size = arcSize,
+                        style = Stroke(width = bandStrokePx + 1.5.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                    // Translucent frosted smoky base
+                    drawArc(
+                        color = Color.Black.copy(alpha = 0.26f),
                         startAngle = startAngleDeg,
                         sweepAngle = totalSweepDeg,
                         useCenter = false,
@@ -396,8 +444,17 @@ fun CameraZoomSelector(
                         size = arcSize,
                         style = Stroke(width = bandStrokePx, cap = StrokeCap.Round)
                     )
+                    // Multi-stop vertical translucent frosted glass sheen
                     drawArc(
-                        color = Color.White.copy(alpha = 0.26f),
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.24f),
+                                Color.White.copy(alpha = 0.10f),
+                                Color.White.copy(alpha = 0.16f)
+                            ),
+                            startY = arcTopY,
+                            endY = arcBotY
+                        ),
                         startAngle = startAngleDeg,
                         sweepAngle = totalSweepDeg,
                         useCenter = false,
@@ -405,35 +462,49 @@ fun CameraZoomSelector(
                         size = arcSize,
                         style = Stroke(width = bandStrokePx, cap = StrokeCap.Round)
                     )
+                    // Specular outer glass hairline rim
+                    val outerRimR = arcRadiusPx + bandStrokePx / 2f - 0.5.dp.toPx()
                     drawArc(
-                        color = Color.Black.copy(alpha = 0.56f),
-                        startAngle = startAngleDeg + 0.6f,
-                        sweepAngle = (totalSweepDeg - 1.2f).coerceAtLeast(8f),
+                        brush = frostedRimBrush,
+                        startAngle = startAngleDeg + 1f,
+                        sweepAngle = (totalSweepDeg - 2f).coerceAtLeast(8f),
                         useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = (bandStrokePx - 2.dp.toPx()).coerceAtLeast(2f), cap = StrokeCap.Round)
+                        topLeft = Offset(centerX - outerRimR, centerY - outerRimR),
+                        size = Size(outerRimR * 2f, outerRimR * 2f),
+                        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                    // Crisp inner glass hairline rim
+                    val innerRimR = arcRadiusPx - bandStrokePx / 2f + 0.5.dp.toPx()
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.22f),
+                        startAngle = startAngleDeg + 1f,
+                        sweepAngle = (totalSweepDeg - 2f).coerceAtLeast(8f),
+                        useCenter = false,
+                        topLeft = Offset(centerX - innerRimR, centerY - innerRimR),
+                        size = Size(innerRimR * 2f, innerRimR * 2f),
+                        style = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round)
                     )
 
                     // Subtle curved number-line tick dots along the inner rim hugging the shutter button
                     val tickCount = ((stops.size - 1).coerceAtLeast(1) * 4)
-                    val innerTickR = arcRadiusPx + 10.dp.toPx()
+                    val innerTickR = arcRadiusPx + 11.dp.toPx()
                     for (t in 0..tickCount) {
                         val frac = t.toFloat() / tickCount.coerceAtLeast(1).toFloat()
-                        val aDeg = (startAngleDeg + 10f) + frac * (totalSweepDeg - 20f)
+                        val aDeg = (startAngleDeg + 11f) + frac * (totalSweepDeg - 22f)
                         val aRad = aDeg * (PI / 180.0)
                         val isMajor = t % 4 == 0
                         val tx = centerX + (cos(aRad) * innerTickR).toFloat()
                         val ty = centerY + (sin(aRad) * innerTickR).toFloat()
                         drawCircle(
-                            color = if (isMajor) KimoPalette.FocusGold.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.32f),
-                            radius = if (isMajor) 1.4.dp.toPx() else 0.9.dp.toPx(),
+                            color = if (isMajor) KimoPalette.FocusGold.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.34f),
+                            radius = if (isMajor) 1.35.dp.toPx() else 0.85.dp.toPx(),
                             center = Offset(tx, ty)
                         )
                     }
                 }
 
-                // Curved stop medallions positioned and tangentially rotated along the arc with clean separation
+                // Curved frosted stop medallions positioned and tangentially rotated along the arc with clean separation
+                val touchSlotPx = with(density) { 48.dp.toPx() }
                 stops.forEachIndexed { idx, stop ->
                     val isSelected = stop == closestStop
                     val isFractional = isSelected && abs(displayedZoom - stop.ratio) >= 0.12f
@@ -446,37 +517,19 @@ fun CameraZoomSelector(
                     val angleRad = (angleOffsetDeg - 90f) * (PI / 180.0)
                     val sx = centerX + (cos(angleRad) * arcRadiusPx).toFloat()
                     val sy = centerY + (sin(angleRad) * arcRadiusPx).toFloat()
-                    val pillW = if (isFractional) 36.dp else 30.dp
+                    val pillW = if (isFractional) 38.dp else 32.dp
                     val pillH = 24.dp
-                    val halfWPx = with(density) { (pillW / 2).toPx() }
-                    val halfHPx = with(density) { (pillH / 2).toPx() }
+                    val halfTouchPx = touchSlotPx / 2f
 
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .offset {
-                                IntOffset((sx - halfWPx).roundToInt(), (sy - halfHPx).roundToInt())
+                                IntOffset((sx - halfTouchPx).roundToInt(), (sy - halfTouchPx).roundToInt())
                             }
-                            .width(pillW)
-                            .height(pillH)
-                            .graphicsLayer { rotationZ = angleOffsetDeg }
-                            .clip(CircleShape)
-                            .background(
-                                if (isSelected) Color.White.copy(alpha = 0.22f)
-                                else Color.Transparent
-                            )
-                            .then(
-                                if (isSelected) {
-                                    Modifier.border(
-                                        width = 1.dp,
-                                        color = KimoPalette.FocusGold.copy(alpha = 0.94f),
-                                        shape = CircleShape
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
+                            .width(48.dp)
+                            .height(48.dp)
                             .clickable(enabled = !dialExpanded) {
                                 KimoHaptics.performSnapTick(view, latestHaptics)
                                 activeZoom = stop.ratio
@@ -484,21 +537,66 @@ fun CameraZoomSelector(
                             }
                             .testTag("camera_zoom_stop_${stop.label}")
                     ) {
-                        Text(
-                            text = displayLabel,
-                            style = if (isSelected) selectedPillTextStyle else unselectedPillTextStyle,
-                            textAlign = TextAlign.Center,
-                            color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.88f),
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .width(pillW)
+                                .height(pillH)
+                                .graphicsLayer { rotationZ = angleOffsetDeg }
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) Color.Black.copy(alpha = 0.28f)
+                                    else Color.Transparent
+                                )
+                                .then(
+                                    if (isSelected) {
+                                        Modifier
+                                            .background(frostedActivePillBrush)
+                                            .border(
+                                                width = 1.dp,
+                                                brush = frostedActiveGoldBorder,
+                                                shape = CircleShape
+                                            )
+                                    } else {
+                                        Modifier.background(frostedFillBrush.let {
+                                            Color.White.copy(alpha = 0.05f)
+                                        })
+                                    }
+                                )
+                        ) {
+                            Text(
+                                text = displayLabel,
+                                style = if (isSelected) selectedPillTextStyle else unselectedPillTextStyle,
+                                textAlign = TextAlign.Center,
+                                color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.90f),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Layer 2: Clipped Smooth Big "D" Concentric Semicircular Radial Zoom Wheel
+        // Layer 2: Clipped Smooth Big "D" Concentric Semicircular Frosted Radial Zoom Wheel
         if (expandProgress > 0.02f) {
+            val dialFrostedFill = remember {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.24f),
+                        Color.White.copy(alpha = 0.11f),
+                        Color.White.copy(alpha = 0.16f)
+                    )
+                )
+            }
+            val dialFrostedBorder = remember {
+                Brush.verticalGradient(
+                    colors = listOf(
+                        KimoPalette.FocusGold.copy(alpha = 0.72f),
+                        Color.White.copy(alpha = 0.28f)
+                    )
+                )
+            }
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -515,12 +613,16 @@ fun CameraZoomSelector(
                 val activeFocalMm = zoomRatioToFocalMm(displayedZoom)
                 val isWideLensActive = displayedZoom < 0.92f
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(30.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.26f))
-                        .border(1.dp, KimoPalette.FocusGold.copy(alpha = 0.55f), CircleShape)
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .background(dialFrostedFill)
+                        .border(1.dp, dialFrostedBorder, CircleShape)
                         .clickable { dialExpanded = false }
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
                         .testTag("camera_zoom_dial_readout")
                 ) {
                     StudioOdometerText(
@@ -570,12 +672,21 @@ fun CameraZoomSelector(
                         val arcTopLeft = Offset(center.x - midRadius, center.y - midRadius)
                         val arcSize = Size(midRadius * 2f, midRadius * 2f)
 
-                        // Smooth concentric curved Ghost translucent band — zero horizontal bottom bar or spill
+                        // Smooth concentric curved Frosted Glass band — zero horizontal bottom bar or spill
+                        drawArc(
+                            color = Color.Black.copy(alpha = 0.26f),
+                            startAngle = 208f,
+                            sweepAngle = 124f,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = Stroke(width = bandThickness, cap = StrokeCap.Round)
+                        )
                         drawArc(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.26f),
-                                    Color.Black.copy(alpha = 0.14f),
+                                    Color.White.copy(alpha = 0.22f),
+                                    Color.White.copy(alpha = 0.10f),
                                     Color.Transparent
                                 ),
                                 startY = center.y - wheelRadiusPx,
@@ -589,15 +700,22 @@ fun CameraZoomSelector(
                             style = Stroke(width = bandThickness, cap = StrokeCap.Round)
                         )
 
-                        // Crisp subtle outer rim highlight along the top curve only
+                        // Crisp specular frosted outer rim highlight along the top curve
                         drawArc(
-                            color = Color.White.copy(alpha = 0.28f),
-                            startAngle = 216f,
-                            sweepAngle = 108f,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = 0.54f),
+                                    Color.White.copy(alpha = 0.14f)
+                                ),
+                                startY = center.y - wheelRadiusPx,
+                                endY = hPx
+                            ),
+                            startAngle = 214f,
+                            sweepAngle = 112f,
                             useCenter = false,
                             topLeft = Offset(center.x - wheelRadiusPx, center.y - wheelRadiusPx),
                             size = Size(wheelRadiusPx * 2f, wheelRadiusPx * 2f),
-                            style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round)
+                            style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round)
                         )
 
                         // Mathematically aligned radial tick marks: major ticks match optical stops 1:1
@@ -703,7 +821,20 @@ fun CameraZoomSelector(
                                         .width(52.dp)
                                         .height(28.dp)
                                         .graphicsLayer { rotationZ = relDeg }
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (isNear) {
+                                                Modifier
+                                                    .background(Color.White.copy(alpha = 0.16f))
+                                                    .border(
+                                                        width = 0.8.dp,
+                                                        color = KimoPalette.FocusGold.copy(alpha = 0.65f),
+                                                        shape = CircleShape
+                                                    )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
                                         .clickable(enabled = dialExpanded) {
                                             KimoHaptics.performSnapTick(view, latestHaptics)
                                             activeZoom = stop.ratio

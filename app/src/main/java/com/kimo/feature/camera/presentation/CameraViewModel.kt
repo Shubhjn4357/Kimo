@@ -2036,27 +2036,11 @@ class CameraViewModel(
         _uiState.update { cur ->
             if (tool == CameraTool.FRAMES) {
                 toggledFrames = true
-                if (!cur.activeFrame.isActive) {
-                    val defaultId = CameraFrameStyleId.POLAROID_CLASSIC
-                    val spec = CameraFrameCatalog.byId(defaultId)
-                    cur.copy(
-                        activeTool = null,
-                        showSettingsSheet = false,
-                        activeFrame = cur.activeFrame.copy(
-                            frameId = defaultId,
-                            borderColorHex = null,
-                            accentColorHex = null
-                        ),
-                        statusBanner = "Frame • ${spec.name}"
-                    )
-                } else {
-                    cur.copy(
-                        activeTool = null,
-                        showSettingsSheet = false,
-                        activeFrame = cur.activeFrame.copy(frameId = CameraFrameStyleId.NONE),
-                        statusBanner = "Frame • Off"
-                    )
-                }
+                val openingDeck = cur.activeTool != CameraTool.FRAMES
+                cur.copy(
+                    activeTool = if (openingDeck) CameraTool.FRAMES else null,
+                    showSettingsSheet = false
+                )
             } else {
                 val next = if (cur.activeTool == tool) null else tool
                 val showTeleprompter = if (tool == CameraTool.TELEPROMPTER) {
@@ -2081,7 +2065,7 @@ class CameraViewModel(
             }
         }
         val currentState = _uiState.value
-        if (toggledFrames && currentState.activeFrame.isActive) {
+        if (toggledFrames && (currentState.activeFrame.isActive || currentState.activeTool == CameraTool.FRAMES)) {
             syncLiveStampTelemetry(activeOnScreen = true)
         }
         if (prevTool == CameraTool.MUSIC && currentState.activeTool != CameraTool.MUSIC) {

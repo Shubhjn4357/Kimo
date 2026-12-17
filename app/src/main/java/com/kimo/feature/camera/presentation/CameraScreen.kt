@@ -40,7 +40,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,6 +82,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.kimo.core.media.NativeGallerySaver
+import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.CameraIcons
 import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.combineCameraLookGradeSpec
@@ -120,6 +124,7 @@ import com.kimo.feature.camera.presentation.components.CameraToolsOptionWindow
 import com.kimo.feature.camera.presentation.components.CameraTopBar
 import com.kimo.feature.camera.presentation.components.CameraZoomSelector
 import com.kimo.feature.camera.presentation.components.ClipReviewSheet
+import com.kimo.feature.camera.presentation.components.FrontCameraScreenFlashOverlay
 import com.kimo.feature.camera.presentation.components.FrostedCameraCircleIcon
 import com.kimo.feature.camera.presentation.components.IphoneFilterBottomDock
 import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderIndicator
@@ -798,19 +803,7 @@ fun CameraScreen(
                     speedLabel = state.speedMode.label.replace("x", "×"),
                     onSelectCreatorTool = { tool ->
                         viewModel.setShowSettingsSheet(false)
-                        if (tool == CameraTool.FRAMES) {
-                            if (!state.activeFrame.isActive) {
-                                val defaultFrameId = CameraFrameCatalog
-                                    .filtered(com.kimo.feature.camera.domain.model.CameraFrameCategory.ALL)
-                                    .firstOrNull { it.id != CameraFrameStyleId.NONE }?.id
-                                    ?: CameraFrameStyleId.NONE
-                                viewModel.selectCameraFrame(defaultFrameId)
-                            } else {
-                                viewModel.selectTool(CameraTool.FRAMES)
-                            }
-                        } else {
-                            viewModel.selectTool(tool)
-                        }
+                        viewModel.selectTool(tool)
                     },
                     onSelectAspectRatio = { ratio ->
                         viewModel.updateQuality { it.copy(aspectRatio = ratio) }
@@ -1147,6 +1140,119 @@ fun CameraScreen(
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                             )
                                         }
+                                    }
+                                }
+                            }
+
+                            val hasQuickLookActive = state.activeFilterId != CameraFilterCatalog.NONE.id || activeNothingLutSlot > 0
+                            if (hasQuickLookActive &&
+                                !isCapturing &&
+                                !state.showSettingsSheet &&
+                                activeSheetKey == null &&
+                                !state.captureMode.isStudioMode &&
+                                state.captureMode != CameraCaptureMode.DUAL
+                            ) {
+                                val isLutLook = activeNothingLutSlot > 0
+                                val lookLabel = if (isLutLook) {
+                                    nothingLutPresets.firstOrNull { it.atlasSlot == activeNothingLutSlot }?.name?.uppercase(java.util.Locale.US)
+                                        ?: "LUT $activeNothingLutSlot"
+                                } else {
+                                    state.activeFilter.name.uppercase(java.util.Locale.US)
+                                }
+                                val lookIntensity = if (isLutLook) nothingLutIntensity else state.filterIntensity
+                                val frostedFill = remember {
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.22f),
+                                            Color.White.copy(alpha = 0.10f),
+                                            Color.White.copy(alpha = 0.15f)
+                                        )
+                                    )
+                                }
+                                val frostedBorder = remember {
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.White.copy(alpha = 0.52f),
+                                            Color.White.copy(alpha = 0.16f)
+                                        )
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.86f)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.26f))
+                                        .background(frostedFill)
+                                        .border(0.9.dp, frostedBorder, CircleShape)
+                                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                                        .testTag("camera_quick_look_intensity_slider")
+                                ) {
+                                    Text(
+                                        text = lookLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.4.sp
+                                        ),
+                                        color = KimoPalette.FocusGold,
+                                        maxLines = 1
+                                    )
+                                    Slider(
+                                        value = lookIntensity.coerceIn(0f, 1f),
+                                        onValueChange = { nextVal ->
+                                            if (isLutLook) {
+                                                viewModel.setNothingLutIntensity(nextVal)
+                                            } else {
+                                                val liveGrade = combineCameraLookGradeSpec(
+                                                    filter = state.activeFilter,
+                                                    filterIntensity = 1.0f,
+                                                    retouch = state.retouch,
+                                                    effect = state.activeEffect
+                                                )
+                                                viewModel.cameraController.liveGlProcessor.updateColorMatrixUniforms(liveGrade)
+                                                viewModel.cameraController.liveGlProcessor.updateStylePalette(nextVal)
+                                                viewModel.setFilterIntensity(nextVal)
+                                            }
+                                        },
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = KimoPalette.FocusGold,
+                                            activeTrackColor = KimoPalette.FocusGold,
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(32.dp)
+                                    )
+                                    Text(
+                                        text = "${(lookIntensity * 100f).toInt()}%",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            if (isLutLook) {
+                                                viewModel.selectNothingLutSlot(0)
+                                            } else {
+                                                viewModel.resetFilter()
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("camera_quick_look_intensity_reset")
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Close,
+                                            contentDescription = "Clear active filter or LUT",
+                                            tint = Color.White.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 }
                             }
@@ -1585,6 +1691,19 @@ fun CameraScreen(
                     .zIndex(1000f)
                     .offset(x = xShiftDp)
                     .padding(top = topOffsetDp, start = 12.dp, end = 12.dp)
+            )
+        }
+
+        // Full-screen warm-white Front Camera Flash ring with central circular cutout (zero touch blocking)
+        if (!isFramesDeckHud) {
+            FrontCameraScreenFlashOverlay(
+                lensFacing = state.lensFacing,
+                flashMode = state.flashMode,
+                screenFlashActive = state.screenFlashActive,
+                shutterFlashNonce = state.shutterFlashNonce,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(950f)
             )
         }
     }

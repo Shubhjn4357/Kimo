@@ -65,7 +65,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -110,11 +112,13 @@ import com.kimo.feature.camera.domain.model.BuiltInGreenScreenBackdrops
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraEffectKind
 import com.kimo.feature.camera.domain.model.CameraFilterCatalog
+import com.kimo.feature.camera.domain.model.CameraFlashMode
 import com.kimo.feature.camera.domain.model.CameraLensFacing
 import com.kimo.feature.camera.domain.model.CameraLookRecipe
 import com.kimo.feature.camera.domain.model.CameraTool
 import com.kimo.feature.camera.domain.model.CameraTrackedTargetBox
 import com.kimo.feature.camera.domain.model.CameraUiState
+import com.kimo.feature.camera.domain.model.CineMistStrength
 import com.kimo.feature.camera.domain.model.DualCameraMode
 import com.kimo.feature.camera.domain.model.FocusTapIndicator
 import com.kimo.feature.camera.domain.model.GreenScreenConfig
@@ -132,6 +136,7 @@ import com.kimo.feature.camera.sensors.HorizonRollTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -633,6 +638,15 @@ fun CameraPreview(
         stageLightMaskAnalyzer?.focusPointNormY = 0.46f
     }
 
+    val hasProGpuEffect = state.captureMode == CameraCaptureMode.PRO && (
+        state.manualPro.focusPeakingEnabled ||
+            state.manualPro.zebraStripesEnabled ||
+            state.manualPro.falseColorEnabled ||
+            state.manualPro.cineMistStrength != CineMistStrength.OFF ||
+            state.manualPro.splitScreenEnabled ||
+            state.manualPro.lightTrailsEnabled ||
+            state.manualPro.whiteBalanceKelvin != null
+        )
     val hasCustomGpuLook = (state.activeFilter.id != CameraFilterCatalog.NONE.id && state.filterIntensity > 0.02f) ||
         state.photographicStyle.isActive ||
         state.quality.colorMode == com.kimo.feature.camera.domain.model.CameraColorMode.LOG ||
@@ -642,7 +656,8 @@ fun CameraPreview(
         state.quality.horizontalLockEnabled ||
         state.quality.anamorphicDeSqueeze != AnamorphicDeSqueeze.OFF ||
         controller.liveGlProcessor.hasActive3dLutForPhotoCapture() ||
-        state.captureMode.isPortraitOrStudio
+        state.captureMode.isPortraitOrStudio ||
+        hasProGpuEffect
 
     // Rebind CameraX ONLY when hardware session inputs genuinely change (never on Horizon Lock or Video/Photo/Studio switches!)
     val lastAnalysisTs = remember { java.util.concurrent.atomic.AtomicLong(0L) }
@@ -800,6 +815,41 @@ fun CameraPreview(
         }
         onDispose {
             controller.liveGlProcessor.setHistogramCallback(false, null)
+        }
+    }
+
+    // CPU PreviewView luminance fallback sampler whenever GL histogram readback is inactive
+    LaunchedEffect(
+        state.captureMode,
+        state.manualPro.histogramEnabled,
+        glProcessorActive,
+        state.cameraPermissionGranted,
+        state.cameraAvailable,
+        previewViewRef
+    ) {
+        val needsCpuFallback = state.captureMode == CameraCaptureMode.PRO &&
+            state.manualPro.histogramEnabled &&
+            !glProcessorActive &&
+            state.cameraPermissionGranted &&
+            state.cameraAvailable
+        if (!needsCpuFallback) return@LaunchedEffect
+        while (isActive) {
+            val pv = previewViewRef
+            if (pv != null && pv.width > 0 && pv.height > 0) {
+                val raw = controller.snapshotPreviewBitmap(pv)
+                if (raw != null && !raw.isRecycled) {
+                    val bins = withContext(Dispatchers.Default) {
+                        val sampleBmp = Bitmap.createScaledBitmap(raw, 64, 64, false)
+                        val pixels = IntArray(sampleBmp.width * sampleBmp.height)
+                        sampleBmp.getPixels(pixels, 0, sampleBmp.width, 0, 0, sampleBmp.width, sampleBmp.height)
+                        if (sampleBmp !== raw) sampleBmp.recycle()
+                        computeBitmapLuminanceHistogramBins(pixels)
+                    }
+                    if (!raw.isRecycled) raw.recycle()
+                    latestOnHistogramUpdated(bins)
+                }
+            }
+            delay(220L)
         }
     }
 
@@ -1107,6 +1157,29 @@ fun CameraPreview(
         controller.liveGlProcessor.updateRenderParams(liveGlParams)
     }
 
+    // Smooth optical crossfade + micro-scale settle across 1x <-> 0.6x ultra-wide physical lens switch
+    var prevWideAngleMode by remember { mutableStateOf(state.isWideAngleMode) }
+    val uwLensVeilAlpha = remember { Animatable(0f) }
+    val uwLensScale = remember { Animatable(1f) }
+    LaunchedEffect(state.isWideAngleMode) {
+        if (state.isWideAngleMode != prevWideAngleMode) {
+            val enteringWide = state.isWideAngleMode
+            prevWideAngleMode = enteringWide
+            uwLensScale.snapTo(if (enteringWide) 1.045f else 0.955f)
+            uwLensVeilAlpha.snapTo(0.24f)
+            launch {
+                uwLensScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 460f)
+                )
+            }
+            uwLensVeilAlpha.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+
     val transitionVeilAlpha by animateFloatAsState(
         targetValue = if (!isStreaming && state.cameraPermissionGranted && state.cameraAvailable) 0.48f else 0f,
         animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
@@ -1269,14 +1342,15 @@ fun CameraPreview(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        val lensScale = uwLensScale.value
                         if (glProcessorActive) {
                             // Zero-copy SurfaceView path: all color/chroma/blur/horizon transforms execute on GL thread!
                             alpha = 1f
                             renderEffect = null
                             rotationZ = 0f
                             rotationY = 0f
-                            scaleX = 1f
-                            scaleY = 1f
+                            scaleX = lensScale
+                            scaleY = lensScale
                             translationX = 0f
                             translationY = 0f
                         } else {
@@ -1294,7 +1368,7 @@ fun CameraPreview(
                             if (latestHorizonLock) {
                                 val roll = continuousRollDeg.floatValue
                                 val aspect = if (size.height > 1f) size.width / size.height else (9f / 16f)
-                                val adaptiveScale = HorizonRollTrack.computeAdaptiveCropScale(roll, aspect) * 1.06f * gsSubjectScale
+                                val adaptiveScale = HorizonRollTrack.computeAdaptiveCropScale(roll, aspect) * 1.06f * gsSubjectScale * lensScale
                                 rotationZ = -roll
                                 scaleX = adaptiveScale
                                 scaleY = adaptiveScale
@@ -1302,11 +1376,11 @@ fun CameraPreview(
                                 translationY = baseTy + shakeOffsetYNorm.floatValue * size.height
                             } else {
                                 rotationZ = 0f
-                                val s = if (abs(flip) > 0.05f) {
+                                val s = (if (abs(flip) > 0.05f) {
                                     (1f - (abs(flip) / 14f) * 0.04f) * gsSubjectScale
                                 } else {
                                     gsSubjectScale
-                                }
+                                }) * lensScale
                                 scaleX = s
                                 scaleY = s
                                 translationX = baseTx
@@ -1622,17 +1696,51 @@ fun CameraPreview(
                 )
             }
 
-            // Live GPU Exposure Histogram (Pro Mode ghost-style luminance waveform)
+            // Live GPU Exposure Histogram + Focus Peaking HUD indicator (Pro Mode)
             if (state.captureMode == CameraCaptureMode.PRO &&
-                state.manualPro.histogramEnabled &&
-                liveHistogramBins.isNotEmpty()
+                (state.manualPro.histogramEnabled || state.manualPro.focusPeakingEnabled)
             ) {
-                LiveExposureHistogramOverlay(
-                    bins = liveHistogramBins,
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(top = 60.dp, start = 14.dp)
-                )
+                ) {
+                    if (state.manualPro.histogramEnabled) {
+                        LiveExposureHistogramOverlay(bins = liveHistogramBins)
+                    }
+                    if (state.manualPro.focusPeakingEnabled) {
+                        val peakColor = Color(0xFF00E5FF)
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.Black.copy(alpha = 0.28f),
+                            border = BorderStroke(0.9.dp, peakColor.copy(alpha = 0.80f)),
+                            modifier = Modifier.testTag("camera_pro_peaking_badge")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(peakColor)
+                                )
+                                Text(
+                                    text = "PEAK · CYAN",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 0.5.sp
+                                    ),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Cinema False Color IRE Legend (preview-only luminance band guide)
@@ -1776,13 +1884,42 @@ fun CameraPreview(
                 )
             }
 
-            // Default hardware Face Tracking Box overlay (enabled by default in CameraUiState)
-            if (state.faceTrackingEnabled &&
+            // Default hardware Face Tracking Box overlay (smooth temporal filter + tap-to-meter + coupled EV slider)
+            val showSubjectTrackingOverlay = state.faceTrackingEnabled &&
                 state.trackedTargets.isNotEmpty() &&
                 !state.isDualOrMultiPanelActive
-            ) {
+            if (showSubjectTrackingOverlay) {
                 CameraFaceTrackingOverlay(
                     targets = state.trackedTargets,
+                    containerSize = containerSize,
+                    exposureIndex = state.exposureIndex,
+                    exposureMin = state.capabilities.exposureRangeMin,
+                    exposureMax = state.capabilities.exposureRangeMax,
+                    exposureStepEv = state.capabilities.exposureStepEv,
+                    hapticsEnabled = hapticsEnabled,
+                    onTapTarget = { fx, fy, lockAeAf ->
+                        val pv = previewViewRef
+                        if (pv != null) {
+                            val px = fx * containerSize.width.coerceAtLeast(1)
+                            val py = fy * containerSize.height.coerceAtLeast(1)
+                            if (lockAeAf) {
+                                controller.lockFocusAndExposure(pv, px, py)
+                            } else {
+                                controller.tapToFocus(pv, px, py)
+                            }
+                        }
+                        if (lockAeAf) {
+                            KimoHaptics.performConfirm(view, latestHaptics)
+                        } else {
+                            KimoHaptics.performSnapTick(view, latestHaptics)
+                        }
+                        val analyzerFx = if (latestLensFacing == CameraLensFacing.FRONT) 1f - fx else fx
+                        controller.liveGlProcessor.updateFocusPoint(fx, 1f - fy)
+                        latestStageLightMaskAnalyzer?.focusPointNormX = analyzerFx
+                        latestStageLightMaskAnalyzer?.focusPointNormY = fy
+                        latestOnFocusTap(fx, fy, lockAeAf)
+                    },
+                    onSetExposure = onSetExposure,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1796,6 +1933,7 @@ fun CameraPreview(
                 exposureMax = state.capabilities.exposureRangeMax,
                 exposureStepEv = state.capabilities.exposureStepEv,
                 hapticsEnabled = hapticsEnabled,
+                showExposureSlider = !showSubjectTrackingOverlay,
                 onSetExposure = onSetExposure,
                 onUnlockAeAf = {
                     stageLightMaskAnalyzer?.focusPointNormX = 0.5f
@@ -1865,12 +2003,13 @@ fun CameraPreview(
                 }
             }
 
-            // Smooth lens-switch / stream-init veil (prevents jarring black cuts)
-            if (transitionVeilAlpha > 0.01f) {
+            // Smooth lens-switch / ultra-wide crossfade / stream-init veil (prevents jarring black cuts)
+            val combinedVeilAlpha = maxOf(transitionVeilAlpha, uwLensVeilAlpha.value)
+            if (combinedVeilAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(KimoPalette.CameraTrayBackground.copy(alpha = transitionVeilAlpha))
+                        .background(KimoPalette.CameraTrayBackground.copy(alpha = combinedVeilAlpha))
                 )
             }
 
@@ -1882,33 +2021,108 @@ fun CameraPreview(
                         .background(Color.White.copy(alpha = shutterBlinkAlpha.value))
                 )
             }
+        }
+    }
+}
 
-            // Front Camera warm #FFF8E7 full-screen Screen-Flash + max window brightness boost
-            DisposableEffect(state.screenFlashActive, context) {
-                val window = (context as? Activity)?.window
-                val prevBrightness = window?.attributes?.screenBrightness
-                if (state.screenFlashActive && window != null) {
-                    val attrs = window.attributes
-                    attrs.screenBrightness = 1.0f
-                    window.attributes = attrs
-                }
-                onDispose {
-                    if (state.screenFlashActive && window != null && prevBrightness != null) {
-                        val attrs = window.attributes
-                        attrs.screenBrightness = prevBrightness
-                        window.attributes = attrs
-                    }
-                }
-            }
-            if (state.screenFlashActive) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color(0xFFFFF8E7).copy(alpha = 0.88f))
-                        .border(26.dp, Color(0xFFFFF8E7).copy(alpha = 0.96f), RoundedCornerShape(24.dp))
-                )
+/**
+ * Full-screen front-camera screen flash ring with soft-feathered central circular cutout so the user
+ * illuminates their face directly from the display while still seeing what the camera captures.
+ */
+@Composable
+fun FrontCameraScreenFlashOverlay(
+    lensFacing: CameraLensFacing,
+    flashMode: CameraFlashMode,
+    screenFlashActive: Boolean,
+    shutterFlashNonce: Int,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val isFrontFlashMode = lensFacing == CameraLensFacing.FRONT && flashMode != CameraFlashMode.OFF
+    val isContinuousBoost = isFrontFlashMode &&
+        (flashMode == CameraFlashMode.ON || flashMode == CameraFlashMode.TORCH)
+
+    DisposableEffect(isContinuousBoost, screenFlashActive, context) {
+        val window = (context as? Activity)?.window
+        val prevBrightness = window?.attributes?.screenBrightness
+        if ((isContinuousBoost || screenFlashActive) && window != null) {
+            val attrs = window.attributes
+            attrs.screenBrightness = 1.0f
+            window.attributes = attrs
+        }
+        onDispose {
+            if ((isContinuousBoost || screenFlashActive) && window != null && prevBrightness != null) {
+                val attrs = window.attributes
+                attrs.screenBrightness = prevBrightness
+                window.attributes = attrs
             }
         }
+    }
+
+    val entryProgress by animateFloatAsState(
+        targetValue = if (isFrontFlashMode || screenFlashActive) 1f else 0f,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "front_flash_contract"
+    )
+    val burstPulse = remember { Animatable(0f) }
+    LaunchedEffect(shutterFlashNonce, isFrontFlashMode) {
+        if (shutterFlashNonce > 0 && isFrontFlashMode) {
+            burstPulse.animateTo(1f, animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing))
+            delay(150L)
+            burstPulse.animateTo(0f, animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing))
+        }
+    }
+
+    if (entryProgress <= 0.01f && !screenFlashActive && burstPulse.value <= 0.01f) return
+
+    val baseAlpha = when {
+        screenFlashActive -> 0.72f
+        flashMode == CameraFlashMode.TORCH -> 0.62f
+        flashMode == CameraFlashMode.ON -> 0.48f
+        flashMode == CameraFlashMode.AUTO -> 0.34f
+        else -> 0f
+    }
+    val effectiveFillAlpha = (baseAlpha * entryProgress + burstPulse.value * 0.32f).coerceIn(0f, 0.90f)
+    val cutoutScale = (1.28f - 0.28f * entryProgress) * (1f - burstPulse.value * 0.16f)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .testTag("camera_front_screen_flash_overlay")
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 1f || h <= 1f) return@Canvas
+
+        // Semi-transparent warm-white full-screen flash layer
+        drawRect(
+            color = Color(0xFFFFFBF2).copy(alpha = effectiveFillAlpha)
+        )
+
+        // Central circular transparent cutout window with soft feathered inner edge
+        val center = Offset(w * 0.5f, h * 0.41f)
+        val cutoutRadius = (minOf(w, h) * 0.33f * cutoutScale).coerceAtLeast(36.dp.toPx())
+        drawCircle(
+            brush = Brush.radialGradient(
+                0.0f to Color.Black,
+                0.76f to Color.Black,
+                1.0f to Color.Transparent,
+                center = center,
+                radius = cutoutRadius
+            ),
+            radius = cutoutRadius,
+            center = center,
+            blendMode = BlendMode.Clear
+        )
+
+        // Delicate luminous rim framing the viewfinder peephole
+        drawCircle(
+            color = Color.White.copy(alpha = (0.44f * entryProgress + burstPulse.value * 0.30f).coerceIn(0f, 0.85f)),
+            radius = cutoutRadius * 0.82f,
+            center = center,
+            style = Stroke(width = 1.dp.toPx())
+        )
     }
 }
 
@@ -2271,6 +2485,7 @@ private fun FocusReticleOverlay(
     exposureMax: Int,
     exposureStepEv: Float,
     hapticsEnabled: Boolean,
+    showExposureSlider: Boolean = true,
     onSetExposure: (Int) -> Unit,
     onUnlockAeAf: () -> Unit
 ) {
@@ -2441,7 +2656,7 @@ private fun FocusReticleOverlay(
             }
 
             // Coupled iPhone-style vertical EV sun slider (-5..+5) with responsive 54dp touch lane & consume()
-            if (exposureMin < exposureMax) {
+            if (showExposureSlider && exposureMin < exposureMax) {
                 var lastEvIndex by remember(focus.timestampMs) { mutableStateOf(exposureIndex) }
                 Box(
                     modifier = Modifier
@@ -2656,43 +2871,108 @@ private fun CameraUnavailablePlaceholder(title: String, body: String) {
 }
 
 /**
- * Live corner-bracket tracking boxes rendered over detected faces/subjects in the Camera viewfinder.
+ * Smooth, interactive corner-bracket tracking boxes rendered over detected faces/subjects in the Camera viewfinder.
+ * Supports tap-to-focus/meter, long-press AE/AF lock, and a coupled vertical EV exposure slider beside the active box.
  */
 @Composable
 fun CameraFaceTrackingOverlay(
     targets: List<CameraTrackedTargetBox>,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    containerSize: IntSize = IntSize(1, 1),
+    exposureIndex: Int = 0,
+    exposureMin: Int = 0,
+    exposureMax: Int = 0,
+    exposureStepEv: Float = 0.33f,
+    hapticsEnabled: Boolean = true,
+    onTapTarget: (normX: Float, normY: Float, lockAeAf: Boolean) -> Unit = { _, _, _ -> },
+    onSetExposure: (Int) -> Unit = {}
 ) {
     if (targets.isEmpty()) return
     val density = LocalDensity.current
-    Box(
+    val view = LocalView.current
+    val latestOnTapTarget by rememberUpdatedState(onTapTarget)
+    val latestOnSetExposure by rememberUpdatedState(onSetExposure)
+    val latestHaptics by rememberUpdatedState(hapticsEnabled)
+
+    var activeTargetId by remember { mutableStateOf<String?>(null) }
+    val visibleTargets = targets.take(3)
+    val activeIdx = visibleTargets.indexOfFirst { it.id == activeTargetId }.takeIf { it >= 0 } ?: 0
+
+    var isDraggingSubjectEv by remember { mutableStateOf(false) }
+    val initialNormalizedEv = remember(exposureIndex, exposureMin, exposureMax) {
+        when {
+            exposureMax <= exposureMin -> 0f
+            exposureIndex >= 0 -> ((exposureIndex.toFloat() / exposureMax.coerceAtLeast(1)) * 5f).coerceIn(0f, 5f)
+            else -> ((exposureIndex.toFloat() / (-exposureMin).coerceAtLeast(1)) * 5f).coerceIn(-5f, 0f)
+        }
+    }
+    var normalizedEv by remember(activeIdx) { mutableFloatStateOf(initialNormalizedEv) }
+    LaunchedEffect(exposureIndex) {
+        if (!isDraggingSubjectEv) {
+            normalizedEv = initialNormalizedEv
+        }
+    }
+    val smoothNormalizedEv by animateFloatAsState(
+        targetValue = normalizedEv,
+        animationSpec = if (isDraggingSubjectEv) {
+            spring(dampingRatio = 1f, stiffness = 3200f)
+        } else {
+            spring(dampingRatio = 0.86f, stiffness = 480f)
+        },
+        label = "subject_ev_pos"
+    )
+    val sunScale by animateFloatAsState(
+        targetValue = if (isDraggingSubjectEv) 1.28f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 560f),
+        label = "subject_ev_sun_scale"
+    )
+
+    androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .testTag("camera_face_tracking_overlay")
     ) {
-        targets.take(3).forEachIndexed { idx, target ->
+        val layoutW = with(density) { maxWidth.toPx() }.coerceAtLeast(containerSize.width.toFloat())
+        val layoutH = with(density) { maxHeight.toPx() }.coerceAtLeast(containerSize.height.toFloat())
+
+        visibleTargets.forEachIndexed { idx, target ->
+            val smoothSpec = spring<Float>(dampingRatio = 0.94f, stiffness = 240f)
             val animLeft by animateFloatAsState(
                 targetValue = target.left.coerceIn(0.01f, 0.94f),
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+                animationSpec = smoothSpec,
                 label = "face_box_l_$idx"
             )
             val animTop by animateFloatAsState(
                 targetValue = target.top.coerceIn(0.01f, 0.94f),
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+                animationSpec = smoothSpec,
                 label = "face_box_t_$idx"
             )
             val animRight by animateFloatAsState(
                 targetValue = target.right.coerceIn(0.06f, 0.99f),
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+                animationSpec = smoothSpec,
                 label = "face_box_r_$idx"
             )
             val animBottom by animateFloatAsState(
                 targetValue = target.bottom.coerceIn(0.06f, 0.99f),
-                animationSpec = spring(dampingRatio = 0.85f, stiffness = 540f),
+                animationSpec = smoothSpec,
                 label = "face_box_b_$idx"
             )
-            val isPrimary = idx == 0
+            val isPrimary = idx == activeIdx
             val boxColor = if (isPrimary) KimoPalette.FocusGold else Color.White.copy(alpha = 0.85f)
+
+            val leftPx = (animLeft * layoutW).coerceIn(4f, (layoutW - 24f).coerceAtLeast(4f))
+            val topPx = (animTop * layoutH).coerceIn(4f, (layoutH - 24f).coerceAtLeast(4f))
+            val rightPx = (animRight * layoutW).coerceIn(leftPx + 24f, (layoutW - 4f).coerceAtLeast(leftPx + 24f))
+            val bottomPx = (animBottom * layoutH).coerceIn(topPx + 24f, (layoutH - 4f).coerceAtLeast(topPx + 24f))
+            val bwPx = rightPx - leftPx
+            val bhPx = bottomPx - topPx
+            val minHitPx = with(density) { 48.dp.toPx() }
+            val hitW = maxOf(bwPx, minHitPx)
+            val hitH = maxOf(bhPx, minHitPx)
+            val hitX = ((leftPx + rightPx) * 0.5f - hitW * 0.5f).roundToInt()
+                .coerceIn(0, (layoutW - hitW).roundToInt().coerceAtLeast(0))
+            val hitY = ((topPx + bottomPx) * 0.5f - hitH * 0.5f).roundToInt()
+                .coerceIn(0, (layoutH - hitH).roundToInt().coerceAtLeast(0))
 
             Box(
                 modifier = Modifier
@@ -2700,62 +2980,191 @@ fun CameraFaceTrackingOverlay(
                     .testTag("camera_face_tracking_box_$idx")
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val leftPx = (animLeft * size.width).coerceIn(4f, size.width - 24f)
-                    val topPx = (animTop * size.height).coerceIn(4f, size.height - 24f)
-                    val rightPx = (animRight * size.width).coerceIn(leftPx + 24f, size.width - 4f)
-                    val bottomPx = (animBottom * size.height).coerceIn(topPx + 24f, size.height - 4f)
-                    val bw = rightPx - leftPx
-                    val bh = bottomPx - topPx
-                    val cornerLen = (minOf(bw, bh) * 0.24f).coerceIn(10.dp.toPx(), 26.dp.toPx())
+                    val cornerLen = (minOf(bwPx, bhPx) * 0.24f).coerceIn(10.dp.toPx(), 26.dp.toPx())
                     val strokePx = if (isPrimary) 2.2.dp.toPx() else 1.5.dp.toPx()
 
-                    // Subtle translucent frame border
                     drawRect(
                         color = boxColor.copy(alpha = if (isPrimary) 0.16f else 0.10f),
                         topLeft = Offset(leftPx, topPx),
-                        size = androidx.compose.ui.geometry.Size(bw, bh),
+                        size = androidx.compose.ui.geometry.Size(bwPx, bhPx),
                         style = Stroke(width = 1.dp.toPx())
                     )
 
-                    // Top-left bracket
                     drawLine(boxColor, Offset(leftPx, topPx), Offset(leftPx + cornerLen, topPx), strokePx, StrokeCap.Round)
                     drawLine(boxColor, Offset(leftPx, topPx), Offset(leftPx, topPx + cornerLen), strokePx, StrokeCap.Round)
-                    // Top-right bracket
                     drawLine(boxColor, Offset(rightPx - cornerLen, topPx), Offset(rightPx, topPx), strokePx, StrokeCap.Round)
                     drawLine(boxColor, Offset(rightPx, topPx), Offset(rightPx, topPx + cornerLen), strokePx, StrokeCap.Round)
-                    // Bottom-left bracket
                     drawLine(boxColor, Offset(leftPx, bottomPx - cornerLen), Offset(leftPx, bottomPx), strokePx, StrokeCap.Round)
                     drawLine(boxColor, Offset(leftPx, bottomPx), Offset(leftPx + cornerLen, bottomPx), strokePx, StrokeCap.Round)
-                    // Bottom-right bracket
                     drawLine(boxColor, Offset(rightPx, bottomPx - cornerLen), Offset(rightPx, bottomPx), strokePx, StrokeCap.Round)
                     drawLine(boxColor, Offset(rightPx - cornerLen, bottomPx), Offset(rightPx, bottomPx), strokePx, StrokeCap.Round)
                 }
 
-                if (isPrimary) {
-                    androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val wPx = with(density) { maxWidth.toPx() }
-                        val hPx = with(density) { maxHeight.toPx() }
-                        val tagX = (animLeft * wPx).roundToInt().coerceIn(8, (wPx - 80f).toInt().coerceAtLeast(8))
-                        val tagY = ((animTop * hPx) - with(density) { 22.dp.toPx() }).roundToInt().coerceAtLeast(12)
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color.Black.copy(alpha = 0.56f),
-                            border = BorderStroke(0.75.dp, boxColor.copy(alpha = 0.78f)),
-                            modifier = Modifier
-                                .offset { IntOffset(tagX, tagY) }
-                                .testTag("camera_face_tracking_label")
-                        ) {
-                            Text(
-                                text = target.label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.7.sp
-                                ),
-                                color = boxColor,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                // Direct Tap-to-Meter & Long-Press AE/AF Lock on each tracked box
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(hitX, hitY) }
+                        .width(with(density) { hitW.toDp() })
+                        .height(with(density) { hitH.toDp() })
+                        .pointerInput(target.id) {
+                            detectTapGestures(
+                                onTap = {
+                                    activeTargetId = target.id
+                                    val cx = ((animLeft + animRight) * 0.5f).coerceIn(0.05f, 0.95f)
+                                    val cy = ((animTop + animBottom) * 0.5f).coerceIn(0.05f, 0.95f)
+                                    latestOnTapTarget(cx, cy, false)
+                                },
+                                onLongPress = {
+                                    activeTargetId = target.id
+                                    val cx = ((animLeft + animRight) * 0.5f).coerceIn(0.05f, 0.95f)
+                                    val cy = ((animTop + animBottom) * 0.5f).coerceIn(0.05f, 0.95f)
+                                    latestOnTapTarget(cx, cy, true)
+                                }
                             )
+                        }
+                        .testTag("camera_face_tracking_hit_$idx")
+                )
+
+                if (isPrimary) {
+                    val tagX = leftPx.roundToInt().coerceIn(8, (layoutW - 80f).toInt().coerceAtLeast(8))
+                    val tagY = (topPx - with(density) { 22.dp.toPx() }).roundToInt().coerceAtLeast(12)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color.Black.copy(alpha = 0.42f),
+                        border = BorderStroke(0.75.dp, boxColor.copy(alpha = 0.78f)),
+                        modifier = Modifier
+                            .offset { IntOffset(tagX, tagY) }
+                            .testTag("camera_face_tracking_label")
+                    ) {
+                        Text(
+                            text = target.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.7.sp
+                            ),
+                            color = boxColor,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    if (exposureMin < exposureMax) {
+                        val sliderAreaWPx = with(density) { 48.dp.toPx() }
+                        val sliderAreaHPx = with(density) { 116.dp.toPx() }
+                        val placeLeft = rightPx + sliderAreaWPx + 8f > layoutW
+                        val evX = if (placeLeft) {
+                            (leftPx - sliderAreaWPx - 2f).roundToInt().coerceAtLeast(4)
+                        } else {
+                            (rightPx + 2f).roundToInt().coerceAtMost((layoutW - sliderAreaWPx - 4f).roundToInt().coerceAtLeast(4))
+                        }
+                        val centerY = (topPx + bottomPx) * 0.5f
+                        val evY = (centerY - sliderAreaHPx * 0.5f).roundToInt()
+                            .coerceIn(24, (layoutH - sliderAreaHPx - 24f).roundToInt().coerceAtLeast(24))
+                        var lastEvIndex by remember(target.id) { mutableStateOf(exposureIndex) }
+
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(evX, evY) }
+                                .width(48.dp)
+                                .height(116.dp)
+                                .pointerInput(exposureMin, exposureMax) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            isDraggingSubjectEv = true
+                                            KimoHaptics.performSnapTick(view, latestHaptics)
+                                        },
+                                        onDragEnd = { isDraggingSubjectEv = false },
+                                        onDragCancel = { isDraggingSubjectEv = false },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val deltaEv = -(dragAmount / (sliderAreaHPx * 0.82f)) * 10f
+                                            val nextEv = (normalizedEv + deltaEv).coerceIn(-5f, 5f)
+                                            normalizedEv = nextEv
+                                            val mappedIndex = if (nextEv >= 0f) {
+                                                ((nextEv / 5f) * exposureMax).roundToInt()
+                                            } else {
+                                                ((nextEv / 5f) * (-exposureMin)).roundToInt()
+                                            }.coerceIn(exposureMin, exposureMax)
+                                            if (mappedIndex != lastEvIndex) {
+                                                lastEvIndex = mappedIndex
+                                                KimoHaptics.performSnapTick(view, latestHaptics)
+                                            }
+                                            latestOnSetExposure(mappedIndex)
+                                        }
+                                    )
+                                }
+                                .testTag("camera_subject_exposure_slider")
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val cx = size.width / 2f
+                                val topY = 10.dp.toPx()
+                                val botY = size.height - 10.dp.toPx()
+                                val trackH = botY - topY
+                                val fracFromBottom = ((smoothNormalizedEv + 5f) / 10f).coerceIn(0f, 1f)
+                                val handleY = botY - fracFromBottom * trackH
+                                val sunGap = 11.dp.toPx() * sunScale
+
+                                if (handleY - sunGap > topY) {
+                                    drawLine(
+                                        color = KimoPalette.FocusAmber.copy(alpha = if (isDraggingSubjectEv) 0.92f else 0.72f),
+                                        start = Offset(cx, topY),
+                                        end = Offset(cx, handleY - sunGap),
+                                        strokeWidth = if (isDraggingSubjectEv) 2.dp.toPx() else 1.5.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                                if (handleY + sunGap < botY) {
+                                    drawLine(
+                                        color = KimoPalette.FocusAmber.copy(alpha = if (isDraggingSubjectEv) 0.92f else 0.72f),
+                                        start = Offset(cx, handleY + sunGap),
+                                        end = Offset(cx, botY),
+                                        strokeWidth = if (isDraggingSubjectEv) 2.dp.toPx() else 1.5.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                                if (isDraggingSubjectEv) {
+                                    drawCircle(
+                                        color = KimoPalette.FocusGold.copy(alpha = 0.24f),
+                                        radius = 14.dp.toPx() * sunScale,
+                                        center = Offset(cx, handleY)
+                                    )
+                                }
+                                drawCircle(
+                                    color = KimoPalette.FocusGold,
+                                    radius = 4.dp.toPx() * sunScale,
+                                    center = Offset(cx, handleY)
+                                )
+                                val rayInner = 5.8.dp.toPx() * sunScale
+                                val rayOuter = 8.4.dp.toPx() * sunScale
+                                for (i in 0 until 8) {
+                                    val angle = i * (PI / 4.0)
+                                    drawLine(
+                                        color = KimoPalette.FocusGold,
+                                        start = Offset(cx + (cos(angle) * rayInner).toFloat(), handleY + (sin(angle) * rayInner).toFloat()),
+                                        end = Offset(cx + (cos(angle) * rayOuter).toFloat(), handleY + (sin(angle) * rayOuter).toFloat()),
+                                        strokeWidth = 1.5.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                            if (isDraggingSubjectEv || abs(smoothNormalizedEv) >= 0.05f) {
+                                val evValue = exposureIndex * exposureStepEv
+                                Text(
+                                    text = String.format(Locale.US, "%+.1f", evValue),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 1f), 4f)
+                                    ),
+                                    color = KimoPalette.FocusGold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .offset(y = (-14).dp)
+                                )
+                            }
                         }
                     }
                 }

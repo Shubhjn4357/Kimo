@@ -48,8 +48,31 @@ import com.kimo.feature.camera.domain.model.DualCameraMode
 import kotlin.math.roundToInt
 
 /**
- * Ghost-styled real-time 32-bin Rec.709 Luminance Exposure Histogram for Pro Mode.
- * Displays shadows -> midtones -> highlights curve plus a red highlight-clipping indicator dot.
+ * Computes normalized 32-bin Rec.709 luminance histogram [0f..1f] from ARGB_8888 pixel array.
+ * Used as a seamless CPU fallback when GL SurfaceProcessor readback is inactive (e.g. OEM HDR extensions or emulators).
+ */
+fun computeBitmapLuminanceHistogramBins(
+    pixels: IntArray,
+    binCount: Int = 32
+): List<Float> {
+    if (pixels.isEmpty() || binCount <= 1) return List(binCount.coerceAtLeast(1)) { 0f }
+    val counts = IntArray(binCount)
+    val lastBin = binCount - 1
+    for (pixel in pixels) {
+        val r = (pixel ushr 16) and 0xFF
+        val g = (pixel ushr 8) and 0xFF
+        val b = pixel and 0xFF
+        val luma = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255f
+        val bin = (luma * lastBin).roundToInt().coerceIn(0, lastBin)
+        counts[bin]++
+    }
+    val maxCount = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
+    return counts.map { (it.toFloat() / maxCount.toFloat()).coerceIn(0f, 1f) }
+}
+
+/**
+ * Frosted-glass real-time 32-bin Rec.709 Luminance Exposure Histogram for Pro Mode.
+ * Displays shadows -> midtones -> highlights curve immediately when enabled plus highlight-clipping indicator.
  */
 @Composable
 fun LiveExposureHistogramOverlay(
@@ -57,18 +80,35 @@ fun LiveExposureHistogramOverlay(
     modifier: Modifier = Modifier
 ) {
     val isHighlightClipping = (bins.lastOrNull() ?: 0f) > 0.82f
+    val frostedSheen = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = 0.22f),
+            Color.White.copy(alpha = 0.09f),
+            Color.White.copy(alpha = 0.14f)
+        )
+    )
+    val borderBrush = if (isHighlightClipping) {
+        Brush.verticalGradient(
+            colors = listOf(Color(0xFFFF5252).copy(alpha = 0.88f), Color(0xFFFF5252).copy(alpha = 0.36f))
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(Color.White.copy(alpha = 0.52f), Color.White.copy(alpha = 0.14f))
+        )
+    }
     Box(
         modifier = modifier
-            .width(120.dp)
-            .height(48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .width(124.dp)
+            .height(50.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(Color.Black.copy(alpha = 0.26f))
+            .background(frostedSheen)
             .border(
-                width = 0.8.dp,
-                color = if (isHighlightClipping) Color(0xFFFF5252).copy(alpha = 0.78f) else Color.White.copy(alpha = 0.26f),
-                shape = RoundedCornerShape(10.dp)
+                width = 0.9.dp,
+                brush = borderBrush,
+                shape = RoundedCornerShape(12.dp)
             )
-            .padding(horizontal = 6.dp, vertical = 5.dp)
+            .padding(horizontal = 7.dp, vertical = 5.dp)
             .testTag("live_exposure_histogram")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -78,7 +118,7 @@ fun LiveExposureHistogramOverlay(
             for (q in 1..3) {
                 val x = w * (q / 4f)
                 drawLine(
-                    color = Color.White.copy(alpha = 0.14f),
+                    color = Color.White.copy(alpha = 0.16f),
                     start = Offset(x, 0f),
                     end = Offset(x, h),
                     strokeWidth = 1f
@@ -90,7 +130,7 @@ fun LiveExposureHistogramOverlay(
                     val stepX = w / (bins.size - 1).toFloat()
                     bins.forEachIndexed { idx, v ->
                         val x = idx * stepX
-                        val y = h - (v.coerceIn(0f, 1f) * h * 0.92f)
+                        val y = h - (v.coerceIn(0f, 1f) * h * 0.90f)
                         lineTo(x, y)
                     }
                     lineTo(w, h)
@@ -101,7 +141,7 @@ fun LiveExposureHistogramOverlay(
                     brush = Brush.verticalGradient(
                         colors = listOf(
                             Color.White.copy(alpha = 0.72f),
-                            Color.White.copy(alpha = 0.18f)
+                            Color.White.copy(alpha = 0.16f)
                         )
                     )
                 )
@@ -109,17 +149,34 @@ fun LiveExposureHistogramOverlay(
                     val stepX = w / (bins.size - 1).toFloat()
                     bins.forEachIndexed { idx, v ->
                         val x = idx * stepX
-                        val y = h - (v.coerceIn(0f, 1f) * h * 0.92f)
+                        val y = h - (v.coerceIn(0f, 1f) * h * 0.90f)
                         if (idx == 0) moveTo(x, y) else lineTo(x, y)
                     }
                 }
                 drawPath(
                     path = strokePath,
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = Color.White.copy(alpha = 0.94f),
                     style = Stroke(width = 1.4f)
+                )
+            } else {
+                drawLine(
+                    color = Color.White.copy(alpha = 0.36f),
+                    start = Offset(0f, h * 0.86f),
+                    end = Offset(w, h * 0.86f),
+                    strokeWidth = 1.2f
                 )
             }
         }
+        Text(
+            text = "LUMA",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 7.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp
+            ),
+            color = Color.White.copy(alpha = 0.66f),
+            modifier = Modifier.align(Alignment.TopStart)
+        )
         if (isHighlightClipping) {
             Box(
                 modifier = Modifier

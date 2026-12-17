@@ -293,7 +293,7 @@ internal fun AccentColorOptionPage(
                     ) {
                         rowItems.forEach { option ->
                             val selected = !isAutoSelected &&
-                                ((settings.customAccentArgb ?: 0L) and 0x00FFFFFFL) == (option.argb and 0x00FFFFFFL)
+                                (settings.customAccentArgb and 0x00FFFFFFL) == (option.argb and 0x00FFFFFFL)
                             Surface(
                                 onClick = {
                                     KimoHaptics.performSegmentSelect(view, settings.hapticsEnabled)

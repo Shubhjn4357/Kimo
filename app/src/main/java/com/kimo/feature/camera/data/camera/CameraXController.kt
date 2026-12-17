@@ -197,10 +197,18 @@ class CameraXController(
     @Volatile
     private var wasProModeActive: Boolean = false
 
+    private val physicalSwitchHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingPhysicalSwitchRunnable: Runnable? = null
+
+    @Volatile
+    private var lastPhysicalLensSwitchMs: Long = 0L
+
     fun resetZoomForLensSwitch() {
         requestedLogicalZoom = 1.0f
         activeUsingPhysicalUltraWide = false
         lastEmittedCapabilities = null
+        pendingPhysicalSwitchRunnable?.let { physicalSwitchHandler.removeCallbacks(it) }
+        pendingPhysicalSwitchRunnable = null
     }
 
     @Volatile
@@ -276,6 +284,16 @@ class CameraXController(
 
     @Volatile
     private var lastFaceSeenMs: Long = 0L
+
+    private data class SmoothedFaceTrack(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val lastSeenMs: Long
+    )
+
+    private val smoothedFaceTracks = java.util.concurrent.ConcurrentHashMap<String, SmoothedFaceTrack>()
 
     /**
      * Groups capture modes by actual CameraX hardware session requirements so switching between
@@ -1532,18 +1550,61 @@ class CameraXController(
                                 return rect to floatArrayOf(cx, 1f - cy, dispW, dispH)
                             }
 
-                            val mappedPrimary = mapFaceToDisplayNorm(primaryFace.bounds)
-                            val primaryVec = mappedPrimary.second
-                            val glX = primaryVec[0].coerceIn(0.08f, 0.92f)
-                            val glY = primaryVec[1].coerceIn(0.12f, 0.92f)
-                            val glRx = (primaryVec[2] * 0.56f).coerceIn(0.09f, 0.34f)
-                            val glRy = (primaryVec[3] * 0.56f).coerceIn(0.11f, 0.36f)
-
-                            val smoothAlpha = if (now - lastFaceSeenMs > 500L) 0.55f else 0.24f
-                            smoothedFaceX += (glX - smoothedFaceX) * smoothAlpha
-                            smoothedFaceY += (glY - smoothedFaceY) * smoothAlpha
-                            smoothedFaceRx += (glRx - smoothedFaceRx) * smoothAlpha
-                            smoothedFaceRy += (glRy - smoothedFaceRy) * smoothAlpha
+                            val smoothResultList = ArrayList<CameraTrackedTargetBox>(sortedFaces.size)
+                            val activeKeys = HashSet<String>(sortedFaces.size)
+                            sortedFaces.forEachIndexed { idx, face ->
+                                val (rawRect, rawVec) = mapFaceToDisplayNorm(face.bounds)
+                                val rawId = face.id.takeIf { it >= 0 }?.toString() ?: "slot_$idx"
+                                val trackKey = "face_$rawId"
+                                activeKeys.add(trackKey)
+                                val prev = smoothedFaceTracks[trackKey]
+                                val smoothedArr = if (prev != null && (now - prev.lastSeenMs) < 900L) {
+                                    smoothFaceBoxBounds(
+                                        prevLeft = prev.left,
+                                        prevTop = prev.top,
+                                        prevRight = prev.right,
+                                        prevBottom = prev.bottom,
+                                        targetLeft = rawRect.left,
+                                        targetTop = rawRect.top,
+                                        targetRight = rawRect.right,
+                                        targetBottom = rawRect.bottom
+                                    )
+                                } else {
+                                    floatArrayOf(rawRect.left, rawRect.top, rawRect.right, rawRect.bottom)
+                                }
+                                val smL = smoothedArr[0]
+                                val smT = smoothedArr[1]
+                                val smR = smoothedArr[2]
+                                val smB = smoothedArr[3]
+                                smoothedFaceTracks[trackKey] = SmoothedFaceTrack(
+                                    left = smL,
+                                    top = smT,
+                                    right = smR,
+                                    bottom = smB,
+                                    lastSeenMs = now
+                                )
+                                if (idx == 0) {
+                                    smoothedFaceX = ((smL + smR) * 0.5f).coerceIn(0.08f, 0.92f)
+                                    smoothedFaceY = (1f - ((smT + smB) * 0.5f)).coerceIn(0.12f, 0.92f)
+                                    smoothedFaceRx = (((smR - smL) * 0.5f) * 0.92f).coerceIn(0.09f, 0.34f)
+                                    smoothedFaceRy = (((smB - smT) * 0.5f) * 0.92f).coerceIn(0.11f, 0.36f)
+                                    if (smoothedFaceX.isNaN() || smoothedFaceY.isNaN()) {
+                                        smoothedFaceX = rawVec[0].coerceIn(0.08f, 0.92f)
+                                        smoothedFaceY = rawVec[1].coerceIn(0.12f, 0.92f)
+                                    }
+                                }
+                                smoothResultList += CameraTrackedTargetBox(
+                                    id = trackKey,
+                                    left = smL,
+                                    top = smT,
+                                    right = smR,
+                                    bottom = smB,
+                                    label = if (idx == 0) "FACE" else "FACE ${idx + 1}",
+                                    isFace = true,
+                                    confidence = (face.score.coerceIn(0, 100) / 100f).takeIf { it > 0f } ?: 1f
+                                )
+                            }
+                            smoothedFaceTracks.entries.removeIf { it.key !in activeKeys && (now - it.value.lastSeenMs) > 900L }
                             lastFaceSeenMs = now
                             liveGlProcessor.updateHardwarePortraitFace(
                                 hasFace = true,
@@ -1552,24 +1613,12 @@ class CameraXController(
                                 radiusX = smoothedFaceRx,
                                 radiusY = smoothedFaceRy
                             )
-                            if (now - lastTrackedFacesEmitMs >= 32L) {
+                            if (now - lastTrackedFacesEmitMs >= 28L) {
                                 lastTrackedFacesEmitMs = now
-                                _trackedFaces.value = sortedFaces.mapIndexed { idx, face ->
-                                    val (rect, _) = if (idx == 0) mappedPrimary else mapFaceToDisplayNorm(face.bounds)
-                                    val rawId = face.id.takeIf { it >= 0 }?.toString() ?: "slot_$idx"
-                                    CameraTrackedTargetBox(
-                                        id = "face_$rawId",
-                                        left = rect.left,
-                                        top = rect.top,
-                                        right = rect.right,
-                                        bottom = rect.bottom,
-                                        label = if (idx == 0) "FACE" else "FACE ${idx + 1}",
-                                        isFace = true,
-                                        confidence = (face.score.coerceIn(0, 100) / 100f).takeIf { it > 0f } ?: 1f
-                                    )
-                                }
+                                _trackedFaces.value = smoothResultList
                             }
-                        } else if (now - lastFaceSeenMs > 750L) {
+                        } else if (now - lastFaceSeenMs > 900L) {
+                            smoothedFaceTracks.clear()
                             liveGlProcessor.updateHardwarePortraitFace(
                                 hasFace = false,
                                 centerX = 0.5f,
@@ -2454,7 +2503,7 @@ class CameraXController(
         val wantMain = clamped >= 0.96f
 
         if (isInitializing) {
-            if (needsSeparatePhysicalShift && req != null &&
+            if (needsSeparatePhysicalShift &&
                 ((wantUltraWide && !activeUsingPhysicalUltraWide) || (wantMain && activeUsingPhysicalUltraWide))
             ) {
                 pendingRebind = { setZoomRatio(requestedLogicalZoom) }
@@ -2463,30 +2512,34 @@ class CameraXController(
         }
 
         if (needsSeparatePhysicalShift) {
-            if (wantUltraWide && !activeUsingPhysicalUltraWide) {
-                activeUsingPhysicalUltraWide = true
-                lastBindSignature = null
-                bindCamera(
-                    lifecycleOwner = req.lifecycleOwner,
-                    previewView = req.previewView,
-                    lensFacing = req.lensFacing,
-                    qualityConfig = req.qualityConfig,
-                    flashMode = req.flashMode,
-                    captureMode = req.captureMode,
-                    nightBoostEnabled = req.nightBoostEnabled,
-                    hasCustomGpuLook = req.hasCustomGpuLook,
-                    zoomRatio = clamped,
-                    enableFrameAnalysis = req.enableFrameAnalysis,
-                    onAnalysisFrame = req.onAnalysisFrame,
-                    onCapabilitiesReady = req.onCapabilitiesReady,
-                    onZoomChanged = req.onZoomChanged,
-                    onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
-                    onReady = req.onReady,
-                    onError = req.onError
-                )
-                return
-            } else if (wantMain && activeUsingPhysicalUltraWide) {
-                activeUsingPhysicalUltraWide = false
+            val shouldEnterUw = wantUltraWide && !activeUsingPhysicalUltraWide
+            val shouldExitUw = wantMain && activeUsingPhysicalUltraWide
+            if (shouldEnterUw || shouldExitUw) {
+                val nowMs = SystemClock.uptimeMillis()
+                val elapsedMs = nowMs - lastPhysicalLensSwitchMs
+                if (lastPhysicalLensSwitchMs > 0L && shouldDelayPhysicalLensSwitch(elapsedMs)) {
+                    pendingPhysicalSwitchRunnable?.let { physicalSwitchHandler.removeCallbacks(it) }
+                    val delayed = Runnable {
+                        pendingPhysicalSwitchRunnable = null
+                        setZoomRatio(requestedLogicalZoom)
+                    }
+                    pendingPhysicalSwitchRunnable = delayed
+                    physicalSwitchHandler.postDelayed(
+                        delayed,
+                        (PHYSICAL_UW_SWITCH_COOLDOWN_MS - elapsedMs).coerceAtLeast(16L)
+                    )
+                    // Keep the currently bound sensor responsive while awaiting cooldown settle
+                    val currentCam = camera
+                    if (currentCam != null) {
+                        val hwTarget = computeHardwareZoomTarget(currentCam, clamped)
+                        runCatching { currentCam.cameraControl.setZoomRatio(hwTarget) }
+                    }
+                    return
+                }
+                pendingPhysicalSwitchRunnable?.let { physicalSwitchHandler.removeCallbacks(it) }
+                pendingPhysicalSwitchRunnable = null
+                lastPhysicalLensSwitchMs = nowMs
+                activeUsingPhysicalUltraWide = shouldEnterUw
                 lastBindSignature = null
                 bindCamera(
                     lifecycleOwner = req.lifecycleOwner,
@@ -2975,6 +3028,8 @@ class CameraXController(
         runCatching { imageAnalysis?.clearAnalyzer() }
         imageAnalysis = null
         pendingRebind = null
+        pendingPhysicalSwitchRunnable?.let { physicalSwitchHandler.removeCallbacks(it) }
+        pendingPhysicalSwitchRunnable = null
         isGlPreviewEffectActive = false
         isVideoCaptureGlEffectActive = false
         autoWidenedForHorizonLock = false
@@ -2990,6 +3045,7 @@ class CameraXController(
         videoCapture = null
         imageCapture = null
         lastBindSignature = null
+        smoothedFaceTracks.clear()
         _trackedFaces.value = emptyList()
     }
 
@@ -2999,6 +3055,66 @@ class CameraXController(
     }
 
     companion object {
+        internal const val PHYSICAL_UW_SWITCH_COOLDOWN_MS = 180L
+
+        internal fun shouldDelayPhysicalLensSwitch(
+            elapsedSinceLastSwitchMs: Long,
+            cooldownMs: Long = PHYSICAL_UW_SWITCH_COOLDOWN_MS
+        ): Boolean = elapsedSinceLastSwitchMs in 0L until cooldownMs
+
+        /**
+         * Adaptive deadzone + velocity-aware temporal smoothing for Camera2 STATISTICS_FACES bounds.
+         * Suppresses sub-1% HAL quantization jitter completely while tracking head motion smoothly.
+         */
+        internal fun smoothFaceBoxBounds(
+            prevLeft: Float,
+            prevTop: Float,
+            prevRight: Float,
+            prevBottom: Float,
+            targetLeft: Float,
+            targetTop: Float,
+            targetRight: Float,
+            targetBottom: Float
+        ): FloatArray {
+            val prevCx = (prevLeft + prevRight) * 0.5f
+            val prevCy = (prevTop + prevBottom) * 0.5f
+            val prevW = (prevRight - prevLeft).coerceAtLeast(0.04f)
+            val prevH = (prevBottom - prevTop).coerceAtLeast(0.04f)
+
+            val targetCx = (targetLeft + targetRight) * 0.5f
+            val targetCy = (targetTop + targetBottom) * 0.5f
+            val targetW = (targetRight - targetLeft).coerceAtLeast(0.04f)
+            val targetH = (targetBottom - targetTop).coerceAtLeast(0.04f)
+
+            val centerMove = kotlin.math.hypot((targetCx - prevCx).toDouble(), (targetCy - prevCy).toDouble()).toFloat()
+            val sizeMove = maxOf(kotlin.math.abs(targetW - prevW), kotlin.math.abs(targetH - prevH))
+
+            val posAlpha = when {
+                centerMove < 0.008f -> 0.03f
+                centerMove < 0.025f -> 0.13f
+                centerMove < 0.08f -> 0.25f
+                else -> 0.40f
+            }
+            val sizeAlpha = when {
+                sizeMove < 0.012f -> 0.02f
+                sizeMove < 0.035f -> 0.11f
+                else -> 0.24f
+            }
+
+            val outCx = prevCx + (targetCx - prevCx) * posAlpha
+            val outCy = prevCy + (targetCy - prevCy) * posAlpha
+            val outW = prevW + (targetW - prevW) * sizeAlpha
+            val outH = prevH + (targetH - prevH) * sizeAlpha
+
+            val halfW = outW * 0.5f
+            val halfH = outH * 0.5f
+            val outL = (outCx - halfW).coerceIn(0.01f, 0.94f)
+            val outT = (outCy - halfH).coerceIn(0.01f, 0.94f)
+            val outR = (outCx + halfW).coerceIn(outL + 0.04f, 0.99f)
+            val outB = (outCy + halfH).coerceIn(outT + 0.04f, 0.99f)
+            return floatArrayOf(outL, outT, outR, outB)
+        }
+
         internal fun selectVendorExtensionMode(
             captureMode: CameraCaptureMode,
             colorMode: CameraColorMode,
@@ -3111,6 +3227,7 @@ class CameraXController(
                 android.media.CamcorderProfile.QUALITY_720P,
                 android.media.CamcorderProfile.QUALITY_480P
             )
+            @Suppress("DEPRECATION")
             val matchesCamcorderProfile = candidateQualities.any { q ->
                 val has = runCatching { android.media.CamcorderProfile.hasProfile(camIdInt, q) }.getOrDefault(false)
                 if (!has) {

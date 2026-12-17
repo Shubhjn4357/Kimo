@@ -427,4 +427,255 @@ class FaceSubjectTrackingAndWideAngleTest {
         composeRule.onNodeWithTag("camera_mode_active_frosted_pill").assertIsDisplayed()
         composeRule.onNodeWithTag("camera_mode_video").assertIsDisplayed()
     }
+
+    @Test
+    fun `shouldDelayPhysicalLensSwitch enforces 180ms cooldown safely`() {
+        assertTrue(com.kimo.feature.camera.data.camera.CameraXController.shouldDelayPhysicalLensSwitch(0L))
+        assertTrue(com.kimo.feature.camera.data.camera.CameraXController.shouldDelayPhysicalLensSwitch(179L))
+        assertFalse(com.kimo.feature.camera.data.camera.CameraXController.shouldDelayPhysicalLensSwitch(180L))
+        assertFalse(com.kimo.feature.camera.data.camera.CameraXController.shouldDelayPhysicalLensSwitch(450L))
+        assertFalse(com.kimo.feature.camera.data.camera.CameraXController.shouldDelayPhysicalLensSwitch(-1L))
+    }
+
+    @Test
+    fun `smoothFaceBoxBounds damps sub-1pct jitter while following real movement`() {
+        val jittered = com.kimo.feature.camera.data.camera.CameraXController.smoothFaceBoxBounds(
+            prevLeft = 0.300f,
+            prevTop = 0.250f,
+            prevRight = 0.600f,
+            prevBottom = 0.550f,
+            targetLeft = 0.304f,
+            targetTop = 0.253f,
+            targetRight = 0.604f,
+            targetBottom = 0.553f
+        )
+        val jitterCenterDelta = kotlin.math.abs(((jittered[0] + jittered[2]) * 0.5f) - 0.450f)
+        assertTrue("Expected micro-jitter < 0.002f delta, got $jitterCenterDelta", jitterCenterDelta < 0.002f)
+
+        val realMove = com.kimo.feature.camera.data.camera.CameraXController.smoothFaceBoxBounds(
+            prevLeft = 0.300f,
+            prevTop = 0.250f,
+            prevRight = 0.600f,
+            prevBottom = 0.550f,
+            targetLeft = 0.450f,
+            targetTop = 0.250f,
+            targetRight = 0.750f,
+            targetBottom = 0.550f
+        )
+        val moveCenterDelta = ((realMove[0] + realMove[2]) * 0.5f) - 0.450f
+        assertTrue("Expected meaningful tracking step > 0.04f, got $moveCenterDelta", moveCenterDelta > 0.04f)
+    }
+
+    @Test
+    fun `liveCameraRenderParams activates GL for pro focus peaking zebra falseColor and cineMist`() {
+        val identity = com.kimo.feature.camera.effects.LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+            activeEffect = com.kimo.feature.camera.domain.model.CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PRO,
+            studioPortraitMode = com.kimo.feature.camera.domain.model.StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0f,
+            greenScreen = com.kimo.feature.camera.domain.model.GreenScreenConfig(),
+            useNeuralPersonCutout = false
+        )
+        assertTrue(identity.isIdentity)
+
+        val peaking = com.kimo.feature.camera.effects.LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+            activeEffect = com.kimo.feature.camera.domain.model.CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PRO,
+            studioPortraitMode = com.kimo.feature.camera.domain.model.StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0f,
+            greenScreen = com.kimo.feature.camera.domain.model.GreenScreenConfig(),
+            useNeuralPersonCutout = false,
+            focusPeakingEnabled = true
+        )
+        assertFalse(peaking.isIdentity)
+
+        val zebra = com.kimo.feature.camera.effects.LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+            activeEffect = com.kimo.feature.camera.domain.model.CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PRO,
+            studioPortraitMode = com.kimo.feature.camera.domain.model.StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0f,
+            greenScreen = com.kimo.feature.camera.domain.model.GreenScreenConfig(),
+            useNeuralPersonCutout = false,
+            zebraThreshold = 0.85f
+        )
+        assertFalse(zebra.isIdentity)
+
+        val falseColor = com.kimo.feature.camera.effects.LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+            activeEffect = com.kimo.feature.camera.domain.model.CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PRO,
+            studioPortraitMode = com.kimo.feature.camera.domain.model.StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0f,
+            greenScreen = com.kimo.feature.camera.domain.model.GreenScreenConfig(),
+            useNeuralPersonCutout = false,
+            falseColorEnabled = true
+        )
+        assertFalse(falseColor.isIdentity)
+
+        val cineMist = com.kimo.feature.camera.effects.LiveCameraRenderParams.fromCameraState(
+            activeGrade = null,
+            activeFilter = com.kimo.feature.camera.domain.model.CameraFilterCatalog.NONE,
+            filterIntensity = 1f,
+            retouch = com.kimo.feature.camera.domain.model.RetouchConfig(),
+            activeEffect = com.kimo.feature.camera.domain.model.CameraEffectSpec(),
+            captureMode = CameraCaptureMode.PRO,
+            studioPortraitMode = com.kimo.feature.camera.domain.model.StudioPortraitMode.NATURAL,
+            studioBlurIntensity = 0f,
+            greenScreen = com.kimo.feature.camera.domain.model.GreenScreenConfig(),
+            useNeuralPersonCutout = false,
+            cineMistIntensity = 0.45f
+        )
+        assertFalse(cineMist.isIdentity)
+    }
+
+    @Test
+    fun `computeBitmapLuminanceHistogramBins normalizes Rec709 luma bins`() {
+        val whitePixels = IntArray(64) { 0xFFFFFFFF.toInt() }
+        val bins = com.kimo.feature.camera.presentation.components.computeBitmapLuminanceHistogramBins(
+            pixels = whitePixels,
+            binCount = 32
+        )
+        assertEquals(32, bins.size)
+        assertEquals(1.0f, bins.last(), 0.001f)
+        assertEquals(0.0f, bins.first(), 0.001f)
+    }
+
+    @Test
+    fun `cameraFaceTrackingOverlay shows EV slider and meters on tap`() {
+        var tappedX = -1f
+        var tappedY = -1f
+        var tappedLock = true
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(300.dp, 500.dp)) {
+                    CameraFaceTrackingOverlay(
+                        targets = listOf(
+                            CameraTrackedTargetBox(
+                                id = "face_0",
+                                left = 0.20f,
+                                top = 0.20f,
+                                right = 0.60f,
+                                bottom = 0.50f,
+                                confidence = 0.98f,
+                                isFace = true
+                            )
+                        ),
+                        exposureIndex = 0,
+                        exposureMin = -12,
+                        exposureMax = 12,
+                        hapticsEnabled = false,
+                        onTapTarget = { nx, ny, lock ->
+                            tappedX = nx
+                            tappedY = ny
+                            tappedLock = lock
+                        }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("camera_subject_exposure_slider").assertIsDisplayed()
+        composeRule.onNodeWithTag("camera_face_tracking_hit_0").assertIsDisplayed().performClick()
+        assertFalse(tappedLock)
+        assertEquals(0.40f, tappedX, 0.02f)
+        assertEquals(0.35f, tappedY, 0.02f)
+    }
+
+    @Test
+    fun `frontCameraScreenFlashOverlay activates only on front lens with active flash`() {
+        var lensFacing by mutableStateOf(com.kimo.feature.camera.domain.model.CameraLensFacing.FRONT)
+        var flashMode by mutableStateOf(CameraFlashMode.ON)
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.size(300.dp, 500.dp)) {
+                    com.kimo.feature.camera.presentation.components.FrontCameraScreenFlashOverlay(
+                        lensFacing = lensFacing,
+                        flashMode = flashMode,
+                        screenFlashActive = false,
+                        shutterFlashNonce = 0
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("camera_front_screen_flash_overlay").assertIsDisplayed()
+
+        flashMode = CameraFlashMode.OFF
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("camera_front_screen_flash_overlay").assertDoesNotExist()
+
+        flashMode = CameraFlashMode.AUTO
+        lensFacing = com.kimo.feature.camera.domain.model.CameraLensFacing.BACK
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("camera_front_screen_flash_overlay").assertDoesNotExist()
+
+        lensFacing = com.kimo.feature.camera.domain.model.CameraLensFacing.FRONT
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("camera_front_screen_flash_overlay").assertIsDisplayed()
+    }
+
+    @Test
+    fun `selecting frames creator tool opens FramesDeck hud mode`() {
+        val framesState = CameraUiState(activeTool = com.kimo.feature.camera.domain.model.CameraTool.FRAMES)
+        val resolvedMode = com.kimo.feature.camera.presentation.state.CameraHudMode.resolve(
+            state = framesState,
+            showNothingLutStrip = false
+        )
+        assertEquals(com.kimo.feature.camera.presentation.state.CameraHudMode.FramesDeck, resolvedMode)
+
+        var invokedFrames = 0
+        composeRule.setContent {
+            MaterialTheme {
+                CameraToolsOptionWindow(
+                    visible = true,
+                    captureMode = CameraCaptureMode.PHOTO,
+                    flashMode = CameraFlashMode.OFF,
+                    quality = CameraQualityConfig(),
+                    timerMode = TimerCountdownMode.OFF,
+                    supportedResolutions = listOf(CameraResolution.FHD_1080P),
+                    supportedFps = listOf(30),
+                    supportsHdr = false,
+                    hapticsEnabled = false,
+                    availableCreatorTools = listOf(com.kimo.feature.camera.domain.model.CameraTool.FRAMES),
+                    onSelectCreatorTool = { tool ->
+                        if (tool == com.kimo.feature.camera.domain.model.CameraTool.FRAMES) invokedFrames++
+                    },
+                    onCycleFlash = {},
+                    onToggleHorizontalLock = {},
+                    onCycleTimer = {},
+                    onCycleResolution = {},
+                    onCycleFps = {},
+                    onToggleGrid = {},
+                    onToggleLevel = {},
+                    onToggleHdr = {},
+                    onToggleAudio = {},
+                    onOpenFullSettings = {},
+                    onDismiss = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("camera_rail_frames").assertIsDisplayed().performClick()
+        assertEquals(1, invokedFrames)
+    }
 }
