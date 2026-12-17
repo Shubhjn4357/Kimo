@@ -1,6 +1,8 @@
 package com.kimo.core.color
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.annotation.OptIn
@@ -13,12 +15,17 @@ import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.RgbMatrix
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.model.ColorWheelOffset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 enum class ColorGradeCategory(val label: String) {
     ALL("All"),
@@ -841,6 +848,280 @@ object ColorGradingEngine {
                 blueGain = blueGain
             )
         }.getOrNull()
+    }
+
+    /**
+     * Copycat Color Grading Engine: decodes an Android Photo Picker reference image at safe preview
+     * scale on IO threads, extracts tonal contrast, black fade, white balance temperature/tint,
+     * saturation/vibrance, radial vignette, and 3-way Shadow/Midtone/Highlight color wheels.
+     */
+    suspend fun extractColorGradeFromImageUri(
+        context: Context,
+        uri: Uri
+    ): Pair<ColorGradeSpec, String>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val resolver = context.contentResolver
+            var displayName = "Copycat Grade"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val rawName = cursor.getString(idx)?.substringBeforeLast(".")?.trim()
+                        if (!rawName.isNullOrBlank()) {
+                            displayName = rawName.take(24)
+                        }
+                    }
+                }
+            }
+
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            val srcW = boundsOpts.outWidth
+            val srcH = boundsOpts.outHeight
+            if (srcW <= 0 || srcH <= 0) return@runCatching null
+
+            var sampleSize = 1
+            while (maxOf(srcW, srcH) / sampleSize > 256) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return@runCatching null
+
+            val targetMax = 160
+            val w = decoded.width.coerceAtLeast(1)
+            val h = decoded.height.coerceAtLeast(1)
+            val scaled = if (maxOf(w, h) > targetMax) {
+                val scale = targetMax.toFloat() / maxOf(w, h).toFloat()
+                Bitmap.createScaledBitmap(
+                    decoded,
+                    (w * scale).toInt().coerceAtLeast(1),
+                    (h * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                decoded
+            }
+            val sw = scaled.width
+            val sh = scaled.height
+            val pixels = IntArray(sw * sh)
+            scaled.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+            if (scaled !== decoded && !scaled.isRecycled) scaled.recycle()
+            if (!decoded.isRecycled) decoded.recycle()
+
+            val grade = analyzeRgbPixelsToGrade(pixels, sw, sh)
+            grade to displayName
+        }.getOrNull()
+    }
+
+    /**
+     * Pure pixel-histogram & 3-zone chromatic statistical analyzer mapping ARGB pixel arrays
+     * into an editable [ColorGradeSpec] tagged as `"copycat"`.
+     */
+    fun analyzeRgbPixelsToGrade(
+        pixels: IntArray,
+        width: Int,
+        height: Int
+    ): ColorGradeSpec {
+        if (pixels.isEmpty() || width <= 0 || height <= 0) {
+            return ColorGradeSpec(enabled = true, presetId = "copycat", intensity = 1f)
+        }
+        val hist = IntArray(64)
+        var validCount = 0
+        var sumR = 0.0
+        var sumG = 0.0
+        var sumB = 0.0
+        var sumLuma = 0.0
+        var sumSat = 0.0
+
+        var shdR = 0.0
+        var shdG = 0.0
+        var shdB = 0.0
+        var shdCount = 0
+
+        var midR = 0.0
+        var midG = 0.0
+        var midB = 0.0
+        var midCount = 0
+
+        var hiR = 0.0
+        var hiG = 0.0
+        var hiB = 0.0
+        var hiCount = 0
+
+        var centerLumaSum = 0.0
+        var centerCount = 0
+        var cornerLumaSum = 0.0
+        var cornerCount = 0
+
+        val wF = width.toFloat().coerceAtLeast(1f)
+        val hF = height.toFloat().coerceAtLeast(1f)
+
+        for (y in 0 until height) {
+            val ny = (y + 0.5f) / hF - 0.5f
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val idx = rowOffset + x
+                if (idx >= pixels.size) break
+                val argb = pixels[idx]
+                val a = (argb ushr 24) and 0xFF
+                if (a < 8) continue
+
+                val r = ((argb ushr 16) and 0xFF) / 255f
+                val g = ((argb ushr 8) and 0xFF) / 255f
+                val b = (argb and 0xFF) / 255f
+
+                val luma = (0.2126f * r + 0.7152f * g + 0.0722f * b).coerceIn(0f, 1f)
+                val maxC = maxOf(r, g, b)
+                val minC = minOf(r, g, b)
+                val sat = if (maxC > 0.001f) (maxC - minC) / maxC else 0f
+
+                val bin = (luma * 63f).toInt().coerceIn(0, 63)
+                hist[bin]++
+                validCount++
+
+                sumR += r
+                sumG += g
+                sumB += b
+                sumLuma += luma
+                sumSat += sat
+
+                when {
+                    luma < 0.30f -> {
+                        shdR += r; shdG += g; shdB += b; shdCount++
+                    }
+                    luma > 0.70f -> {
+                        hiR += r; hiG += g; hiB += b; hiCount++
+                    }
+                    else -> {
+                        midR += r; midG += g; midB += b; midCount++
+                    }
+                }
+
+                val nx = (x + 0.5f) / wF - 0.5f
+                val rad2 = nx * nx + ny * ny
+                if (rad2 < 0.06f) {
+                    centerLumaSum += luma
+                    centerCount++
+                } else if (rad2 > 0.28f) {
+                    cornerLumaSum += luma
+                    cornerCount++
+                }
+            }
+        }
+
+        if (validCount == 0) {
+            return ColorGradeSpec(enabled = true, presetId = "copycat", intensity = 1f)
+        }
+
+        fun percentileLuma(q: Float): Float {
+            val target = (validCount * q).toInt().coerceIn(0, validCount - 1)
+            var acc = 0
+            for (i in 0 until 64) {
+                acc += hist[i]
+                if (acc > target) {
+                    return i / 63f
+                }
+            }
+            return 1f
+        }
+
+        val meanR = (sumR / validCount).toFloat()
+        val meanG = (sumG / validCount).toFloat()
+        val meanB = (sumB / validCount).toFloat()
+        val meanLuma = (sumLuma / validCount).toFloat()
+        val meanSat = (sumSat / validCount).toFloat()
+
+        val p5 = percentileLuma(0.05f)
+        val p25 = percentileLuma(0.25f)
+        val p75 = percentileLuma(0.75f)
+        val p95 = percentileLuma(0.95f)
+        val drSpread = (p95 - p5).coerceIn(0.05f, 1f)
+        val midSpread = (p75 - p25).coerceIn(0.04f, 0.75f)
+
+        val isMonochrome = meanSat < 0.065f
+        val exposure = ((meanLuma - 0.46f) * 0.48f).coerceIn(-0.42f, 0.42f)
+        val contrast = if (isMonochrome) {
+            (((drSpread - 0.68f) * 0.75f) + 0.14f).coerceIn(-0.20f, 0.55f)
+        } else {
+            (((drSpread - 0.72f) * 0.62f) + ((midSpread - 0.30f) * 0.32f)).coerceIn(-0.34f, 0.55f)
+        }
+
+        val fade = if (p5 > 0.055f) ((p5 - 0.05f) * 1.45f).coerceIn(0f, 0.36f) else 0f
+        val blacks = when {
+            p5 < 0.025f && meanLuma < 0.42f -> -((0.03f - p5) * 3.0f).coerceIn(0f, 0.24f)
+            else -> ((p5 - 0.045f) * 0.55f).coerceIn(-0.18f, 0.18f)
+        }
+        val highlights = ((0.88f - p95) * 0.42f).coerceIn(-0.24f, 0.24f)
+
+        val saturation = if (isMonochrome) {
+            -0.94f
+        } else {
+            ((meanSat - 0.30f) * 0.92f).coerceIn(-0.62f, 0.52f)
+        }
+        val vibrance = if (isMonochrome) 0f else ((meanSat - 0.28f) * 0.50f).coerceIn(-0.28f, 0.32f)
+
+        val temperature = if (isMonochrome) {
+            0f
+        } else {
+            ((meanR - meanB) * 0.95f).coerceIn(-0.52f, 0.52f)
+        }
+        val tint = if (isMonochrome) {
+            0f
+        } else {
+            ((((meanR + meanB) * 0.5f) - meanG) * 0.90f).coerceIn(-0.42f, 0.42f)
+        }
+
+        fun zoneColorWheel(sr: Double, sg: Double, sb: Double, cnt: Int, boost: Float): ColorWheelOffset {
+            if (isMonochrome || cnt < 16) return ColorWheelOffset()
+            val zr = (sr / cnt).toFloat()
+            val zg = (sg / cnt).toFloat()
+            val zb = (sb / cnt).toFloat()
+            val zl = (0.2126f * zr + 0.7152f * zg + 0.0722f * zb)
+            val dr = zr - zl
+            val dg = zg - zl
+            val db = zb - zl
+            val chroma = sqrt(dr * dr + dg * dg + db * db)
+            if (chroma < 0.015f) return ColorWheelOffset()
+            val hueRad = atan2(1.7320508f * (zg - zb), 2f * zr - zg - zb)
+            var hueDeg = (hueRad * (180f / PI.toFloat()))
+            if (hueDeg < 0f) hueDeg += 360f
+            val amt = ((chroma - 0.012f) * boost).coerceIn(0f, 0.34f)
+            return ColorWheelOffset(hueDegrees = hueDeg, amount = amt)
+        }
+
+        val centerLuma = if (centerCount > 0) (centerLumaSum / centerCount).toFloat() else meanLuma
+        val cornerLuma = if (cornerCount > 0) (cornerLumaSum / cornerCount).toFloat() else meanLuma
+        val vignette = if (centerLuma - cornerLuma > 0.09f) {
+            ((centerLuma - cornerLuma) * 0.90f).coerceIn(0f, 0.42f)
+        } else {
+            0f
+        }
+
+        return ColorGradeSpec(
+            enabled = true,
+            presetId = "copycat",
+            intensity = 1.0f,
+            exposure = exposure,
+            contrast = contrast,
+            saturation = saturation,
+            vibrance = vibrance,
+            temperature = temperature,
+            tint = tint,
+            highlights = highlights,
+            blacks = blacks,
+            fade = fade,
+            vignette = vignette,
+            shadowsWheel = zoneColorWheel(shdR, shdG, shdB, shdCount, 1.35f),
+            midtonesWheel = zoneColorWheel(midR, midG, midB, midCount, 1.10f),
+            highlightsWheel = zoneColorWheel(hiR, hiG, hiB, hiCount, 1.25f)
+        )
     }
 
     private fun identityColorMatrix(): FloatArray = floatArrayOf(

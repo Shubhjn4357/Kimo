@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -103,11 +104,10 @@ fun CameraFrameChevronPill(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    Surface(
-        shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.56f),
-        border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.24f)),
-        modifier = modifier.testTag("camera_frames_chevron_pill")
+    Box(
+        modifier = modifier
+            .cameraFrostedGlass(shape = CircleShape)
+            .testTag("camera_frames_chevron_pill")
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -317,10 +317,9 @@ fun CameraFramesFullScreenCardPicker(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(44.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        .cameraFrostedGlass(shape = CircleShape)
                         .clickable {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             onDismiss()
@@ -672,53 +671,46 @@ fun CameraFramesFullScreenCardPicker(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onConfirmFrame(CameraFrameStyleId.NONE)
-                    },
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.10f),
-                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.18f)),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .height(48.dp)
+                        .cameraFrostedGlass(shape = CircleShape)
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onConfirmFrame(CameraFrameStyleId.NONE)
+                        }
+                        .padding(horizontal = 18.dp)
                         .testTag("frames_picker_off_button")
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 18.dp)
-                    ) {
-                        Text(
-                            text = "Off",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White.copy(alpha = 0.88f)
-                        )
-                    }
+                    Text(
+                        text = "Off",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White.copy(alpha = 0.90f)
+                    )
                 }
 
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        showCustomizePanel = !showCustomizePanel
-                    },
-                    shape = CircleShape,
-                    color = if (showCustomizePanel) PickerAccentRed.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.10f),
-                    border = BorderStroke(
-                        0.9.dp,
-                        if (showCustomizePanel) PickerAccentRed else Color.White.copy(alpha = 0.18f)
-                    ),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .height(48.dp)
                         .weight(1f)
+                        .cameraFrostedGlass(
+                            shape = CircleShape,
+                            active = showCustomizePanel,
+                            accentColor = if (showCustomizePanel) PickerAccentRed else null
+                        )
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            showCustomizePanel = !showCustomizePanel
+                        }
                         .testTag("camera_frames_customize_toggle")
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (showCustomizePanel) "Hide Customize" else "Customize",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White
-                        )
-                    }
+                    Text(
+                        text = if (showCustomizePanel) "Hide Customize" else "Customize",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White
+                    )
                 }
 
                 Surface(

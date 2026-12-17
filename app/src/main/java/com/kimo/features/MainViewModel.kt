@@ -3759,6 +3759,58 @@ class MainViewModel(
         showStudioNotification("Adjustment Layer added — grade all tracks below", StudioNotificationType.SUCCESS)
     }
 
+    fun applyCopycatColorGradeAsAdjustmentLayer(
+        grade: com.kimo.core.model.ColorGradeSpec,
+        label: String = "Copycat Grade"
+    ) {
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
+        val fullDurationUs = maxOf(
+            current.durationUs,
+            TimelineEngine.computeProjectDurationUs(current),
+            5_000_000L
+        )
+        val (withAdj, ids) = TimelineEngine.addAdjustmentLayerClip(
+            project = current,
+            playheadUs = 0L,
+            durationUs = fullDurationUs
+        )
+        val (trackId, clipId) = ids
+        val resolvedGrade = grade.copy(
+            enabled = true,
+            presetId = "copycat",
+            intensity = grade.intensity.coerceIn(0f, 1f)
+        )
+        val cleanLabel = label.trim().ifBlank { "Copycat Grade" }
+        val updatedWithGrade = withAdj.copy(
+            tracks = withAdj.tracks.map { track ->
+                if (track.id == trackId) {
+                    track.copy(
+                        visible = true,
+                        clips = track.clips.map { clip ->
+                            if (clip.id == clipId) {
+                                clip.copy(
+                                    label = cleanLabel,
+                                    colorGrade = resolvedGrade
+                                )
+                            } else clip
+                        }
+                    )
+                } else track
+            },
+            updatedAt = System.currentTimeMillis()
+        )
+        commitScopedMutation(
+            rootBefore = rootBefore,
+            updatedScoped = updatedWithGrade,
+            undoLabel = "Copycat Grade",
+            immediateSave = true
+        )
+        _selectedTrackId.value = trackId
+        _selectedClipId.value = clipId
+        showStudioNotification("Copycat grade applied on top adjustment layer", StudioNotificationType.SUCCESS)
+    }
+
     fun slipSelectedClipSourceWindow(deltaUs: Long) {
         val rootBefore = currentRootProject() ?: return
         val current = currentScopedProject() ?: return

@@ -512,29 +512,26 @@ fun NothingLutBottomDock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Left: Dismiss (×)
-        Surface(
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onDismiss()
-            },
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.20f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
+                .cameraFrostedGlass(shape = CircleShape)
+                .clickable {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onDismiss()
+                }
                 .testTag("camera_filter_dismiss")
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = AppIcons.Close,
-                    contentDescription = "Close 3D LUT selector",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(21.dp)
-                        .graphicsLayer { rotationZ = uiRot }
-                )
-            }
+            Icon(
+                imageVector = AppIcons.Close,
+                contentDescription = "Close 3D LUT selector",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer { rotationZ = uiRot }
+            )
         }
 
         // Center: Sleek Nothing Red LUT Strength Scrubber
@@ -642,31 +639,28 @@ fun NothingLutBottomDock(
         }
 
         // Right: Reset (↺)
-        Surface(
-            onClick = {
-                localIntensity = 1f
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                KimoHaptics.performConfirm(view, hapticsEnabled)
-                onReset()
-            },
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.20f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
+                .cameraFrostedGlass(shape = CircleShape)
+                .clickable {
+                    localIntensity = 1f
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    KimoHaptics.performConfirm(view, hapticsEnabled)
+                    onReset()
+                }
                 .testTag("camera_filter_reset")
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = AppIcons.Reset,
-                    contentDescription = "Reset 3D LUT",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(21.dp)
-                        .graphicsLayer { rotationZ = uiRot }
-                )
-            }
+            Icon(
+                imageVector = AppIcons.Reset,
+                contentDescription = "Reset 3D LUT",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer { rotationZ = uiRot }
+            )
         }
     }
 }

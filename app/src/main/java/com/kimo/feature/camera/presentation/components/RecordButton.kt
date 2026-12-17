@@ -50,7 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -62,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.core.ui.icons.CameraIcons
@@ -159,10 +162,14 @@ fun RecordButtonBar(
                 .align(Alignment.Center)
                 .offset(x = (-78).dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = if (dragLockPreview) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.24f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = if (dragLockPreview) 0.9f else 0.42f))
+            Box(
+                modifier = Modifier
+                    .cameraFrostedGlass(
+                        shape = CircleShape,
+                        active = dragLockPreview,
+                        accentColor = Color.White
+                    )
+                    .padding(horizontal = 9.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = if (dragLockPreview) "LOCKED" else "‹ LOCK",
@@ -171,8 +178,7 @@ fun RecordButtonBar(
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    color = Color.White
                 )
             }
         }
@@ -442,11 +448,14 @@ fun RecordButtonBar(
                 modifier = Modifier.align(Alignment.CenterEnd)
             ) {
                 if (isActiveCapture && state.isHandsFreeLocked) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.20f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
-                        modifier = Modifier.testTag("camera_hands_free_lock_badge")
+                    Box(
+                        modifier = Modifier
+                            .cameraFrostedGlass(
+                                shape = CircleShape,
+                                active = true,
+                                accentColor = Color.White
+                            )
+                            .testTag("camera_hands_free_lock_badge")
                     ) {
                         Text(
                             text = "LOCKED",
@@ -503,17 +512,6 @@ fun FrostedCameraCircleIcon(
         label = "frosted_camera_icon_corner"
     )
 
-    val bgColor = when {
-        !enabled -> Color.Black.copy(alpha = 0.08f)
-        active -> Color.White.copy(alpha = 0.20f)
-        else -> Color.Black.copy(alpha = 0.18f)
-    }
-    val borderColor = when {
-        !enabled -> Color.White.copy(alpha = 0.14f)
-        active -> Color.White.copy(alpha = 0.85f)
-        else -> Color.White.copy(alpha = 0.30f)
-    }
-
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -523,9 +521,13 @@ fun FrostedCameraCircleIcon(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .clip(RoundedCornerShape(cornerDp))
-            .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(cornerDp))
+            .cameraFrostedGlass(
+                shape = RoundedCornerShape(cornerDp),
+                active = active,
+                accentColor = if (active) Color.White else null,
+                enabled = enabled,
+                borderWidth = 0.95.dp
+            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -549,4 +551,70 @@ fun FrostedCameraCircleIcon(
                 }
         )
     }
+}
+
+/**
+ * Shared multi-stop vertical frosted glass fill + specular rim modifier for camera HUD controls.
+ */
+fun Modifier.cameraFrostedGlass(
+    shape: Shape = CircleShape,
+    active: Boolean = false,
+    accentColor: Color? = null,
+    enabled: Boolean = true,
+    borderWidth: Dp = 0.9.dp
+): Modifier {
+    val baseAlpha = when {
+        !enabled -> 0.12f
+        active -> 0.28f
+        else -> 0.22f
+    }
+    val topSheenAlpha = when {
+        !enabled -> 0.08f
+        active -> 0.30f
+        else -> 0.22f
+    }
+    val midSheenAlpha = when {
+        !enabled -> 0.03f
+        active -> 0.14f
+        else -> 0.09f
+    }
+    val botSheenAlpha = when {
+        !enabled -> 0.05f
+        active -> 0.20f
+        else -> 0.14f
+    }
+    val fillBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color.White.copy(alpha = topSheenAlpha),
+            Color.White.copy(alpha = midSheenAlpha),
+            Color.White.copy(alpha = botSheenAlpha)
+        )
+    )
+    val rimBrush = if (active && accentColor != null) {
+        Brush.verticalGradient(
+            colors = listOf(
+                accentColor.copy(alpha = 0.94f),
+                Color.White.copy(alpha = 0.38f)
+            )
+        )
+    } else if (active) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.88f),
+                Color.White.copy(alpha = 0.32f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = if (enabled) 0.52f else 0.18f),
+                Color.White.copy(alpha = if (enabled) 0.16f else 0.08f)
+            )
+        )
+    }
+    return this
+        .clip(shape)
+        .background(Color.Black.copy(alpha = baseAlpha), shape)
+        .background(fillBrush, shape)
+        .border(borderWidth, rimBrush, shape)
 }

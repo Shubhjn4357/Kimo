@@ -211,6 +211,7 @@ data class StudioTimelineActions(
     val onResetClipEffects: () -> Unit = {},
     val onUpdateColorGrade: (ColorGradeSpec) -> Unit = {},
     val onApplyColorGradeToAllClips: (ColorGradeSpec) -> Unit = {},
+    val onApplyCopycatColorGrade: (ColorGradeSpec, String) -> Unit = { _, _ -> },
     val onResetColorGrade: () -> Unit = {},
     val onSaveCustomColorPreset: (String, ColorGradeSpec) -> Unit = { _, _ -> },
     val onImportCubeLut: (Uri) -> Unit = {},

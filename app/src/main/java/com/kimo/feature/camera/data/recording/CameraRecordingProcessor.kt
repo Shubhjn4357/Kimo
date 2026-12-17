@@ -26,6 +26,9 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.common.C
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.transformer.Transformer
+import com.kimo.core.audio.DeepFilterAudioProcessor
+import com.kimo.core.audio.KimoSpeechAudioProcessor
+import com.kimo.core.audio.StudioAudioCleanupChainFactory
 import com.kimo.core.filesystem.AppPrivateStorageLayout
 import com.kimo.core.media.NativeGallerySaver
 import com.kimo.core.model.AspectRatioPreset
@@ -41,6 +44,7 @@ import com.kimo.core.model.NoiseCleanPreset
 import com.kimo.core.model.TextOverlayMotion
 import com.kimo.core.model.TextOverlayStyleSpec
 import com.kimo.core.model.TrackType
+import com.kimo.core.model.VoiceCharacterPreset
 import com.kimo.core.storage.ProjectRepository
 import com.kimo.feature.camera.domain.model.CameraCaptureMode
 import com.kimo.feature.camera.domain.model.CameraAudioMixMode
@@ -50,6 +54,7 @@ import com.kimo.feature.camera.domain.model.CameraFilterCatalog
 import com.kimo.feature.camera.domain.model.CameraFilterPreset
 import com.kimo.feature.camera.domain.model.CameraFrameCustomization
 import com.kimo.feature.camera.domain.model.CameraLensFacing
+import com.kimo.feature.camera.domain.model.CameraMicSource
 import com.kimo.feature.camera.domain.model.CameraMusicConfig
 import com.kimo.feature.camera.domain.model.CameraQualityConfig
 import com.kimo.feature.camera.domain.model.CameraResolution
@@ -139,8 +144,9 @@ class CameraRecordingProcessor(
         val hasMusicFile = music.enabled && !music.localPath.isNullOrBlank() && File(music.localPath).exists()
         val needsAudioMix = hasMusicFile && !music.preserveSeparateAudioTrack
         val needsAudioMute = music.enabled && music.mixMode == CameraAudioMixMode.MUSIC_ONLY
+        val needsVoiceIsolation = shouldBakeVoiceIsolation(quality, music)
 
-        val finalFile = if (needsVideoTransform || needsAudioMix || needsAudioMute || needsDualAudioMix) {
+        val finalFile = if (needsVideoTransform || needsAudioMix || needsAudioMute || needsDualAudioMix || needsVoiceIsolation) {
             val processedFile = File(recordingsDirectory(), "take_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.mp4")
             val success = runMedia3Bake(
                 inputVideo = rawFile,
@@ -680,6 +686,28 @@ class CameraRecordingProcessor(
             audioProcessors += DualCameraAudioMixProcessor(multiPanelState.audioMixBalance)
         }
         val removeVideoAudio = music.enabled && music.mixMode == CameraAudioMixMode.MUSIC_ONLY
+        if (!removeVideoAudio && shouldBakeVoiceIsolation(quality, music)) {
+            val isolationSpec = voiceIsolationAudioSpec()
+            val deepFilter = DeepFilterAudioProcessor(
+                context = context.applicationContext,
+                initialAttenuationLimitDb = DeepFilterAudioProcessor.attenuationDbFromSpec(isolationSpec),
+                initialEnabled = true,
+                initialDeReverbStrength = isolationSpec.deReverbStrength,
+                initialDeClickSmoothEnabled = isolationSpec.deClickSmoothEnabled
+            )
+            val speechDsp = KimoSpeechAudioProcessor(
+                spec = isolationSpec,
+                duckingGain = 1.0f,
+                bypassNoiseClean = false,
+                alwaysActivateFormat = true
+            )
+            audioProcessors += StudioAudioCleanupChainFactory.buildAudioCleanupChain(
+                deepFilterProcessor = deepFilter,
+                downstreamProcessors = listOf(speechDsp),
+                speed = 1.0f,
+                pitch = 1.0f
+            )
+        }
         val mainEditedBuilder = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(inputVideo)))
             .setRemoveAudio(removeVideoAudio)
             .setEffects(Effects(audioProcessors, videoEffects))
@@ -981,6 +1009,32 @@ class CameraRecordingProcessor(
         )
         projectRepository.saveProject(updated)
         updated
+    }
+
+    companion object {
+        fun shouldBakeVoiceIsolation(
+            quality: CameraQualityConfig,
+            music: CameraMusicConfig
+        ): Boolean {
+            if (music.enabled && music.mixMode == CameraAudioMixMode.MUSIC_ONLY) return false
+            return quality.voiceIsolationEnabled || quality.micSource == CameraMicSource.VOICE_ISOLATION
+        }
+
+        fun voiceIsolationAudioSpec(): AudioEnhancementSpec {
+            return AudioEnhancementSpec(
+                noiseCleanEnabled = true,
+                preset = com.kimo.core.model.NoiseCleanPreset.MAX_CROWD_CUT,
+                suppressionStrength = 0.94f,
+                voiceIsolationLevel = 0.94f,
+                voiceClarityBoost = 0.72f,
+                loudnessTargetLufs = -14f,
+                voiceProfile = com.kimo.core.model.VoiceCharacterPreset.WARM_PODCAST,
+                deepFilterEnabled = true,
+                deReverbStrength = 0.72f,
+                deClickSmoothEnabled = true,
+                normalizeEnabled = true
+            )
+        }
     }
 }
 

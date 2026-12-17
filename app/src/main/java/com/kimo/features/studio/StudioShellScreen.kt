@@ -929,6 +929,7 @@ private fun BoxScope.StudioFloatingToolHost(
             onAutoCutSilenceGaps = timelineActions.onAutoCutSilenceGaps,
             onUpdateColorGrade = timelineActions.onUpdateColorGrade,
             onApplyColorGradeToAllClips = timelineActions.onApplyColorGradeToAllClips,
+            onApplyCopycatColorGrade = timelineActions.onApplyCopycatColorGrade,
             onResetColorGrade = timelineActions.onResetColorGrade,
             onSaveCustomColorPreset = timelineActions.onSaveCustomColorPreset,
             onImportCubeLut = timelineActions.onImportCubeLut,

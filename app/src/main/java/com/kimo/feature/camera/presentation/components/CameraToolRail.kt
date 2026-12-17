@@ -214,9 +214,7 @@ fun CameraToolRail(
                             }
                         )
                     }
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.18f))
-                    .border(1.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(14.dp))
+                    .cameraFrostedGlass(shape = RoundedCornerShape(14.dp))
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onSetExpanded(true)
@@ -246,17 +244,9 @@ private fun CameraRailIconTile(
     testTag: String,
     onClick: () -> Unit
 ) {
-    val tileTint by animateColorAsState(
-        targetValue = if (selected) Color.White.copy(alpha = 0.20f) else Color.Black.copy(alpha = 0.18f),
-        label = "rail_tile_bg"
-    )
     val contentTint by animateColorAsState(
         targetValue = Color.White,
         label = "rail_tile_tint"
-    )
-    val borderTint by animateColorAsState(
-        targetValue = if (selected) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.30f),
-        label = "rail_tile_border"
     )
 
     Box(
@@ -264,12 +254,10 @@ private fun CameraRailIconTile(
         modifier = Modifier
             .minimumInteractiveComponentSize()
             .size(40.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(tileTint)
-            .border(
-                width = 1.dp,
-                color = borderTint,
-                shape = RoundedCornerShape(12.dp)
+            .cameraFrostedGlass(
+                shape = RoundedCornerShape(12.dp),
+                active = selected,
+                accentColor = if (selected) Color.White else null
             )
             .clickable(onClick = onClick)
             .semantics { contentDescription = contentLabel }

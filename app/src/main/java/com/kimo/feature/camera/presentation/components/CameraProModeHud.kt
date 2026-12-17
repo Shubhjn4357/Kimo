@@ -1357,10 +1357,12 @@ private fun ProCompactAssistChip(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .testTag(testTag)
+            .minimumInteractiveComponentSize()
             .height(28.dp)
-            .clip(CircleShape)
-            .background(
-                if (active) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f)
+            .cameraFrostedGlass(
+                shape = CircleShape,
+                active = active,
+                accentColor = if (active) accent else null
             )
             .combinedClickable(
                 onClick = onClick,

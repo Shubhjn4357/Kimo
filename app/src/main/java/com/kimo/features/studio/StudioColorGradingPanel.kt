@@ -5,6 +5,7 @@ import com.kimo.core.ui.icons.MediaIcons
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -35,19 +36,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.kimo.core.color.ColorGradeCategory
 import com.kimo.core.color.ColorGradingEngine
 import com.kimo.core.model.ColorGradeSpec
@@ -97,6 +102,7 @@ fun StudioColorGradingPanel(
     onSaveCustomPreset: (String, ColorGradeSpec) -> Unit,
     onImportCubeLut: (Uri) -> Unit,
     onApplyToAllClips: ((ColorGradeSpec) -> Unit)? = null,
+    onApplyCopycatGrade: ((ColorGradeSpec, String) -> Unit)? = null,
     showFloatingScopes: Boolean = false,
     onToggleFloatingScopes: ((Boolean) -> Unit)? = null,
     selectedHslBand: HslColorBand = HslColorBand.RED,
@@ -111,6 +117,8 @@ fun StudioColorGradingPanel(
     modifier: Modifier = Modifier,
     previewModel: Any? = null
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var activeTab by rememberSaveable { mutableStateOf(ColorStudioTab.ESSENTIALS) }
     var proGradeUnlocked by rememberSaveable(simpleStudioMode) { mutableStateOf(!simpleStudioMode) }
     var showMoreBasicSliders by rememberSaveable { mutableStateOf(false) }
@@ -119,6 +127,15 @@ fun StudioColorGradingPanel(
     var showCategoryChips by rememberSaveable { mutableStateOf(false) }
     var selectedAdjustId by rememberSaveable { mutableStateOf("contrast") }
     var presetIntensity by rememberSaveable(colorGrade.presetId) { mutableFloatStateOf(colorGrade.intensity) }
+    var copycatBaseGrade by remember { mutableStateOf<ColorGradeSpec?>(null) }
+    var isAnalyzingCopycat by remember { mutableStateOf(false) }
+    LaunchedEffect(colorGrade.presetId) {
+        if (colorGrade.presetId == "copycat" && copycatBaseGrade == null) {
+            copycatBaseGrade = colorGrade
+        } else if (colorGrade.presetId != "copycat") {
+            copycatBaseGrade = null
+        }
+    }
     val effectiveTab = if (simpleStudioMode && !proGradeUnlocked) ColorStudioTab.ESSENTIALS else activeTab
     var showSaveDialog by remember { mutableStateOf(false) }
     var presetNameInput by rememberSaveable { mutableStateOf("") }
@@ -132,6 +149,29 @@ fun StudioColorGradingPanel(
     ) { uri ->
         if (uri != null) {
             onImportCubeLut(uri)
+        }
+    }
+
+    val copycatImageLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            isAnalyzingCopycat = true
+            scope.launch {
+                val extracted = ColorGradingEngine.extractColorGradeFromImageUri(context, uri)
+                isAnalyzingCopycat = false
+                if (extracted != null) {
+                    val (grade, sourceLabel) = extracted
+                    copycatBaseGrade = grade
+                    presetIntensity = 1.0f
+                    if (onApplyCopycatGrade != null) {
+                        onApplyCopycatGrade(grade, "Copycat · $sourceLabel")
+                    } else {
+                        onBeginEdit()
+                        onUpdateColorGrade(grade)
+                    }
+                }
+            }
         }
     }
 
@@ -180,14 +220,18 @@ fun StudioColorGradingPanel(
         else ColorGradingEngine.builtInPresets.firstOrNull { it.id == colorGrade.presetId }?.name
             ?: customPresets.firstOrNull { it.id == colorGrade.presetId }?.name
             ?: savedCameraLooks.firstOrNull { it.id == colorGrade.presetId }?.name
-            ?: if (colorGrade.presetId == "log_rec709") "Log→709" else "Custom"
+            ?: when (colorGrade.presetId) {
+                "log_rec709" -> "Log→709"
+                "copycat" -> "Copycat Layer"
+                else -> "Custom"
+            }
     }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Clean Header: Active Look + Single Compare Before/After Toggle
+        // Clean Header: Active Look + Copycat Image Grade + Single Compare Before/After Toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -208,14 +252,35 @@ fun StudioColorGradingPanel(
                 )
             }
 
-            EditsCustomActionPill(
-                text = if (compareBefore) "Original" else "Compare",
-                leadingIcon = EditorIcons.Compare,
-                selected = compareBefore,
-                onClick = { onCompareBeforeChange(!compareBefore) },
-                hapticsEnabled = hapticsEnabled,
-                testTag = "color_before_after_button"
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                EditsCustomActionPill(
+                    text = if (isAnalyzingCopycat) "Matching…" else "Copycat",
+                    leadingIcon = MediaIcons.Image,
+                    selected = colorGrade.enabled && colorGrade.presetId == "copycat",
+                    onClick = {
+                        if (!isAnalyzingCopycat) {
+                            copycatImageLauncher.launch(
+                                androidx.activity.result.PickVisualMediaRequest(
+                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                )
+                            )
+                        }
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "color_copycat_button"
+                )
+                EditsCustomActionPill(
+                    text = if (compareBefore) "Original" else "Compare",
+                    leadingIcon = EditorIcons.Compare,
+                    selected = compareBefore,
+                    onClick = { onCompareBeforeChange(!compareBefore) },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "color_before_after_button"
+                )
+            }
         }
 
         if (!simpleStudioMode || proGradeUnlocked) {
@@ -357,22 +422,29 @@ fun StudioColorGradingPanel(
                 )
 
                 val activeItem = proItems.firstOrNull { it.id == activeSelectedId && !it.isNone }
-                if (activeItem != null) {
+                val isCopycatActive = colorGrade.enabled && colorGrade.presetId == "copycat"
+                if (activeItem != null || isCopycatActive) {
+                    val sliderLabel = activeItem?.name ?: "Copycat"
+                    val sliderTint = activeItem?.tintColor ?: MaterialTheme.colorScheme.primary
                     com.kimo.design.components.KimoPrecisionRulerSlider(
-                        label = activeItem.name,
+                        label = sliderLabel,
                         valueText = "${(presetIntensity * 100f).roundToInt()}",
                         value = presetIntensity,
                         valueRange = 0f..1f,
                         bipolar = false,
-                        accentFillColor = activeItem.tintColor,
+                        accentFillColor = sliderTint,
                         hapticsEnabled = hapticsEnabled,
                         onBeginEdit = onBeginEdit,
                         onValueChange = { next ->
                             presetIntensity = next
-                            val activePreset = ColorGradingEngine.builtInPresets
-                                .firstOrNull { it.id == colorGrade.presetId }?.grade
-                                ?: customPresets.firstOrNull { it.id == colorGrade.presetId }?.grade
-                                ?: savedCameraLooks.firstOrNull { it.id == colorGrade.presetId }?.grade
+                            val activePreset = if (isCopycatActive) {
+                                copycatBaseGrade ?: colorGrade
+                            } else {
+                                ColorGradingEngine.builtInPresets
+                                    .firstOrNull { it.id == colorGrade.presetId }?.grade
+                                    ?: customPresets.firstOrNull { it.id == colorGrade.presetId }?.grade
+                                    ?: savedCameraLooks.firstOrNull { it.id == colorGrade.presetId }?.grade
+                            }
                             if (activePreset != null) {
                                 onUpdateColorGrade(
                                     ColorGradingEngine.interpolateWithIntensity(

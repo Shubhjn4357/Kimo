@@ -214,6 +214,7 @@ private fun buildStudioTimelineActions(viewModel: MainViewModel): StudioTimeline
         onResetClipEffects = viewModel::resetSelectedClipEffects,
         onUpdateColorGrade = viewModel::updateSelectedClipColorGrade,
         onApplyColorGradeToAllClips = viewModel::applyColorGradeToAllClips,
+        onApplyCopycatColorGrade = viewModel::applyCopycatColorGradeAsAdjustmentLayer,
         onResetColorGrade = viewModel::resetSelectedClipColorGrade,
         onSaveCustomColorPreset = viewModel::saveCustomColorPreset,
         onImportCubeLut = viewModel::importCubeLutToSelectedClip,

@@ -328,12 +328,10 @@ fun CameraTopBar(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = if (flashActive) 0.34f else 0.20f))
-                                    .border(
-                                        1.dp,
-                                        if (flashActive) KimoPalette.FocusGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.22f),
-                                        CircleShape
+                                    .cameraFrostedGlass(
+                                        shape = CircleShape,
+                                        active = flashActive,
+                                        accentColor = if (flashActive) KimoPalette.FocusGold else null
                                     )
                                     .clickable(onClick = onCycleFlash)
                                     .padding(8.dp)
@@ -346,7 +344,7 @@ fun CameraTopBar(
                                         CameraFlashMode.OFF -> CameraIcons.FlashOff
                                     },
                                     contentDescription = "Flash ${state.flashMode.label}",
-                                    tint = if (flashActive) KimoPalette.FocusGold else Color.White.copy(alpha = 0.84f),
+                                    tint = if (flashActive) KimoPalette.FocusGold else Color.White.copy(alpha = 0.88f),
                                     modifier = Modifier
                                         .size(17.dp)
                                         .graphicsLayer { rotationZ = uiRot }
@@ -360,12 +358,10 @@ fun CameraTopBar(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = if (hdrOn) 0.34f else 0.20f))
-                                    .border(
-                                        1.dp,
-                                        if (hdrOn) KimoPalette.FocusGold.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.22f),
-                                        CircleShape
+                                    .cameraFrostedGlass(
+                                        shape = CircleShape,
+                                        active = hdrOn,
+                                        accentColor = if (hdrOn) KimoPalette.FocusGold else null
                                     )
                                     .clickable(onClick = onToggleHdr)
                                     .padding(horizontal = 9.dp, vertical = 6.dp)
@@ -380,7 +376,7 @@ fun CameraTopBar(
                                         letterSpacing = 0.7.sp,
                                         shadow = legibleShadow
                                     ),
-                                    color = if (hdrOn) KimoPalette.FocusGold else Color.White.copy(alpha = 0.66f),
+                                    color = if (hdrOn) KimoPalette.FocusGold else Color.White.copy(alpha = 0.74f),
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -404,9 +400,7 @@ fun CameraTopBar(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.22f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                                    .cameraFrostedGlass(shape = CircleShape)
                                     .clickable(onClick = onCycleQuality)
                                     .padding(horizontal = 9.dp, vertical = 6.dp)
                                     .testTag("camera_header_quality_button")
@@ -439,9 +433,11 @@ fun CameraTopBar(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(KimoPalette.HardwareRed.copy(alpha = 0.22f))
-                                    .border(1.dp, KimoPalette.HardwareRed.copy(alpha = 0.65f), CircleShape)
+                                    .cameraFrostedGlass(
+                                        shape = CircleShape,
+                                        active = true,
+                                        accentColor = KimoPalette.HardwareRed
+                                    )
                                     .padding(horizontal = 8.dp, vertical = 5.dp)
                                     .testTag("camera_low_storage_badge")
                             ) {
@@ -470,9 +466,11 @@ fun CameraTopBar(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.22f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.80f), CircleShape)
+                                    .cameraFrostedGlass(
+                                        shape = CircleShape,
+                                        active = true,
+                                        accentColor = Color.White
+                                    )
                                     .clickable(onClick = onOpenClipReview)
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                                     .testTag("camera_review_clips_button")

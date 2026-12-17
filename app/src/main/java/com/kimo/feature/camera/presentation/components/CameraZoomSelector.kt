@@ -351,7 +351,7 @@ fun CameraZoomSelector(
                 )
             }
 
-            val pillWidthDp = (stops.size * 50 + 44).coerceIn(168, 320).dp
+            val pillWidthDp = (stops.size * 40 + 28).coerceIn(136, 268).dp
             val frostedFillBrush = remember {
                 Brush.verticalGradient(
                     colors = listOf(
@@ -413,7 +413,7 @@ fun CameraZoomSelector(
                     else -> 13.5f
                 }
                 val midIdx = (stops.size - 1) / 2f
-                val totalSweepDeg = ((stops.size - 1).coerceAtLeast(1) * stepDeg) + 22f
+                val totalSweepDeg = ((stops.size - 1).coerceAtLeast(1) * stepDeg) + 12.5f
                 val startAngleDeg = 270f - totalSweepDeg / 2f
 
                 // Frosted curved crescent pill track + curved number-line micro-ticks
@@ -490,7 +490,7 @@ fun CameraZoomSelector(
                     val innerTickR = arcRadiusPx + 11.dp.toPx()
                     for (t in 0..tickCount) {
                         val frac = t.toFloat() / tickCount.coerceAtLeast(1).toFloat()
-                        val aDeg = (startAngleDeg + 11f) + frac * (totalSweepDeg - 22f)
+                        val aDeg = (startAngleDeg + 6.25f) + frac * (totalSweepDeg - 12.5f)
                         val aRad = aDeg * (PI / 180.0)
                         val isMajor = t % 4 == 0
                         val tx = centerX + (cos(aRad) * innerTickR).toFloat()

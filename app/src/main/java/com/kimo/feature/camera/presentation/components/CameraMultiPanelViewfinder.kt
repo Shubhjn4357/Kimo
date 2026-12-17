@@ -1257,10 +1257,9 @@ fun CameraMultiPanelHudBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(Color.Black.copy(alpha = 0.50f))
-                    .border(0.9.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(17.dp))
+                    .minimumInteractiveComponentSize()
+                    .height(36.dp)
+                    .cameraFrostedGlass(shape = RoundedCornerShape(18.dp))
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onSwapDualLenses()
@@ -1289,10 +1288,9 @@ fun CameraMultiPanelHudBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(Color.Black.copy(alpha = 0.50f))
-                    .border(0.9.dp, Color.White.copy(alpha = 0.30f), RoundedCornerShape(17.dp))
+                    .minimumInteractiveComponentSize()
+                    .height(36.dp)
+                    .cameraFrostedGlass(shape = RoundedCornerShape(18.dp))
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onPickMediaForActiveSlot()
@@ -1318,44 +1316,42 @@ fun CameraMultiPanelHudBar(
             }
 
             if (hasFrozenSlots) {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onClearFrozenSlots()
-                    },
-                    shape = RoundedCornerShape(17.dp),
-                    color = Color(0xFFEF4444).copy(alpha = 0.38f),
-                    border = BorderStroke(0.9.dp, Color(0xFFEF4444)),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .height(34.dp)
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
+                        .cameraFrostedGlass(
+                            shape = RoundedCornerShape(18.dp),
+                            active = true,
+                            accentColor = Color(0xFFEF4444)
+                        )
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onClearFrozenSlots()
+                        }
+                        .padding(horizontal = 10.dp)
                         .testTag("dual_panel_clear_frozen_btn")
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp)
-                    ) {
-                        Text(
-                            text = "LIVE",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color.White
-                        )
-                    }
+                    Text(
+                        text = "LIVE",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = Color.White
+                    )
                 }
             }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(if (showAdvancedLayouts) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.50f))
-                    .border(
-                        0.9.dp,
-                        if (showAdvancedLayouts) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.28f),
-                        RoundedCornerShape(17.dp)
+                    .minimumInteractiveComponentSize()
+                    .height(36.dp)
+                    .cameraFrostedGlass(
+                        shape = RoundedCornerShape(18.dp),
+                        active = showAdvancedLayouts
                     )
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -1390,12 +1386,10 @@ fun CameraMultiPanelHudBar(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .height(38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(if (isSelected) KimoPalette.FocusGold else Color.Black.copy(alpha = 0.46f))
-                        .border(
-                            width = 0.9.dp,
-                            color = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.28f),
-                            shape = RoundedCornerShape(19.dp)
+                        .cameraFrostedGlass(
+                            shape = RoundedCornerShape(19.dp),
+                            active = isSelected,
+                            accentColor = if (isSelected) KimoPalette.FocusGold else null
                         )
                         .clickable {
                             KimoHaptics.performSegmentSelect(view, hapticsEnabled)
@@ -1406,7 +1400,7 @@ fun CameraMultiPanelHudBar(
                 ) {
                     MultiPanelMiniDiagram(
                         style = style,
-                        tint = if (isSelected) Color.Black else Color.White.copy(alpha = 0.90f),
+                        tint = if (isSelected) KimoPalette.FocusGold else Color.White.copy(alpha = 0.90f),
                         modifier = Modifier.size(width = 18.dp, height = 16.dp)
                     )
                     Text(
@@ -1415,7 +1409,7 @@ fun CameraMultiPanelHudBar(
                             fontSize = 10.5.sp,
                             fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold
                         ),
-                        color = if (isSelected) Color.Black else Color.White,
+                        color = if (isSelected) KimoPalette.FocusGold else Color.White,
                         maxLines = 1,
                         softWrap = false
                     )

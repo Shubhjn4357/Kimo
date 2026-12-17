@@ -481,29 +481,26 @@ fun CameraRetouchBottomDock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Left: Circular Dismiss (×) button
-        Surface(
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onDismiss()
-            },
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.20f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
+                .cameraFrostedGlass(shape = CircleShape)
+                .clickable {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onDismiss()
+                }
                 .testTag("camera_retouch_dismiss")
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = AppIcons.Close,
-                    contentDescription = "Close retouch controls",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(21.dp)
-                        .graphicsLayer { rotationZ = uiRot }
-                )
-            }
+            Icon(
+                imageVector = AppIcons.Close,
+                contentDescription = "Close retouch controls",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer { rotationZ = uiRot }
+            )
         }
 
         // Center: Sleek crimson-accented tactile tick-scrubber with magnetic center snap
@@ -647,31 +644,28 @@ fun CameraRetouchBottomDock(
         }
 
         // Right: Circular Reset (↺) button
-        Surface(
-            onClick = {
-                localNorm = if (activeParam.bipolar) 0.5f else 0f
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                KimoHaptics.performConfirm(view, hapticsEnabled)
-                onReset()
-            },
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.20f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
+                .cameraFrostedGlass(shape = CircleShape)
+                .clickable {
+                    localNorm = if (activeParam.bipolar) 0.5f else 0f
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    KimoHaptics.performConfirm(view, hapticsEnabled)
+                    onReset()
+                }
                 .testTag("camera_retouch_reset")
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = AppIcons.Reset,
-                    contentDescription = "Reset retouch adjustments",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(21.dp)
-                        .graphicsLayer { rotationZ = uiRot }
-                )
-            }
+            Icon(
+                imageVector = AppIcons.Reset,
+                contentDescription = "Reset retouch adjustments",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer { rotationZ = uiRot }
+            )
         }
     }
 }

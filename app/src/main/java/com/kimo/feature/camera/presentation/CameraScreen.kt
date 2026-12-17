@@ -46,6 +46,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -126,6 +127,7 @@ import com.kimo.feature.camera.presentation.components.CameraZoomSelector
 import com.kimo.feature.camera.presentation.components.ClipReviewSheet
 import com.kimo.feature.camera.presentation.components.FrontCameraScreenFlashOverlay
 import com.kimo.feature.camera.presentation.components.FrostedCameraCircleIcon
+import com.kimo.feature.camera.presentation.components.cameraFrostedGlass
 import com.kimo.feature.camera.presentation.components.IphoneFilterBottomDock
 import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderIndicator
 import com.kimo.feature.camera.presentation.components.IphoneFilterViewfinderSwipeLayer
@@ -627,11 +629,9 @@ fun CameraScreen(
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.Center)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = Color.Black.copy(alpha = 0.28f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
+                Box(
                     modifier = Modifier
+                        .cameraFrostedGlass(shape = RoundedCornerShape(28.dp))
                         .clickable { viewModel.cancelCountdown() }
                         .testTag("camera_countdown_overlay")
                 ) {
@@ -675,9 +675,15 @@ fun CameraScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 56.dp, start = 20.dp, end = 20.dp)
-                        .clip(CircleShape)
-                        .background(if (isAlert) KimoPalette.HardwareRed.copy(alpha = 0.84f) else Color.Black.copy(alpha = 0.24f))
-                        .border(1.dp, Color.White.copy(alpha = if (isAlert) 0.55f else 0.30f), CircleShape)
+                        .cameraFrostedGlass(
+                            shape = CircleShape,
+                            active = isAlert,
+                            accentColor = if (isAlert) KimoPalette.HardwareRed else null
+                        )
+                        .then(
+                            if (isAlert) Modifier.background(KimoPalette.HardwareRed.copy(alpha = 0.42f), CircleShape)
+                            else Modifier
+                        )
                         .clickable {
                             if (activeGuardrail != null) {
                                 viewModel.dismissGuardrailSuggestion()
@@ -1019,15 +1025,19 @@ fun CameraScreen(
                             } else if (state.captureMode == CameraCaptureMode.PRO && !isCapturing) {
                                 val proTelemetry by viewModel.cameraController.dslrTelemetry.collectAsStateWithLifecycle()
                                 if (state.manualPro.intervalRunning) {
-                                    Surface(
-                                        onClick = {
-                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            viewModel.stopIntervalometer()
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = KimoPalette.RecordingCrimson.copy(alpha = 0.30f),
-                                        border = BorderStroke(1.dp, KimoPalette.RecordingCrimson),
-                                        modifier = Modifier.testTag("camera_intervalometer_stop_pill")
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .cameraFrostedGlass(
+                                                shape = RoundedCornerShape(14.dp),
+                                                active = true,
+                                                accentColor = KimoPalette.RecordingCrimson
+                                            )
+                                            .clickable {
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                viewModel.stopIntervalometer()
+                                            }
+                                            .testTag("camera_intervalometer_stop_pill")
                                     ) {
                                         Text(
                                             text = "INTERVAL ${state.manualPro.intervalometerMode.label} · ${state.manualPro.intervalShotsCaptured} SHOTS · TAP TO STOP",
@@ -1091,15 +1101,19 @@ fun CameraScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        onClick = {
-                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            viewModel.markGoodTakeShot()
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = Color.Black.copy(alpha = 0.28f),
-                                        border = BorderStroke(1.dp, KimoPalette.FocusGold.copy(alpha = 0.85f)),
-                                        modifier = Modifier.testTag("camera_record_mark_good_take")
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .cameraFrostedGlass(
+                                                shape = RoundedCornerShape(14.dp),
+                                                active = true,
+                                                accentColor = KimoPalette.FocusGold
+                                            )
+                                            .clickable {
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                viewModel.markGoodTakeShot()
+                                            }
+                                            .testTag("camera_record_mark_good_take")
                                     ) {
                                         val count = state.activeRecordingMarkersMs.size
                                         Text(
@@ -1113,18 +1127,20 @@ fun CameraScreen(
                                         )
                                     }
                                     if (state.captureMode == CameraCaptureMode.PRO && state.manualPro.canRackFocusPull) {
-                                        Surface(
-                                            onClick = {
-                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                viewModel.triggerRackFocusPull()
-                                            },
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = Color.Black.copy(alpha = 0.28f),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (state.manualPro.rackFocusPulling) KimoPalette.FocusGold else Color(0xFF00E5FF)
-                                            ),
-                                            modifier = Modifier.testTag("camera_pro_live_rack_pull")
+                                        val rackAccent = if (state.manualPro.rackFocusPulling) KimoPalette.FocusGold else Color(0xFF00E5FF)
+                                        Box(
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .cameraFrostedGlass(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    active = true,
+                                                    accentColor = rackAccent
+                                                )
+                                                .clickable {
+                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                    viewModel.triggerRackFocusPull()
+                                                }
+                                                .testTag("camera_pro_live_rack_pull")
                                         ) {
                                             Text(
                                                 text = when {
@@ -1136,7 +1152,7 @@ fun CameraScreen(
                                                     fontWeight = FontWeight.Bold,
                                                     letterSpacing = 0.5.sp
                                                 ),
-                                                color = if (state.manualPro.rackFocusPulling) KimoPalette.FocusGold else Color(0xFF00E5FF),
+                                                color = rackAccent,
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                             )
                                         }
@@ -1473,44 +1489,42 @@ fun CameraScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Left slot: Native Android Gallery shortcut (Ghost Style)
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                val savedUri = state.lastSavedGalleryUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                                val intent = NativeGallerySaver.buildOpenNativeGalleryIntent(
-                                    lastSavedUri = savedUri,
-                                    isVideo = state.lastSavedGalleryIsVideo
-                                )
-                                runCatching { context.startActivity(intent) }
-                            },
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.20f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.36f)),
+                        // Left slot: Native Android Gallery shortcut (Frosted Glass Style)
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(44.dp)
+                                .cameraFrostedGlass(shape = CircleShape)
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    val savedUri = state.lastSavedGalleryUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                    val intent = NativeGallerySaver.buildOpenNativeGalleryIntent(
+                                        lastSavedUri = savedUri,
+                                        isVideo = state.lastSavedGalleryIsVideo
+                                    )
+                                    runCatching { context.startActivity(intent) }
+                                }
                                 .testTag("camera_gallery_shortcut_button")
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                if (!galleryThumbPath.isNullOrBlank() && File(galleryThumbPath).exists()) {
-                                    AsyncImage(
-                                        model = File(galleryThumbPath),
-                                        contentDescription = "Open Gallery",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(CircleShape)
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = MediaIcons.Image,
-                                        contentDescription = "Open Android Gallery",
-                                        tint = Color.White,
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .graphicsLayer { rotationZ = uiRot }
-                                    )
-                                }
+                            if (!galleryThumbPath.isNullOrBlank() && File(galleryThumbPath).exists()) {
+                                AsyncImage(
+                                    model = File(galleryThumbPath),
+                                    contentDescription = "Open Gallery",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(CircleShape)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = MediaIcons.Image,
+                                    contentDescription = "Open Android Gallery",
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .graphicsLayer { rotationZ = uiRot }
+                                )
                             }
                         }
 

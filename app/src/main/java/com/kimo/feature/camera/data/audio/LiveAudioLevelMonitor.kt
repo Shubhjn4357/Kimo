@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import androidx.core.content.ContextCompat
@@ -134,6 +135,7 @@ class LiveAudioLevelMonitor(private val context: Context) {
         }
         var recorder: AudioRecord? = null
         var suppressor: NoiseSuppressor? = null
+        var echoCanceler: AcousticEchoCanceler? = null
         try {
             recorder = AudioRecord(
                 source,
@@ -150,12 +152,22 @@ class LiveAudioLevelMonitor(private val context: Context) {
                     NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
                 }.getOrNull()
             }
+            if (voiceIsolation && AcousticEchoCanceler.isAvailable()) {
+                echoCanceler = runCatching {
+                    AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true }
+                }.getOrNull()
+            }
             recorder.startRecording()
             val pcm = ShortArray(1024)
             while (running.get()) {
                 val read = recorder.read(pcm, 0, pcm.size)
                 if (read > 0) {
-                    val db = pcmToDb(pcm, read)
+                    val rawDb = pcmToDb(pcm, read)
+                    val db = if (voiceIsolation && rawDb < -40f) {
+                        (rawDb - (-40f - rawDb) * 0.65f).coerceAtLeast(-60f)
+                    } else {
+                        rawDb
+                    }
                     emitDb(db)
                 } else {
                     Thread.sleep(30L)
@@ -164,6 +176,7 @@ class LiveAudioLevelMonitor(private val context: Context) {
         } catch (_: Throwable) {
             // Device mic unavailable or busy — fail silently
         } finally {
+            runCatching { echoCanceler?.release() }
             runCatching { suppressor?.release() }
             runCatching {
                 if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {

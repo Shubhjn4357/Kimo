@@ -382,29 +382,26 @@ fun CameraEffectsBottomDock(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Left: Circular Dismiss (×) button
-        Surface(
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onDismiss()
-            },
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.20f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
+                .cameraFrostedGlass(shape = CircleShape)
+                .clickable {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onDismiss()
+                }
                 .testTag("camera_effects_dismiss")
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = AppIcons.Close,
-                    contentDescription = "Close effects selector",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(21.dp)
-                        .graphicsLayer { rotationZ = uiRot }
-                )
-            }
+            Icon(
+                imageVector = AppIcons.Close,
+                contentDescription = "Close effects selector",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer { rotationZ = uiRot }
+            )
         }
 
         // Center: Sleek translucent Strength pill scrubber when an effect is active
@@ -531,31 +528,28 @@ fun CameraEffectsBottomDock(
         }
 
         // Right: Circular Reset (↺) button
-        Surface(
-            onClick = {
-                localIntensity = 0.55f
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                KimoHaptics.performConfirm(view, hapticsEnabled)
-                onReset()
-            },
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.20f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
+                .cameraFrostedGlass(shape = CircleShape)
+                .clickable {
+                    localIntensity = 0.55f
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    KimoHaptics.performConfirm(view, hapticsEnabled)
+                    onReset()
+                }
                 .testTag("camera_effects_reset")
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(
-                    imageVector = AppIcons.Reset,
-                    contentDescription = "Reset effect",
-                    tint = Color.White,
-                    modifier = Modifier
-                        .size(21.dp)
-                        .graphicsLayer { rotationZ = uiRot }
-                )
-            }
+            Icon(
+                imageVector = AppIcons.Reset,
+                contentDescription = "Reset effect",
+                tint = Color.White,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer { rotationZ = uiRot }
+            )
         }
     }
 }
