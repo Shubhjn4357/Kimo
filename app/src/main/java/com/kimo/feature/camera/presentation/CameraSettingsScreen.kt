@@ -147,9 +147,11 @@ fun CameraSettingsScreen(
                             if (state.capabilities.lensDiscoverySummary.isNotBlank()) {
                                 Text(
                                     text = "Lenses: ${state.capabilities.lensDiscoverySummary}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                    ),
                                     color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 2
+                                    maxLines = 4
                                 )
                             }
                         }

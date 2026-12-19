@@ -416,6 +416,81 @@ class NothingLensSwitchingAndZoomPillTest {
         assertTrue(result.shouldProbeWideUnlock)
         assertEquals(listOf("1x", "2x"), result.availableLenses.map { it.label })
     }
+
+    @Test
+    fun `tiny-sensor macro lens with shorter raw focal length is not mistaken for 0_6x ultrawide`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.7f),
+                    sensorWidthMm = 7.0f, // ~24.2mm equiv
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isLogicalMultiCamera = true,
+                    physicalSubCameraIds = setOf("2"),
+                    isSelectableViaCameraX = true
+                ),
+                CameraHardwareDescriptor(
+                    cameraId = "2",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.9f),
+                    sensorWidthMm = 2.4f, // ~28.5mm equiv macro lens (narrower than 1x!)
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 1.0f,
+                    isSelectableViaCameraX = false,
+                    isInCameraIdList = false
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+
+        assertEquals(MultiCameraStrategy.SINGLE_CAMERA_FALLBACK, result.strategy)
+        assertFalse(result.hasUltrawide)
+        assertNull(result.ultrawideLogicalSubId)
+        assertEquals(listOf("1x", "2x"), result.availableLenses.map { it.label })
+    }
+
+    @Test
+    fun `standalone cameraIdList wide sensor omitted from CameraX is not misrouted as logical sub-ID`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.7f),
+                    sensorWidthMm = 7.0f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isLogicalMultiCamera = false,
+                    physicalSubCameraIds = emptySet(),
+                    isSelectableViaCameraX = true,
+                    isInCameraIdList = true
+                ),
+                CameraHardwareDescriptor(
+                    cameraId = "2",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.65f),
+                    sensorWidthMm = 4.3f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 2.0f,
+                    isSelectableViaCameraX = false,
+                    isInCameraIdList = true
+                )
+            ),
+            defaultBackCameraId = "0",
+            publicCameraIdList = listOf("0", "1", "2"),
+            cameraXCameraIds = listOf("0", "1")
+        )
+
+        assertNull(result.ultrawideLogicalSubId)
+        assertEquals("2", result.directCamera2UltrawideId)
+        assertTrue(result.shouldProbeWideUnlock)
+        assertTrue(result.diagnosticSummary.contains("camId=2"))
+        assertTrue(result.diagnosticSummary.contains("camIds=0,1,2"))
+    }
 }
+
 
 

@@ -107,7 +107,8 @@ data class CameraHardwareDescriptor(
     val isSelectableViaCameraX: Boolean = true,
     val intrinsicZoomRatio: Float? = null,
     val isHiddenFromCameraIdList: Boolean = false,
-    val hasMultiResolutionStreamMap: Boolean = false
+    val hasMultiResolutionStreamMap: Boolean = false,
+    val isInCameraIdList: Boolean = true
 ) {
     val smallestFocalLengthMm: Float?
         get() = focalLengthsMm.filter { it > 0f }.minOrNull()
@@ -167,7 +168,10 @@ data class LensResolutionResult(
     val estimatedUltrawideRatio: Float = 0.6f,
     val primaryPhysicalSubIds: Set<String> = emptySet(),
     val shouldProbeWideUnlock: Boolean = false,
-    val diagnosticSummary: String = ""
+    val diagnosticSummary: String = "",
+    val publicCameraIdList: List<String> = emptyList(),
+    val cameraXCameraIds: List<String> = emptyList(),
+    val directCamera2UltrawideId: String? = null
 ) {
     val hasUltrawide: Boolean
         get() = availableLenses.any { it is CameraLensOption.Ultrawide }
@@ -248,8 +252,13 @@ object CameraLensResolver {
         }
 
         // 3) Direct CameraManager enumeration catches OEMs where auxiliary physical sensors exist in Camera2
+        var publicIdList: List<String> = emptyList()
+        val cameraXIds = provider.availableCameraInfos.mapNotNull { info ->
+            runCatching { Camera2CameraInfo.from(info).cameraId }.getOrNull()
+        }
         if (camManager != null) {
             val allIds = runCatching { camManager.cameraIdList }.getOrNull().orEmpty()
+            publicIdList = allIds.toList()
             for (camId in allIds) {
                 if (descriptorsById.containsKey(camId)) continue
                 val chars = runCatching { camManager.getCameraCharacteristics(camId) }.getOrNull() ?: continue
@@ -259,8 +268,28 @@ object CameraLensResolver {
                     cameraId = camId,
                     chars = chars,
                     isSelectableViaCameraX = false,
-                    isHiddenFromCameraIdList = false
+                    isHiddenFromCameraIdList = false,
+                    isInCameraIdList = true
                 )
+            }
+            // API 30+: concurrentCameraIds occasionally advertises rear IDs skipped by CameraX
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val concSets = runCatching { camManager.concurrentCameraIds }.getOrNull().orEmpty()
+                for (combo in concSets) {
+                    for (camId in combo) {
+                        if (descriptorsById.containsKey(camId)) continue
+                        val chars = runCatching { camManager.getCameraCharacteristics(camId) }.getOrNull() ?: continue
+                        val facing = chars.get(CameraCharacteristics.LENS_FACING) ?: continue
+                        if (facing != CameraCharacteristics.LENS_FACING_BACK) continue
+                        descriptorsById[camId] = buildDescriptorFromCharacteristics(
+                            cameraId = camId,
+                            chars = chars,
+                            isSelectableViaCameraX = false,
+                            isHiddenFromCameraIdList = camId !in publicIdList,
+                            isInCameraIdList = camId in publicIdList
+                        )
+                    }
+                }
             }
             // Also inspect physical sub-IDs of every discovered logical back camera on API 28+
             val knownParentSubIds = linkedSetOf<String>()
@@ -279,13 +308,18 @@ object CameraLensResolver {
                             cameraId = subId,
                             chars = pChars,
                             isSelectableViaCameraX = false,
-                            isHiddenFromCameraIdList = false
+                            isHiddenFromCameraIdList = subId !in publicIdList,
+                            isInCameraIdList = subId in publicIdList
                         )
                     }
                 }
             }
             // 4) Probe hidden OEM auxiliary IDs omitted from cameraIdList & physicalCameraIds
-            val hiddenProbeIds = listOf("2", "3", "4", "5", "6", "7", "8", "20", "21", "22", "23", "24", "50", "51", "52")
+            val hiddenProbeIds = listOf(
+                "2", "3", "4", "5", "6", "7", "8", "9", "10",
+                "20", "21", "22", "23", "24", "25",
+                "50", "51", "52", "53", "54", "55"
+            )
             for (probeId in hiddenProbeIds) {
                 if (descriptorsById.containsKey(probeId)) continue
                 val pChars = runCatching { camManager.getCameraCharacteristics(probeId) }.getOrNull() ?: continue
@@ -296,22 +330,25 @@ object CameraLensResolver {
                     cameraId = probeId,
                     chars = pChars,
                     isSelectableViaCameraX = false,
-                    isHiddenFromCameraIdList = probeId !in knownParentSubIds
+                    isHiddenFromCameraIdList = probeId !in knownParentSubIds && probeId !in publicIdList,
+                    isInCameraIdList = probeId in publicIdList
                 )
             }
         }
 
         val result = resolveFromDescriptors(
             descriptors = descriptorsById.values.toList(),
-            defaultBackCameraId = defaultBackId
+            defaultBackCameraId = defaultBackId,
+            publicCameraIdList = publicIdList,
+            cameraXCameraIds = cameraXIds
         )
         runCatching {
             val summary = descriptorsById.values.joinToString(" | ") { d ->
-                "id=${d.cameraId}(sel=${d.isSelectableViaCameraX},hid=${d.isHiddenFromCameraIdList},log=${d.isLogicalMultiCamera},bw=${d.isBackwardCompatible},prev=${d.supportsPreviewResolution},f=${d.focalLengthsMm},w=${d.sensorWidthMm},z=${d.minZoomRatio}..${d.maxZoomRatio},intr=${d.intrinsicZoomRatio},subs=${d.physicalSubCameraIds})"
+                "id=${d.cameraId}(sel=${d.isSelectableViaCameraX},inList=${d.isInCameraIdList},hid=${d.isHiddenFromCameraIdList},log=${d.isLogicalMultiCamera},bw=${d.isBackwardCompatible},prev=${d.supportsPreviewResolution},f=${d.focalLengthsMm},w=${d.sensorWidthMm},z=${d.minZoomRatio}..${d.maxZoomRatio},intr=${d.intrinsicZoomRatio},subs=${d.physicalSubCameraIds})"
             }
             android.util.Log.i(
                 "CameraLensResolver",
-                "default=$defaultBackId strategy=${result.strategy} uwMin=${result.minZoomRatio} uwStandalone=${result.ultrawideStandaloneId} uwSub=${result.ultrawideLogicalSubId} probe=${result.shouldProbeWideUnlock} [$summary]"
+                "model=${Build.MANUFACTURER}/${Build.MODEL} default=$defaultBackId osIds=$publicIdList camX=$cameraXIds strategy=${result.strategy} uwMin=${result.minZoomRatio} uwStandalone=${result.ultrawideStandaloneId} uwSub=${result.ultrawideLogicalSubId} directC2=${result.directCamera2UltrawideId} probe=${result.shouldProbeWideUnlock} [$summary]"
             )
         }
         return result
@@ -322,7 +359,9 @@ object CameraLensResolver {
      */
     fun resolveFromDescriptors(
         descriptors: List<CameraHardwareDescriptor>,
-        defaultBackCameraId: String? = null
+        defaultBackCameraId: String? = null,
+        publicCameraIdList: List<String> = emptyList(),
+        cameraXCameraIds: List<String> = emptyList()
     ): LensResolutionResult {
         val allSubIds = descriptors.flatMap { it.physicalSubCameraIds }.toSet()
         val eligibleBack = descriptors.filter { desc ->
@@ -339,7 +378,9 @@ object CameraLensResolver {
                 availableLenses = listOf(CameraLensOption.Wide(), CameraLensOption.TeleCrop(2.0f)),
                 minZoomRatio = 1.0f,
                 maxZoomRatio = 4.0f,
-                diagnosticSummary = "Single rear sensor (no multi-cam metadata exposed)"
+                diagnosticSummary = "1x only (no rear multi-cam exposed · osIds=${publicCameraIdList.joinToString(",")})",
+                publicCameraIdList = publicCameraIdList,
+                cameraXCameraIds = cameraXCameraIds
             )
         }
 
@@ -364,18 +405,25 @@ object CameraLensResolver {
 
         fun isWiderThanPrimary(cand: CameraHardwareDescriptor): Boolean {
             if (cand.cameraId == primary.cameraId) return false
-            val f = cand.smallestFocalLengthMm
-            val sw = cand.sensorWidthMm?.takeIf { it > 0.5f } ?: primarySensorW
-            val candTanHalf = if (f != null) (sw / (2.0 * f)).toFloat().coerceAtLeast(0.1f) else primaryTanHalfFov
-            val candFovDeg = cand.horizontalFovDegrees ?: Math.toDegrees(2.0 * atan(candTanHalf.toDouble())).toFloat()
             val byIntrinsic = cand.intrinsicZoomRatio?.let { it in 0.25f..0.90f } == true
-            val byFov = f != null && (candTanHalf > primaryTanHalfFov * 1.08f || candFovDeg > primaryFovDeg * 1.06f)
-            val byFocal = f != null && f < primaryFocal * 0.85f
-            val byEquiv = cand.equivalent35mmFocalMm?.let { eq ->
-                val primEq = primary.standardEquivalent35mmFocalMm ?: 24f
-                eq < minOf(20.5f, primEq * 0.85f)
-            } == true
-            return byIntrinsic || byFov || byFocal || byEquiv
+            if (byIntrinsic) return true
+            val f = cand.smallestFocalLengthMm ?: return false
+            val bothHaveSensorSize = cand.sensorWidthMm != null && cand.sensorWidthMm > 0.5f &&
+                primary.sensorWidthMm != null && primary.sensorWidthMm > 0.5f
+            if (bothHaveSensorSize) {
+                // Compare true horizontal FOV & 35mm equiv so tiny-sensor macro lenses (~2mm f on 1/5" sensor)
+                // are never falsely classified as ultrawide 0.6x sensors.
+                val candTanHalf = (cand.sensorWidthMm!! / (2.0 * f)).toFloat().coerceAtLeast(0.1f)
+                val candFovDeg = cand.horizontalFovDegrees ?: Math.toDegrees(2.0 * atan(candTanHalf.toDouble())).toFloat()
+                val byFov = candTanHalf > primaryTanHalfFov * 1.08f || candFovDeg > primaryFovDeg * 1.06f
+                val byEquiv = cand.equivalent35mmFocalMm?.let { eq ->
+                    val primEq = primary.standardEquivalent35mmFocalMm ?: 24f
+                    eq < minOf(20.5f, primEq * 0.85f)
+                } == true
+                return byFov || byEquiv
+            }
+            // Fallback when OEM omits SENSOR_INFO_PHYSICAL_SIZE: compare raw focal length
+            return f < primaryFocal * 0.82f
         }
 
         // Check Strategy B: widest-angle back camera (smallest focal length / widest horizontal FOV)
@@ -395,8 +443,18 @@ object CameraLensResolver {
             .filter { !it.isSelectableViaCameraX && it.cameraId in primary.physicalSubCameraIds }
             .maxByOrNull { scoreUltrawideCandidate(it, primarySensorW) }
             ?: ultrawideCandidates
-                .filter { !it.isSelectableViaCameraX && !it.isHiddenFromCameraIdList && primary.isLogicalMultiCamera }
+                .filter { !it.isSelectableViaCameraX && !it.isHiddenFromCameraIdList && primary.isLogicalMultiCamera && !it.isInCameraIdList }
                 .maxByOrNull { scoreUltrawideCandidate(it, primarySensorW) }
+
+        // Standalone camera2 ID listed in cameraIdList (NOT in CameraX availableCameraInfos & NOT a sub-ID of primary)
+        val bestDirectC2Uw = ultrawideCandidates
+            .filter {
+                !it.isSelectableViaCameraX &&
+                    it.isInCameraIdList &&
+                    it.cameraId !in primary.physicalSubCameraIds &&
+                    it.supportsPreviewResolution
+            }
+            .maxByOrNull { scoreUltrawideCandidate(it, primarySensorW) }
 
         val chosenPhysicalUw = bestStandaloneUw ?: bestSubUw
 
@@ -441,7 +499,8 @@ object CameraLensResolver {
             primary.isLogicalMultiCamera ||
                 primary.physicalSubCameraIds.size >= 2 ||
                 primary.hasMultiResolutionStreamMap ||
-                hiddenRestrictedWide.isNotEmpty()
+                hiddenRestrictedWide.isNotEmpty() ||
+                bestDirectC2Uw != null
             )
 
         val lenses = buildSealedLensList(
@@ -452,19 +511,25 @@ object CameraLensResolver {
             maxZoom = maxZoom
         )
 
+        val osIdsTag = if (publicCameraIdList.isNotEmpty()) publicCameraIdList.joinToString(",") else "?"
+        val subIdsTag = if (primary.physicalSubCameraIds.isNotEmpty()) primary.physicalSubCameraIds.joinToString(",") else "none"
         val summary = when (strategy) {
             MultiCameraStrategy.LOGICAL_MULTI_CAMERA ->
-                "Strategy A • Logical (${formatZoomStopLabel(effectiveMinZoom)}–${maxZoom.roundToInt()}x, id=${primary.cameraId})"
+                "Strategy A • Logical (${formatZoomStopLabel(effectiveMinZoom)}–${maxZoom.roundToInt()}x, id=${primary.cameraId}, subs=$subIdsTag)"
             MultiCameraStrategy.PHYSICAL_CAMERA_SWITCH -> if (bestStandaloneUw != null) {
-                "Strategy B • Standalone (${formatZoomStopLabel(estimatedUwRatio)} id=${bestStandaloneUw.cameraId}, 1x id=${primary.cameraId})"
+                "Strategy B • Physical (${formatZoomStopLabel(estimatedUwRatio)} id=${bestStandaloneUw.cameraId}, 1x=${primary.cameraId})"
             } else {
-                "Strategy B • Sub-ID (${formatZoomStopLabel(estimatedUwRatio)} sub=${bestSubUw?.cameraId}, 1x id=${primary.cameraId})"
+                "Strategy B • Sub-ID (${formatZoomStopLabel(estimatedUwRatio)} sub=${bestSubUw?.cameraId}, 1x=${primary.cameraId})"
             }
-            MultiCameraStrategy.SINGLE_CAMERA_FALLBACK -> if (hiddenRestrictedWide.isNotEmpty()) {
-                val hiddenIds = hiddenRestrictedWide.joinToString(",") { it.cameraId }
-                "Single lens exposed (aux id=$hiddenIds blocked by OS HAL)"
-            } else {
-                "Single rear sensor (id=${primary.cameraId}, 1x–${maxZoom.roundToInt()}x)"
+            MultiCameraStrategy.SINGLE_CAMERA_FALLBACK -> when {
+                hiddenRestrictedWide.isNotEmpty() -> {
+                    val hiddenIds = hiddenRestrictedWide.joinToString(",") { it.cameraId }
+                    "Single lens exposed (aux id=$hiddenIds blocked by OS HAL · camIds=$osIdsTag)"
+                }
+                bestDirectC2Uw != null ->
+                    "1x in CameraX (camId=${bestDirectC2Uw.cameraId} wide skipped by CameraX · camIds=$osIdsTag)"
+                else ->
+                    "1x only (id=${primary.cameraId}, camIds=$osIdsTag, subs=$subIdsTag, zoom=${logicalMinZoom}–${maxZoom.roundToInt()}x)"
             }
         }
 
@@ -480,7 +545,10 @@ object CameraLensResolver {
             estimatedUltrawideRatio = estimatedUwRatio,
             primaryPhysicalSubIds = primary.physicalSubCameraIds,
             shouldProbeWideUnlock = shouldProbeUnlock,
-            diagnosticSummary = summary
+            diagnosticSummary = summary,
+            publicCameraIdList = publicCameraIdList,
+            cameraXCameraIds = cameraXCameraIds,
+            directCamera2UltrawideId = bestDirectC2Uw?.cameraId
         )
     }
 
@@ -659,7 +727,8 @@ object CameraLensResolver {
         cameraId: String,
         chars: CameraCharacteristics,
         isSelectableViaCameraX: Boolean,
-        isHiddenFromCameraIdList: Boolean = false
+        isHiddenFromCameraIdList: Boolean = false,
+        isInCameraIdList: Boolean = !isHiddenFromCameraIdList
     ): CameraHardwareDescriptor {
         val facing = chars.get(CameraCharacteristics.LENS_FACING) ?: CameraCharacteristics.LENS_FACING_BACK
         val focalLengths = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
@@ -705,7 +774,8 @@ object CameraLensResolver {
             physicalSubCameraIds = subIds,
             isSelectableViaCameraX = isSelectableViaCameraX,
             isHiddenFromCameraIdList = isHiddenFromCameraIdList,
-            hasMultiResolutionStreamMap = hasMultiResMap
+            hasMultiResolutionStreamMap = hasMultiResMap,
+            isInCameraIdList = isInCameraIdList
         )
     }
 }
