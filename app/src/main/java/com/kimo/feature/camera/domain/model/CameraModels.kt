@@ -393,7 +393,8 @@ data class CameraCapabilities(
     val supportsConcurrentDualCamera: Boolean = false,
     val exposureRangeMin: Int = -6,
     val exposureRangeMax: Int = 6,
-    val exposureStepEv: Float = 0.33f
+    val exposureStepEv: Float = 0.33f,
+    val lensDiscoverySummary: String = ""
 ) {
     val maxSlowMoFps: Int
         get() = (highSpeedFpsOptions + supportedFps.filter { it >= 60 }).maxOrNull() ?: 30

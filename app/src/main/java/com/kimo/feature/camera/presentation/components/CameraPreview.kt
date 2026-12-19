@@ -1408,11 +1408,14 @@ fun CameraPreview(
                     // Stable keys: NEVER key on zoomRatio so pinch gestures stay uninterrupted at 120Hz!
                     .pointerInput(Unit) {
                         var pinchZoom = latestZoom
+                        var lastPinchMs = 0L
                         detectTransformGestures { _, _, zoomChange, _ ->
                             if (abs(zoomChange - 1f) > 0.002f) {
-                                if (abs(pinchZoom - latestZoom) > 0.12f) {
+                                val nowMs = android.os.SystemClock.uptimeMillis()
+                                if (nowMs - lastPinchMs > 180L || abs(pinchZoom - latestZoom) > 0.12f) {
                                     pinchZoom = latestZoom
                                 }
+                                lastPinchMs = nowMs
                                 val prevPinch = pinchZoom
                                 pinchZoom = (pinchZoom * zoomChange).coerceIn(latestMinZoom, latestMaxZoom)
                                 val crossedDetent = (prevPinch < 1.0f && pinchZoom >= 1.0f) ||

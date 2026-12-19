@@ -218,4 +218,204 @@ class NothingLensSwitchingAndZoomPillTest {
         composeRule.onNodeWithTag("camera_zoom_stop_1x").assertIsDisplayed()
         composeRule.onNodeWithTag("camera_zoom_stop_2x").assertIsDisplayed()
     }
+
+    @Test
+    fun `logical multi camera bundling multi-focal array detects 0_6x even when initial minZoomRatio reports 1_0f`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.8f, 4.7f),
+                    sensorWidthMm = 7.1f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isLogicalMultiCamera = true,
+                    isSelectableViaCameraX = true
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+
+        assertEquals(MultiCameraStrategy.LOGICAL_MULTI_CAMERA, result.strategy)
+        assertTrue(result.hasUltrawide)
+        assertTrue(result.hasLogicalUltraWideZoom)
+        assertTrue(result.availableLenses.first() is CameraLensOption.Ultrawide)
+        assertTrue(result.minZoomRatio in 0.45f..0.7f)
+        assertEquals(listOf("1x", "2x"), result.availableLenses.drop(1).map { it.label })
+    }
+
+    @Test
+    fun `strategy B physical sub-camera lacking BACKWARD_COMPATIBLE is still resolved as 0_6x`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.7f),
+                    sensorWidthMm = 7.0f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isLogicalMultiCamera = true,
+                    physicalSubCameraIds = setOf("2", "3"),
+                    isSelectableViaCameraX = true
+                ),
+                CameraHardwareDescriptor(
+                    cameraId = "3",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.65f),
+                    sensorWidthMm = 4.3f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 1.0f,
+                    isBackwardCompatible = false,
+                    supportsPreviewResolution = false,
+                    isSelectableViaCameraX = false
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+
+        assertEquals(MultiCameraStrategy.PHYSICAL_CAMERA_SWITCH, result.strategy)
+        assertEquals("3", result.ultrawideLogicalSubId)
+        assertTrue(result.hasUltrawide)
+        assertEquals(0.6f, result.estimatedUltrawideRatio, 0.05f)
+    }
+
+    @Test
+    fun `async capabilities refresh from 1x-only to 0_6x unlocks wide zoomRatio cleanly`() {
+        val app = RuntimeEnvironment.getApplication() as Application
+        val container = com.kimo.application.KimoContainer(app)
+        val viewModel = CameraViewModel(
+            appContext = app,
+            repository = container.cameraStudioRepository,
+            recordingProcessor = container.cameraRecordingProcessor,
+            openSourceMusicRepository = container.openSourceMusicRepository,
+            isSegmentationModelInstalled = { false }
+        )
+        try {
+            viewModel.onCapabilitiesReady(
+                CameraCapabilities(
+                    hasUltraWideLens = false,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f
+                )
+            )
+            assertFalse(viewModel.uiState.value.capabilities.hasUltraWideLens)
+
+            viewModel.onCapabilitiesReady(
+                CameraCapabilities(
+                    hasUltraWideLens = true,
+                    minZoomRatio = 0.6f,
+                    maxZoomRatio = 4.0f
+                )
+            )
+            assertTrue(viewModel.uiState.value.capabilities.hasUltraWideLens)
+            viewModel.setZoomRatio(0.6f)
+            assertEquals(0.6f, viewModel.uiState.value.zoomRatio, 0.001f)
+            assertTrue(viewModel.uiState.value.isWideAngleMode)
+        } finally {
+            viewModel.onCameraScreenDisposed()
+        }
+    }
+
+    @Test
+    fun `hidden OEM-blocked auxiliary ID not in physicalSubCameraIds falls back cleanly and flags unlock probe`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.7f),
+                    sensorWidthMm = 7.0f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isLogicalMultiCamera = false,
+                    physicalSubCameraIds = emptySet(),
+                    isSelectableViaCameraX = true
+                ),
+                CameraHardwareDescriptor(
+                    cameraId = "2",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.65f),
+                    sensorWidthMm = 4.3f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 2.0f,
+                    isSelectableViaCameraX = false,
+                    isHiddenFromCameraIdList = true
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+
+        assertEquals(MultiCameraStrategy.SINGLE_CAMERA_FALLBACK, result.strategy)
+        assertFalse(result.hasUltrawide)
+        assertTrue(result.shouldProbeWideUnlock)
+        assertEquals(listOf("1x", "2x"), result.availableLenses.map { it.label })
+        assertTrue(result.diagnosticSummary.contains("id=2"))
+        assertTrue(result.diagnosticSummary.contains("blocked by OS HAL"))
+    }
+
+    @Test
+    fun `hidden sub-ID listed in primary physicalSubCameraIds resolves cleanly as Strategy B sub-ID switch`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.7f),
+                    sensorWidthMm = 7.0f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isLogicalMultiCamera = true,
+                    physicalSubCameraIds = setOf("2"),
+                    isSelectableViaCameraX = true
+                ),
+                CameraHardwareDescriptor(
+                    cameraId = "2",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.65f),
+                    sensorWidthMm = 4.3f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 2.0f,
+                    isSelectableViaCameraX = false,
+                    isHiddenFromCameraIdList = true
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+
+        assertEquals(MultiCameraStrategy.PHYSICAL_CAMERA_SWITCH, result.strategy)
+        assertTrue(result.hasUltrawide)
+        assertEquals("2", result.ultrawideLogicalSubId)
+        assertEquals(setOf("2"), result.primaryPhysicalSubIds)
+        assertFalse(result.shouldProbeWideUnlock)
+        assertEquals(listOf("0.6x", "1x", "2x"), result.availableLenses.map { it.label })
+    }
+
+    @Test
+    fun `logical multi-resolution camera reporting initial 1_0x triggers wide unlock probe`() {
+        val result = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.7f),
+                    sensorWidthMm = 7.0f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isLogicalMultiCamera = true,
+                    hasMultiResolutionStreamMap = true,
+                    isSelectableViaCameraX = true
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+
+        assertEquals(MultiCameraStrategy.SINGLE_CAMERA_FALLBACK, result.strategy)
+        assertFalse(result.hasUltrawide)
+        assertTrue(result.shouldProbeWideUnlock)
+        assertEquals(listOf("1x", "2x"), result.availableLenses.map { it.label })
+    }
 }
+
+

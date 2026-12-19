@@ -186,6 +186,9 @@ class CameraXController(
     private var mainBackLogicalMinZoom: Float = 1.0f
 
     @Volatile
+    private var mainBackHardwareMinZoom: Float = 1.0f
+
+    @Volatile
     private var mainBackMaxZoom: Float = 4.0f
 
     @Volatile
@@ -199,6 +202,12 @@ class CameraXController(
 
     @Volatile
     private var activeWideUnlockMode: Boolean = false
+
+    @Volatile
+    private var wideZoomUnlockProbedForBack: Boolean = false
+
+    @Volatile
+    private var probingWideUnlock: Boolean = false
 
     @Volatile
     private var uwUnlockAttemptedForBind: Boolean = false
@@ -226,9 +235,12 @@ class CameraXController(
 
     fun resetZoomForLensSwitch() {
         requestedLogicalZoom = 1.0f
+        mainBackLogicalMinZoom = 1.0f
+        mainBackHardwareMinZoom = 1.0f
         activeUsingPhysicalUltraWide = false
         activeUsingLogicalSubUltraWide = false
         activeWideUnlockMode = false
+        probingWideUnlock = false
         uwUnlockAttemptedForBind = false
         uwInitialZoomSyncedForBind = false
         lastEmittedCapabilities = null
@@ -370,15 +382,18 @@ class CameraXController(
         if (lastBindLensFacing != lensFacing) {
             lastBindLensFacing = lensFacing
             lastEmittedCapabilities = null
+            mainBackLogicalMinZoom = 1.0f
+            mainBackHardwareMinZoom = 1.0f
             activeUsingPhysicalUltraWide = false
             activeUsingLogicalSubUltraWide = false
             activeWideUnlockMode = false
+            probingWideUnlock = false
             uwUnlockAttemptedForBind = false
             uwInitialZoomSyncedForBind = false
             requestedLogicalZoom = zoomRatio.coerceAtLeast(0.1f)
         } else {
             requestedLogicalZoom = zoomRatio.coerceAtLeast(0.1f)
-            if (requestedLogicalZoom >= 0.96f) {
+            if (requestedLogicalZoom >= 0.96f && !probingWideUnlock) {
                 activeUsingPhysicalUltraWide = false
                 activeUsingLogicalSubUltraWide = false
                 activeWideUnlockMode = false
@@ -388,6 +403,7 @@ class CameraXController(
             activeUsingPhysicalUltraWide = false
             activeUsingLogicalSubUltraWide = false
             activeWideUnlockMode = false
+            probingWideUnlock = false
         }
         analysisCallback = if (enableFrameAnalysis) onAnalysisFrame else null
         lastBindRequest = BindRequest(
@@ -418,6 +434,7 @@ class CameraXController(
         val previewIdentity = System.identityHashCode(previewView)
         val uwFlag = when {
             lensFacing != CameraLensFacing.BACK -> "FRONT"
+            probingWideUnlock -> "UW_PROBE"
             activeUsingPhysicalUltraWide -> "UW_STANDALONE"
             activeUsingLogicalSubUltraWide -> "UW_SUB"
             activeWideUnlockMode -> "UW_UNLOCK"
@@ -509,8 +526,6 @@ class CameraXController(
                 lensFacing == CameraLensFacing.FRONT && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
                 lensFacing == CameraLensFacing.BACK && hasBack && activeUsingPhysicalUltraWide && detectedUltraWideId != null ->
                     buildPhysicalCameraSelector(detectedUltraWideId)
-                lensFacing == CameraLensFacing.BACK && hasBack && detectedPrimaryId != null && !activeUsingPhysicalUltraWide ->
-                    buildPhysicalCameraSelectorIfSelectable(provider, detectedPrimaryId) ?: CameraSelector.DEFAULT_BACK_CAMERA
                 lensFacing == CameraLensFacing.BACK && hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 else -> CameraSelector.DEFAULT_FRONT_CAMERA
@@ -532,6 +547,7 @@ class CameraXController(
                         val mgr = runCatching { extFuture.get() }.getOrNull()
                         if (mgr != null) {
                             extensionsManager = mgr
+                            if (lastBindRequest?.lensFacing != lensFacing) return@addListener
                             val curInfo = runCatching {
                                 provider.getCameraInfo(
                                     if (lensFacing == CameraLensFacing.BACK && hasBack) CameraSelector.DEFAULT_BACK_CAMERA
@@ -601,6 +617,23 @@ class CameraXController(
             liveGlProcessor.setHorizonLockEnabled(qualityConfig.horizontalLockEnabled)
             liveGlProcessor.setConstantCropFor360(captureMode == CameraCaptureMode.ACTION)
 
+            val mainBackStateMin = mainBackInfo?.zoomState?.value?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
+            val mainBackC2Min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mainBackInfo != null) {
+                runCatching {
+                    Camera2CameraInfo.from(mainBackInfo)
+                        .getCameraCharacteristic(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                        ?.lower
+                }.getOrNull()?.takeIf { it > 0.1f } ?: 1.0f
+            } else 1.0f
+            mainBackLogicalMinZoom = minOf(mainBackStateMin, mainBackC2Min).coerceAtLeast(0.1f)
+            val resolvedLogicalMin = detectedBackHardware?.resolutionResult
+                ?.takeIf { it.hasLogicalUltraWideZoom && it.minZoomRatio < 0.92f }
+                ?.minZoomRatio
+                ?: 1.0f
+            if (lensFacing == CameraLensFacing.BACK) {
+                mainBackHardwareMinZoom = minOf(mainBackHardwareMinZoom, mainBackLogicalMinZoom, resolvedLogicalMin)
+                    .coerceAtLeast(0.1f)
+            }
             val caps = queryCapabilities(
                 cameraInfo = mainBackInfo ?: cameraInfo,
                 hasBack = hasBack,
@@ -623,15 +656,6 @@ class CameraXController(
             } else {
                 caps
             }
-            val mainBackStateMin = mainBackInfo?.zoomState?.value?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
-            val mainBackC2Min = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mainBackInfo != null) {
-                runCatching {
-                    Camera2CameraInfo.from(mainBackInfo)
-                        .getCameraCharacteristic(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-                        ?.lower
-                }.getOrNull()?.takeIf { it > 0.1f } ?: 1.0f
-            } else 1.0f
-            mainBackLogicalMinZoom = minOf(mainBackStateMin, mainBackC2Min).coerceAtLeast(0.1f)
             mainBackMaxZoom = caps.maxZoomRatio
             cachedMinZoom = caps.minZoomRatio
             cachedMaxZoom = caps.maxZoomRatio
@@ -661,16 +685,21 @@ class CameraXController(
             // Relax HAL features (HLG 10-bit / Preview+Video Stabilization / >30fps) that OEMs commonly use
             // to lock logical multi-camera zoom to >= 1.0x whenever ultra-wide / physical UW mode is active.
             val relaxLocksForUltraWide = lensFacing == CameraLensFacing.BACK &&
-                (activeWideUnlockMode || activeUsingLogicalSubUltraWide || activeUsingPhysicalUltraWide)
+                (activeWideUnlockMode || activeUsingLogicalSubUltraWide || activeUsingPhysicalUltraWide || probingWideUnlock)
+            val skipStreamSharingForWideUnlock = lensFacing == CameraLensFacing.BACK && (
+                activeUsingLogicalSubUltraWide ||
+                    probingWideUnlock ||
+                    (activeWideUnlockMode && !activeUsingPhysicalUltraWide)
+                )
             val useHdr = !relaxLocksForUltraWide && shouldUseHdr10Stream(
                 requestedHdr = qualityConfig.colorMode == CameraColorMode.HDR,
                 capsSupportsHdr = activeSensorCaps.supportsHdr,
                 captureMode = captureMode,
-                glEffectEnabled = glWillBeActive,
+                glEffectEnabled = glWillBeActive && !skipStreamSharingForWideUnlock,
                 glSupports10BitHlg = liveGlProcessor.supports10BitHlgPipeline(),
                 extensionMode = requestedExtensionMode
             )
-            liveGlProcessor.setHlg10InputActive(useHdr && glWillBeActive)
+            liveGlProcessor.setHlg10InputActive(useHdr && glWillBeActive && !skipStreamSharingForWideUnlock)
             val requestedFps = when {
                 captureMode == CameraCaptureMode.SLOW_MO -> qualityConfig.fps.coerceAtLeast(30)
                 qualityConfig.fps in activeSensorCaps.supportedFps -> qualityConfig.fps
@@ -720,7 +749,8 @@ class CameraXController(
             // Disable OEM EIS whenever Horizon Lock OR Ultra-Wide HAL unlock is active so OEM hidden crop / zoom lockout
             // never locks out < 1.0x ultra-wide lenses or fights our GPU counter-rotation math.
             val horizonLockActive = qualityConfig.horizontalLockEnabled
-            val wantsOemEis = !horizonLockActive &&
+            val wantsOemEis = !captureMode.isStillCaptureMode &&
+                !horizonLockActive &&
                 !relaxLocksForUltraWide &&
                 (qualityConfig.videoStabilizationEnabled || captureMode == CameraCaptureMode.ACTION) &&
                 targetFps < 120
@@ -728,11 +758,13 @@ class CameraXController(
                 qualityConfig.videoStabilizationEnabled ||
                 captureMode == CameraCaptureMode.ACTION
 
+            val primaryPhysicalSubIds = detectedBackHardware?.primaryPhysicalSubIds ?: emptySet()
             val targetSubPhysicalId = if (
                 lensFacing == CameraLensFacing.BACK &&
                 !activeUsingPhysicalUltraWide &&
                 activeUsingLogicalSubUltraWide &&
                 detectedSubUwId != null &&
+                (primaryPhysicalSubIds.isEmpty() || detectedSubUwId in primaryPhysicalSubIds) &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
             ) {
                 detectedSubUwId
@@ -946,8 +978,8 @@ class CameraXController(
                             if (boundAnalysis != null) {
                                 add(boundAnalysis)
                                 activeVideoCapture = null
-                            } else if (!supportsThreeStreams || isRawOutputFormat || boundVideoCapture == null) {
-                                // Keep 2-stream HAL allocation clean without overflowing output stream ceiling
+                            } else if (!supportsThreeStreams || isRawOutputFormat || boundVideoCapture == null || relaxLocksForUltraWide) {
+                                // Keep 2-stream HAL allocation clean without overflowing output stream ceiling or locking <1x
                                 activeVideoCapture = null
                             } else {
                                 add(boundVideoCapture)
@@ -966,7 +998,7 @@ class CameraXController(
                             } else {
                                 add(boundImageCapture)
                             }
-                        } else if (supportsThreeStreams || boundVideoCapture == null) {
+                        } else if ((supportsThreeStreams && !relaxLocksForUltraWide) || boundVideoCapture == null) {
                             add(boundImageCapture)
                         } else {
                             activeImageCapture = null
@@ -1092,7 +1124,7 @@ class CameraXController(
                 activeExtensionMode = boundExtensionMode
 
                 var usedInitialPreviewInTier1a = false
-                val tier1Camera = extensionCamera ?: if (!glEffectDisabledForSession) {
+                val tier1Camera = extensionCamera ?: if (!glEffectDisabledForSession && !skipStreamSharingForWideUnlock) {
                     // Tier 1a: zero-copy OpenGL ES 2.0 SurfaceProcessor feeding BOTH Preview AND VideoCapture (MP4!)
                     // so Horizon Lock, filters, and effects bake directly into recorded video with 0 post-processing delay.
                     val hasVideoTarget = activeVideoCapture != null && activeVideoCapture in primaryUseCases
@@ -1150,27 +1182,33 @@ class CameraXController(
                 }
 
                 val boundCamera = tier1Camera ?: run {
-                        // Only disable GL globally for the session if the primary camera rejected StreamSharing;
-                        // auxiliary standalone/sub physical ultra-wide sensors should NOT permanently disable GPU looks on 1x!
-                        if (!activeUsingPhysicalUltraWide && !activeUsingLogicalSubUltraWide) {
+                        // Only disable GL globally for the session if StreamSharing genuinely failed on primary 1x;
+                        // never disable it when we intentionally bypassed StreamSharing to unlock <1x wide zoom!
+                        if (!skipStreamSharingForWideUnlock &&
+                            !probingWideUnlock &&
+                            !activeUsingPhysicalUltraWide &&
+                            !activeUsingLogicalSubUltraWide
+                        ) {
                             glEffectDisabledForSession = true
                         }
                         glVideoEffectBound = false
-                        val failedProc = liveGlProcessor
-                        val savedParams = failedProc.currentParamsSnapshot()
-                        liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor().also {
-                            it.setHorizonGyroBuffer(horizonGyroBuffer)
-                            it.setMaskStore(doubleBufferedMaskStore)
-                            it.updateRenderParams(savedParams)
+                        if (!skipStreamSharingForWideUnlock) {
+                            val failedProc = liveGlProcessor
+                            val savedParams = failedProc.currentParamsSnapshot()
+                            liveGlProcessor = com.kimo.feature.camera.effects.CameraLiveGlSurfaceProcessor().also {
+                                it.setHorizonGyroBuffer(horizonGyroBuffer)
+                                it.setMaskStore(doubleBufferedMaskStore)
+                                it.updateRenderParams(savedParams)
+                            }
+                            failedProc.release()
                         }
-                        failedProc.release()
                         provider.unbindAll()
 
                         if (activeVideoCapture != null) {
-                            // Tier 2: fresh UseCases without CameraEffect (2-stream on limited HAL, 3-stream on full HAL)
+                            // Tier 2: fresh UseCases without CameraEffect (2-stream on limited HAL or wide unlock, 3-stream on full HAL)
                             val t2Preview = if (usedInitialPreviewInTier1a || extensionCamera != null) buildConfiguredPreview(allowPhysicalSubId = targetSubPhysicalId != null) else preview
                             val t2Video = buildConfiguredVideoCapture() ?: boundVideoCapture!!
-                            val t2Image = if (supportsThreeStreams) buildFreshImageCapture(allowPhysicalSubId = targetSubPhysicalId != null) else null
+                            val t2Image = if (supportsThreeStreams && !relaxLocksForUltraWide) buildFreshImageCapture(allowPhysicalSubId = targetSubPhysicalId != null) else null
                             runCatching {
                                 if (previewView.implementationMode != PreviewView.ImplementationMode.PERFORMANCE) {
                                     previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
@@ -1342,14 +1380,23 @@ class CameraXController(
                         onZoomChanged(mappedZoom)
                     } else {
                         if (lensFacing == CameraLensFacing.BACK && zoomState.minZoomRatio > 0.1f) {
-                            // Always track active session's live minZoomRatio (no stale downward latching across EIS/HDR switches)
                             mainBackLogicalMinZoom = zoomState.minZoomRatio.coerceAtLeast(0.1f)
+                            if (!activeUsingPhysicalUltraWide && zoomState.minZoomRatio < 0.92f) {
+                                mainBackHardwareMinZoom = minOf(mainBackHardwareMinZoom, zoomState.minZoomRatio)
+                                    .coerceAtLeast(0.1f)
+                            }
                         }
                         val obsMin = zoomState.minZoomRatio.coerceAtLeast(0.1f)
-                        val backWideFloor = if (lensFacing == CameraLensFacing.BACK && hasBack &&
-                            (physicalUltraWideCameraId != null || logicalSubUltraWideCameraId != null)
-                        ) {
-                            physicalUltraWideMinZoom
+                        val resolvedUwFloor = lastLensResolution?.takeIf { it.hasUltrawide }?.minZoomRatio
+                        val hwFloor = mainBackHardwareMinZoom.takeIf { it < 0.92f }
+                        val hasKnownUwFloor = lensFacing == CameraLensFacing.BACK && hasBack && (
+                            physicalUltraWideCameraId != null ||
+                                logicalSubUltraWideCameraId != null ||
+                                hwFloor != null ||
+                                lastLensResolution?.hasUltrawide == true
+                            )
+                        val backWideFloor = if (hasKnownUwFloor) {
+                            hwFloor ?: resolvedUwFloor ?: physicalUltraWideMinZoom
                         } else {
                             obsMin
                         }
@@ -1360,11 +1407,94 @@ class CameraXController(
                         }
 
                         // Auto-sync zoom once ZoomState LiveData finishes emitting unlocked <1x range
+                        var waitingForInitialUwSync = false
                         if (requestedLogicalZoom < 0.92f && obsMin < 0.92f && !uwInitialZoomSyncedForBind) {
                             uwInitialZoomSyncedForBind = true
                             val targetHw = requestedLogicalZoom.coerceIn(obsMin, zoomState.maxZoomRatio)
                             if (kotlin.math.abs(zoomState.zoomRatio - targetHw) > 0.03f) {
+                                waitingForInitialUwSync = true
                                 runCatching { boundCamera.cameraControl.setZoomRatio(targetHw) }
+                            }
+                        }
+
+                        // If this device locked ZoomState >= 1.0f under StreamSharing / PreviewStabilization / 3 streams,
+                        // run one silent unlock probe when hardware/EIS hints multi-camera support so 0.6x can be discovered.
+                        if (!probingWideUnlock &&
+                            !wideZoomUnlockProbedForBack &&
+                            lensFacing == CameraLensFacing.BACK &&
+                            obsMin >= 0.92f &&
+                            mainBackHardwareMinZoom >= 0.92f &&
+                            lastLensResolution?.hasUltrawide != true &&
+                            requestedLogicalZoom >= 0.92f &&
+                            activeRecording == null
+                        ) {
+                            val hadPotentialHalLock = glEffectBound || wantsOemEis || (activeVideoCapture != null && activeImageCapture != null)
+                            val hintsMultiCamOrStabClamp = (detectedBackHardware?.shouldProbeWideUnlock == true) ||
+                                (wantsOemEis && supportsPreviewStab)
+                            if (hadPotentialHalLock && hintsMultiCamOrStabClamp) {
+                                wideZoomUnlockProbedForBack = true
+                                probingWideUnlock = true
+                                activeWideUnlockMode = true
+                                mainExecutor.execute {
+                                    val req = lastBindRequest
+                                    if (req != null && req.lensFacing == CameraLensFacing.BACK) {
+                                        lastBindSignature = null
+                                        bindCamera(
+                                            lifecycleOwner = req.lifecycleOwner,
+                                            previewView = req.previewView,
+                                            lensFacing = req.lensFacing,
+                                            qualityConfig = req.qualityConfig,
+                                            flashMode = req.flashMode,
+                                            captureMode = req.captureMode,
+                                            nightBoostEnabled = req.nightBoostEnabled,
+                                            hasCustomGpuLook = req.hasCustomGpuLook,
+                                            zoomRatio = req.zoomRatio,
+                                            enableFrameAnalysis = req.enableFrameAnalysis,
+                                            onAnalysisFrame = req.onAnalysisFrame,
+                                            onCapabilitiesReady = req.onCapabilitiesReady,
+                                            onZoomChanged = req.onZoomChanged,
+                                            onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
+                                            onPhysicalLensSwitched = req.onPhysicalLensSwitched,
+                                            onReady = req.onReady,
+                                            onError = req.onError
+                                        )
+                                    } else {
+                                        probingWideUnlock = false
+                                        activeWideUnlockMode = false
+                                    }
+                                }
+                            } else if (!hadPotentialHalLock) {
+                                wideZoomUnlockProbedForBack = true
+                            }
+                        } else if (probingWideUnlock) {
+                            probingWideUnlock = false
+                            activeWideUnlockMode = requestedLogicalZoom < 0.92f
+                            if (requestedLogicalZoom >= 0.92f) {
+                                mainExecutor.execute {
+                                    val req = lastBindRequest
+                                    if (req != null && req.lensFacing == CameraLensFacing.BACK) {
+                                        lastBindSignature = null
+                                        bindCamera(
+                                            lifecycleOwner = req.lifecycleOwner,
+                                            previewView = req.previewView,
+                                            lensFacing = req.lensFacing,
+                                            qualityConfig = req.qualityConfig,
+                                            flashMode = req.flashMode,
+                                            captureMode = req.captureMode,
+                                            nightBoostEnabled = req.nightBoostEnabled,
+                                            hasCustomGpuLook = req.hasCustomGpuLook,
+                                            zoomRatio = req.zoomRatio,
+                                            enableFrameAnalysis = req.enableFrameAnalysis,
+                                            onAnalysisFrame = req.onAnalysisFrame,
+                                            onCapabilitiesReady = req.onCapabilitiesReady,
+                                            onZoomChanged = req.onZoomChanged,
+                                            onGlProcessorActiveChanged = req.onGlProcessorActiveChanged,
+                                            onPhysicalLensSwitched = req.onPhysicalLensSwitched,
+                                            onReady = req.onReady,
+                                            onError = req.onError
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -1396,15 +1526,18 @@ class CameraXController(
 
                         val prevCaps = lastEmittedCapabilities
                         val needsCapsRefresh = prevCaps == null ||
-                            (obsMin < 0.92f && kotlin.math.abs(prevCaps.minZoomRatio - obsMin) > 0.04f) ||
+                            (obsMin < 0.92f && (!prevCaps.hasUltraWideLens || kotlin.math.abs(prevCaps.minZoomRatio - obsMin) > 0.04f)) ||
+                            (lensFacing == CameraLensFacing.BACK && lastLensResolution?.hasUltrawide == true && !prevCaps.hasUltraWideLens) ||
+                            (lensFacing == CameraLensFacing.BACK && mainBackHardwareMinZoom < prevCaps.minZoomRatio - 0.04f) ||
                             kotlin.math.abs(prevCaps.maxZoomRatio - cachedMaxZoom) > 0.25f
                         if (needsCapsRefresh) {
+                            val capsInfo = if (!activeUsingPhysicalUltraWide) boundCamera.cameraInfo else (mainBackInfo ?: boundCamera.cameraInfo)
                             val updatedCaps = queryCapabilities(
-                                cameraInfo = mainBackInfo ?: boundCamera.cameraInfo,
+                                cameraInfo = capsInfo,
                                 hasBack = hasBack,
                                 hasFront = hasFront,
                                 lensFacing = lensFacing,
-                                hasSeparatePhysicalUltraWide = hasHardwareUwBackend,
+                                hasSeparatePhysicalUltraWide = hasHardwareUwBackend || mainBackHardwareMinZoom < 0.92f,
                                 extMgr = extMgr,
                                 selectorForExt = selector
                             )
@@ -1416,9 +1549,8 @@ class CameraXController(
 
                         val hwMin = zoomState.minZoomRatio
                         val preserveSoftwareWide = lensFacing == CameraLensFacing.BACK &&
-                            hwMin >= 0.92f &&
                             requestedLogicalZoom < 0.92f &&
-                            zoomState.zoomRatio <= hwMin + 0.02f
+                            ((hwMin >= 0.92f && zoomState.zoomRatio <= hwMin + 0.02f) || waitingForInitialUwSync)
                         onZoomChanged(if (preserveSoftwareWide) requestedLogicalZoom else zoomState.zoomRatio)
                     }
                 }
@@ -2374,6 +2506,8 @@ class CameraXController(
         val hasLogicalWide: Boolean = false,
         val standalonePhysicalId: String? = null,
         val logicalSubPhysicalId: String? = null,
+        val primaryPhysicalSubIds: Set<String> = emptySet(),
+        val shouldProbeWideUnlock: Boolean = false,
         val estimatedMinZoom: Float = 0.6f,
         val resolutionResult: LensResolutionResult? = null
     )
@@ -2391,6 +2525,8 @@ class CameraXController(
                 hasLogicalWide = resolved.hasLogicalUltraWideZoom,
                 standalonePhysicalId = resolved.ultrawideStandaloneId,
                 logicalSubPhysicalId = resolved.ultrawideLogicalSubId,
+                primaryPhysicalSubIds = resolved.primaryPhysicalSubIds,
+                shouldProbeWideUnlock = resolved.shouldProbeWideUnlock,
                 estimatedMinZoom = resolved.estimatedUltrawideRatio,
                 resolutionResult = resolved
             )
@@ -2444,13 +2580,24 @@ class CameraXController(
         val c2Min = c2ZoomRange?.lower?.takeIf { it > 0.1f } ?: 1.0f
         val stateMin = zoomState?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
         val logicalMinZoom = minOf(stateMin, c2Min).coerceAtLeast(0.1f)
-        val hasHardwareUltraWide = lensFacing == CameraLensFacing.BACK &&
-            (logicalMinZoom < 0.92f || hasSeparatePhysicalUltraWide)
+        val backResolverMin = if (lensFacing == CameraLensFacing.BACK) {
+            lastLensResolution?.takeIf { it.hasUltrawide }?.minZoomRatio
+        } else null
+        val observedHwMin = if (lensFacing == CameraLensFacing.BACK) {
+            mainBackHardwareMinZoom.takeIf { it < 0.92f }
+        } else null
+        val effectiveLogicalMin = minOf(logicalMinZoom, observedHwMin ?: 1.0f, backResolverMin ?: 1.0f)
+        val hasHardwareUltraWide = lensFacing == CameraLensFacing.BACK && (
+            effectiveLogicalMin < 0.92f ||
+                hasSeparatePhysicalUltraWide ||
+                lastLensResolution?.hasUltrawide == true
+            )
         val hasUltraWide = hasHardwareUltraWide
         val minZoom = when {
             lensFacing != CameraLensFacing.BACK -> logicalMinZoom
-            logicalMinZoom < 0.92f -> logicalMinZoom
-            hasSeparatePhysicalUltraWide -> physicalUltraWideMinZoom.coerceIn(0.5f, 0.7f)
+            effectiveLogicalMin < 0.92f -> effectiveLogicalMin
+            hasSeparatePhysicalUltraWide || lastLensResolution?.hasUltrawide == true ->
+                (lastLensResolution?.estimatedUltrawideRatio ?: physicalUltraWideMinZoom).coerceIn(0.5f, 0.7f)
             else -> logicalMinZoom
         }
         val c2Max = c2ZoomRange?.upper?.takeIf { it >= minZoom } ?: 1.0f
@@ -2599,6 +2746,16 @@ class CameraXController(
             } == true
         }.getOrDefault(false)
 
+        val discoverySummary = if (lensFacing == CameraLensFacing.BACK) {
+            if (mainBackHardwareMinZoom < 0.92f && lastLensResolution?.hasUltrawide != true) {
+                "Strategy A • Unlocked (${formatZoomStopLabel(mainBackHardwareMinZoom)}–${maxZoom.toInt()}x)"
+            } else {
+                lastLensResolution?.diagnosticSummary.orEmpty()
+            }
+        } else {
+            "Front camera (1x–${maxZoom.toInt()}x)"
+        }
+
         return CameraCapabilities(
             hasBackCamera = hasBack,
             hasFrontCamera = hasFront,
@@ -2635,7 +2792,8 @@ class CameraXController(
             supportsConcurrentDualCamera = supportsConcurrentDual,
             exposureRangeMin = expRange.lower,
             exposureRangeMax = expRange.upper,
-            exposureStepEv = expStep
+            exposureStepEv = expStep,
+            lensDiscoverySummary = discoverySummary
         )
     }
 
@@ -3234,6 +3392,8 @@ class CameraXController(
         videoCapture = null
         imageCapture = null
         lastBindSignature = null
+        wideZoomUnlockProbedForBack = false
+        probingWideUnlock = false
         smoothedFaceTracks.clear()
         _trackedFaces.value = emptyList()
     }

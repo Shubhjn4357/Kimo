@@ -144,6 +144,14 @@ fun CameraSettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
                             )
+                            if (state.capabilities.lensDiscoverySummary.isNotBlank()) {
+                                Text(
+                                    text = "Lenses: ${state.capabilities.lensDiscoverySummary}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 2
+                                )
+                            }
                         }
                     }
                 }
