@@ -538,12 +538,22 @@ class CameraXController(
 
             // CameraX 1.4/1.5 official API: CameraSelector.Builder.setPhysicalCameraId() reliably routes
             // live Preview + ImageCapture + VideoCapture to the physical sub-sensor (unlike legacy Camera2Interop).
+            val defaultBackId = if (lensFacing == CameraLensFacing.BACK && hasBack) {
+                runCatching {
+                    Camera2CameraInfo.from(provider.getCameraInfo(CameraSelector.DEFAULT_BACK_CAMERA)).cameraId
+                }.getOrNull()
+            } else null
             val baseSelector = when {
                 lensFacing == CameraLensFacing.FRONT && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
                 lensFacing == CameraLensFacing.BACK && hasBack && activeUsingPhysicalUltraWide && detectedUltraWideId != null ->
                     buildPhysicalCameraSelector(detectedUltraWideId)
                 canUseLogicalSubSelector ->
                     buildLogicalSubCameraSelector(detectedPrimaryId, detectedSubUwId)
+                lensFacing == CameraLensFacing.BACK && hasBack &&
+                    detectedBackHardware?.hasLogicalWide == true &&
+                    detectedPrimaryId != null &&
+                    detectedPrimaryId != defaultBackId ->
+                    buildPhysicalCameraSelectorIfSelectable(provider, detectedPrimaryId) ?: CameraSelector.DEFAULT_BACK_CAMERA
                 lensFacing == CameraLensFacing.BACK && hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 else -> CameraSelector.DEFAULT_FRONT_CAMERA
@@ -646,11 +656,20 @@ class CameraXController(
             val directCmZoomMin = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && lensFacing == CameraLensFacing.BACK) {
                 runCatching {
                     val cm = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
-                    val id = detectedPrimaryId ?: "0"
-                    cm?.getCameraCharacteristics(id)
-                        ?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
-                        ?.lower
-                }.getOrNull()?.takeIf { it > 0.1f } ?: 1.0f
+                    val selectableBackIds = provider.availableCameraInfos.mapNotNull { info ->
+                        val c2 = runCatching { Camera2CameraInfo.from(info) }.getOrNull() ?: return@mapNotNull null
+                        if (c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK) {
+                            c2.cameraId
+                        } else null
+                    }.ifEmpty { listOf(detectedPrimaryId ?: "0") }
+                    selectableBackIds.mapNotNull { id ->
+                        runCatching {
+                            cm?.getCameraCharacteristics(id)
+                                ?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                                ?.lower
+                        }.getOrNull()?.takeIf { it > 0.1f }
+                    }.minOrNull() ?: 1.0f
+                }.getOrDefault(1.0f)
             } else 1.0f
             mainBackLogicalMinZoom = minOf(mainBackStateMin, mainBackC2Min, directCmZoomMin).coerceAtLeast(0.1f)
             val resolvedLogicalMin = detectedBackHardware?.resolutionResult

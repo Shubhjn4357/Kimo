@@ -387,12 +387,14 @@ object CameraLensResolver {
         val allSubIds = descriptors.flatMap { it.physicalSubCameraIds }.toSet()
         val eligibleBack = descriptors.filter { desc ->
             if (desc.lensFacing != CameraCharacteristics.LENS_FACING_BACK) return@filter false
-            // Physical sub-cameras of a logical camera often omit BACKWARD_COMPATIBLE or full preview maps
+            // Physical sub-cameras of a logical camera often omit BACKWARD_COMPATIBLE or full preview/YUV maps
             // on Android Camera2 HALs even though they power < 1.0x ultrawide sub-streams.
-            val isKnownSubCamera = desc.cameraId in allSubIds ||
-                (!desc.isSelectableViaCameraX && !desc.isHiddenFromCameraIdList && desc.focalLengthsMm.isNotEmpty())
+            val isLogicalSubCamera = desc.cameraId in allSubIds
+            val isKnownAuxSubCamera = !desc.isSelectableViaCameraX &&
+                !desc.isHiddenFromCameraIdList &&
+                desc.focalLengthsMm.isNotEmpty()
             val supportsImaging = desc.hasYuvOutput && desc.supportsPreviewResolution
-            (desc.isBackwardCompatible && supportsImaging) || (isKnownSubCamera && desc.hasYuvOutput)
+            (desc.isBackwardCompatible && supportsImaging) || isLogicalSubCamera || (isKnownAuxSubCamera && desc.hasYuvOutput)
         }
         if (eligibleBack.isEmpty()) {
             return LensResolutionResult(
@@ -582,6 +584,10 @@ object CameraLensResolver {
         selectableBack: List<CameraHardwareDescriptor>,
         defaultBackCameraId: String?
     ): CameraHardwareDescriptor {
+        // Strategy A priority: if any selectable back camera already exposes < 0.92f logical zoom, prefer it
+        val logicalWidePrimary = selectableBack.firstOrNull { it.minZoomRatio < 0.92f }
+        if (logicalWidePrimary != null) return logicalWidePrimary
+
         // Explicit default from CameraX if present and near standard ~23-24mm FOV
         val byDefault = defaultBackCameraId?.let { defId ->
             selectableBack.firstOrNull { it.cameraId == defId }
@@ -828,8 +834,10 @@ object CameraLensResolver {
         if (activeWidthPx == null || pixelWidthPx == null || activeWidthPx <= 0 || pixelWidthPx <= 0) {
             return fullWidthMm
         }
-        val cropFactor = (activeWidthPx.toFloat() / pixelWidthPx.toFloat()).coerceIn(0.4f, 1.0f)
-        return fullWidthMm * cropFactor
+        // Ratios <= 0.55f typically represent Quad-Bayer / 2x2 or 3x3 pixel binning over the full die,
+        // NOT a physical sensor crop. Only scale for genuine small border/active-area margins.
+        val rawRatio = activeWidthPx.toFloat() / pixelWidthPx.toFloat()
+        return if (rawRatio in 0.55f..0.99f) fullWidthMm * rawRatio else fullWidthMm
     }
 
     private fun computeActiveSensorHeightMm(
@@ -841,7 +849,7 @@ object CameraLensResolver {
         if (activeHeightPx == null || pixelHeightPx == null || activeHeightPx <= 0 || pixelHeightPx <= 0) {
             return fullHeightMm
         }
-        val cropFactor = (activeHeightPx.toFloat() / pixelHeightPx.toFloat()).coerceIn(0.4f, 1.0f)
-        return fullHeightMm * cropFactor
+        val rawRatio = activeHeightPx.toFloat() / pixelHeightPx.toFloat()
+        return if (rawRatio in 0.55f..0.99f) fullHeightMm * rawRatio else fullHeightMm
     }
 }

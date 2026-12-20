@@ -412,4 +412,74 @@ class LensDetectionEndToEndVerificationTest {
             CameraXController.preferredPreviewImplementationMode(useCompatibleForDual = false)
         )
     }
+
+    @Test
+    fun `non-zero logical multi-cam wins Strategy A and depth sensors without YUV are filtered`() {
+        val logicalRes = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.7f),
+                    sensorWidthMm = 6.4f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isSelectableViaCameraX = true
+                ),
+                CameraHardwareDescriptor(
+                    cameraId = "4",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.8f, 4.7f),
+                    sensorWidthMm = 6.4f,
+                    minZoomRatio = 0.6f,
+                    maxZoomRatio = 10.0f,
+                    isLogicalMultiCamera = true,
+                    isSelectableViaCameraX = true
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+        assertEquals(MultiCameraStrategy.LOGICAL_MULTI_CAMERA, logicalRes.strategy)
+        assertEquals("4", logicalRes.primaryCameraId)
+        assertTrue(logicalRes.hasUltrawide)
+        assertEquals(0.6f, logicalRes.minZoomRatio, 0.01f)
+
+        val subAndDepthRes = CameraLensResolver.resolveFromDescriptors(
+            descriptors = listOf(
+                CameraHardwareDescriptor(
+                    cameraId = "0",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(4.7f),
+                    sensorWidthMm = 6.4f,
+                    minZoomRatio = 1.0f,
+                    maxZoomRatio = 4.0f,
+                    isLogicalMultiCamera = true,
+                    physicalSubCameraIds = setOf("2"),
+                    isSelectableViaCameraX = true
+                ),
+                // Standalone depth sensor without YUV must be ignored
+                CameraHardwareDescriptor(
+                    cameraId = "3",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.4f),
+                    sensorWidthMm = 4.8f,
+                    isSelectableViaCameraX = true,
+                    hasYuvOutput = false
+                ),
+                // Logical sub-camera whose standalone map omits YUV must still be recognized
+                CameraHardwareDescriptor(
+                    cameraId = "2",
+                    lensFacing = CameraCharacteristics.LENS_FACING_BACK,
+                    focalLengthsMm = listOf(1.8f),
+                    sensorWidthMm = 4.8f,
+                    isSelectableViaCameraX = false,
+                    hasYuvOutput = false
+                )
+            ),
+            defaultBackCameraId = "0"
+        )
+        assertEquals(MultiCameraStrategy.PHYSICAL_CAMERA_SWITCH, subAndDepthRes.strategy)
+        assertEquals("2", subAndDepthRes.ultrawideLogicalSubId)
+        assertNull(subAndDepthRes.ultrawideStandaloneId)
+    }
 }
