@@ -384,4 +384,32 @@ class LensDetectionEndToEndVerificationTest {
         composeRule.onNodeWithTag("camera_zoom_stop_1x").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("camera_zoom_stop_2x").assertIsDisplayed()
     }
+
+    @Test
+    fun `fixed focus ultrawide disables AF flag and dual camera requests COMPATIBLE preview mode`() {
+        assertFalse(
+            CameraXController.supportsAutofocus(
+                intArrayOf(android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_OFF)
+            )
+        )
+        assertTrue(
+            CameraXController.supportsAutofocus(
+                intArrayOf(
+                    android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_OFF,
+                    android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                )
+            )
+        )
+        assertTrue(CameraXController.supportsAutofocus(null))
+        assertTrue(CameraXController.supportsAutofocus(intArrayOf()))
+
+        assertEquals(
+            androidx.camera.view.PreviewView.ImplementationMode.COMPATIBLE,
+            CameraXController.preferredPreviewImplementationMode(useCompatibleForDual = true)
+        )
+        assertEquals(
+            androidx.camera.view.PreviewView.ImplementationMode.PERFORMANCE,
+            CameraXController.preferredPreviewImplementationMode(useCompatibleForDual = false)
+        )
+    }
 }

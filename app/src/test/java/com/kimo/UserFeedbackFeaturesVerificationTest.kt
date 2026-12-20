@@ -197,6 +197,101 @@ class UserFeedbackFeaturesVerificationTest {
     }
 
     @Test
+    fun `video capability resolver skips recorder query on emulator without camcorder profile and caches per camera`() {
+        CameraXController.clearVideoCapabilityCacheForTest()
+        val fakeCameraInfo = java.lang.reflect.Proxy.newProxyInstance(
+            androidx.camera.core.CameraInfo::class.java.classLoader,
+            arrayOf(androidx.camera.core.CameraInfo::class.java)
+        ) { _, method, _ ->
+            when (method.returnType) {
+                Boolean::class.javaPrimitiveType -> false
+                Int::class.javaPrimitiveType -> 0
+                Float::class.javaPrimitiveType -> 0f
+                Long::class.javaPrimitiveType -> 0L
+                Double::class.javaPrimitiveType -> 0.0
+                else -> null
+            }
+        } as androidx.camera.core.CameraInfo
+        val standardSizes = listOf(AndroidSize(1920, 1080), AndroidSize(1280, 720))
+
+        var emuQueries = 0
+        val emuResult = CameraXController.resolveCachedVideoCapabilities(
+            cameraInfo = fakeCameraInfo,
+            c2Info = null,
+            outputSizes = standardSizes,
+            cameraIdOverride = "emu_0",
+            assumeEmulator = true,
+            matchesCamcorderOverride = false,
+            recorderCapsProvider = {
+                emuQueries += 1
+                null
+            }
+        )
+        assertFalse(emuResult.hasEncoderProfiles)
+        assertEquals(0, emuQueries)
+        assertTrue(CameraXController.hasCachedUnsupportedEncoderProfiles("emu_0"))
+
+        var deviceQueries = 0
+        val firstDeviceResult = CameraXController.resolveCachedVideoCapabilities(
+            cameraInfo = fakeCameraInfo,
+            c2Info = null,
+            outputSizes = standardSizes,
+            cameraIdOverride = "dev_0",
+            assumeEmulator = false,
+            matchesCamcorderOverride = false,
+            recorderCapsProvider = {
+                deviceQueries += 1
+                CameraXController.Companion.CachedVideoCapability(
+                    hasEncoderProfiles = false,
+                    supportedQualities = emptyList(),
+                    isStabilizationSupported = false
+                )
+            }
+        )
+        val secondDeviceResult = CameraXController.resolveCachedVideoCapabilities(
+            cameraInfo = fakeCameraInfo,
+            c2Info = null,
+            outputSizes = standardSizes,
+            cameraIdOverride = "dev_0",
+            assumeEmulator = false,
+            matchesCamcorderOverride = false,
+            recorderCapsProvider = {
+                deviceQueries += 1
+                CameraXController.Companion.CachedVideoCapability(
+                    hasEncoderProfiles = true,
+                    supportedQualities = listOf(androidx.camera.video.Quality.HD),
+                    isStabilizationSupported = true
+                )
+            }
+        )
+        assertFalse(firstDeviceResult.hasEncoderProfiles)
+        assertFalse(secondDeviceResult.hasEncoderProfiles)
+        assertEquals(1, deviceQueries)
+
+        var supportedQueries = 0
+        val supportedResult = CameraXController.resolveCachedVideoCapabilities(
+            cameraInfo = fakeCameraInfo,
+            c2Info = null,
+            outputSizes = standardSizes,
+            cameraIdOverride = "dev_1",
+            assumeEmulator = true,
+            matchesCamcorderOverride = true,
+            recorderCapsProvider = {
+                supportedQueries += 1
+                CameraXController.Companion.CachedVideoCapability(
+                    hasEncoderProfiles = true,
+                    supportedQualities = listOf(androidx.camera.video.Quality.FHD, androidx.camera.video.Quality.HD),
+                    isStabilizationSupported = true
+                )
+            }
+        )
+        assertTrue(supportedResult.hasEncoderProfiles)
+        assertEquals(1, supportedQueries)
+        assertFalse(CameraXController.hasCachedUnsupportedEncoderProfiles("dev_1"))
+        CameraXController.clearVideoCapabilityCacheForTest()
+    }
+
+    @Test
     fun `integrated video timeline divider shows clean timecode without duplicate ruler and scrubs horizontally`() {
         var timelineFraction by mutableFloatStateOf(0.46f)
         var committedFraction = 0.46f

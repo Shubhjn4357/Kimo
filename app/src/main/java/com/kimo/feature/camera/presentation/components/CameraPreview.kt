@@ -302,7 +302,8 @@ fun CameraPreview(
     var dualHardwareBindFailed by remember { mutableStateOf(false) }
     var containerSize by remember { mutableStateOf(IntSize(1, 1)) }
     var isStreaming by remember { mutableStateOf(false) }
-    var glProcessorActive by remember { mutableStateOf(true) }
+    val isEmulator = remember { CameraXController.isEmulatorDevice() }
+    var glProcessorActive by remember { mutableStateOf(!isEmulator) }
     var physicalLensSwitchNonce by remember { mutableIntStateOf(0) }
     var lastPhysicalSwitchIsUw by remember { mutableStateOf(false) }
     val latestOnPhysicalLensSwitched by rememberUpdatedState(onPhysicalLensSwitched)
@@ -1313,11 +1314,11 @@ fun CameraPreview(
             AndroidView(
                 factory = { ctx ->
                     PreviewView(ctx).apply {
-                        // PERFORMANCE (hardware SurfaceView) feeds our zero-copy OpenGL ES 2.0 SurfaceProcessor
-                        // directly via Hardware Composer with zero TextureView blending or UI RenderThread stalls.
-                        implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                        // PERFORMANCE (hardware SurfaceView) on real devices; COMPATIBLE (TextureView) on emulators
+                        // so Compose RoundedCornerShape clipping & streaming emulator capture never render black.
+                        implementationMode = CameraXController.preferredPreviewImplementationMode()
                         scaleType = PreviewView.ScaleType.FILL_CENTER
-                        clipToOutline = true
+                        clipToOutline = !isEmulator
                         previewViewRef = this
                     }
                 },
@@ -1326,13 +1327,10 @@ fun CameraPreview(
                         previewViewRef = pv
                         lastAppliedEffectSignature = null
                     }
-                    val desiredMode = if (state.isDualOrMultiPanelActive &&
-                        (wantsDualHardwareConcurrent || state.isDualHardwareConcurrentActive)
-                    ) {
-                        PreviewView.ImplementationMode.COMPATIBLE
-                    } else {
-                        PreviewView.ImplementationMode.PERFORMANCE
-                    }
+                    val desiredMode = CameraXController.preferredPreviewImplementationMode(
+                        useCompatibleForDual = state.isDualOrMultiPanelActive &&
+                            (wantsDualHardwareConcurrent || state.isDualHardwareConcurrentActive)
+                    )
                     if (pv.implementationMode != desiredMode) {
                         pv.implementationMode = desiredMode
                     }

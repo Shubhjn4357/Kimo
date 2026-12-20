@@ -823,11 +823,12 @@ class CameraXController(
                     ?.toList()
                     .orEmpty()
             }.getOrDefault(emptyList())
-            val hasHardwareVideoEncoderProfiles = hasNativeCamcorderProfiles(
+            val videoCapsForBind = resolveCachedVideoCapabilities(
+                cameraInfo = cameraInfo,
                 c2Info = c2ForBind,
-                outputSizes = recorderOutputSizesForBind,
-                cameraInfo = cameraInfo
-            ) || !captureMode.isStillCaptureMode
+                outputSizes = recorderOutputSizesForBind
+            )
+            val hasHardwareVideoEncoderProfiles = videoCapsForBind.hasEncoderProfiles
 
             val hwLevel = runCatching {
                 c2ForBind?.getCameraCharacteristic(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
@@ -841,9 +842,16 @@ class CameraXController(
             fun buildConfiguredVideoCapture(): VideoCapture<Recorder>? {
                 if (!hasHardwareVideoEncoderProfiles) return null
                 val targetBitrateBps = computeTargetVideoBitrateBps(resolvedResolution, targetFps, useHdr)
+                val preferredOrder = listOf(targetQuality, Quality.FHD, Quality.HD, Quality.SD, Quality.LOWEST)
+                val supportedOrder = if (videoCapsForBind.supportedQualities.isNotEmpty()) {
+                    val filtered = preferredOrder.filter { it in videoCapsForBind.supportedQualities }.distinct()
+                    if (filtered.isNotEmpty()) filtered else videoCapsForBind.supportedQualities.distinct()
+                } else {
+                    preferredOrder
+                }
                 val safeQualitySelector = QualitySelector.fromOrderedList(
-                    listOf(targetQuality, Quality.FHD, Quality.HD, Quality.SD, Quality.LOWEST),
-                    FallbackStrategy.lowerQualityOrHigherThan(Quality.LOWEST)
+                    supportedOrder,
+                    FallbackStrategy.lowerQualityOrHigherThan(supportedOrder.last())
                 )
                 val recorder = Recorder.Builder()
                     .setQualitySelector(safeQualitySelector)
@@ -1016,8 +1024,9 @@ class CameraXController(
                 // Helper to create a clean SDR Preview & VideoCapture with NO HLG_10_BIT / NO ViewPort / NO StreamSharing
                 // using hardware SurfaceView (PERFORMANCE) so CameraX never instantiates DefaultSurfaceProcessor or TextureView EGLConsumer.
                 fun buildDirectSdrPreview(): Preview {
-                    if (previewView.implementationMode != PreviewView.ImplementationMode.PERFORMANCE) {
-                        previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                    val preferredMode = preferredPreviewImplementationMode()
+                    if (previewView.implementationMode != preferredMode) {
+                        previewView.implementationMode = preferredMode
                     }
                     return Preview.Builder()
                         .setResolutionSelector(previewResSelector)
@@ -1028,10 +1037,17 @@ class CameraXController(
                 }
 
                 fun buildDirectSdrVideoCapture(): VideoCapture<Recorder>? {
-                    if (!hasHardwareVideoEncoderProfiles && captureMode.isStillCaptureMode) return null
+                    if (!hasHardwareVideoEncoderProfiles) return null
+                    val preferredFallback = listOf(Quality.HD, Quality.FHD, Quality.SD, Quality.LOWEST)
+                    val supportedFallback = if (videoCapsForBind.supportedQualities.isNotEmpty()) {
+                        val filtered = preferredFallback.filter { it in videoCapsForBind.supportedQualities }.distinct()
+                        if (filtered.isNotEmpty()) filtered else videoCapsForBind.supportedQualities.distinct()
+                    } else {
+                        preferredFallback
+                    }
                     val fallbackSelector = QualitySelector.fromOrderedList(
-                        listOf(Quality.HD, Quality.FHD, Quality.SD, Quality.LOWEST),
-                        FallbackStrategy.lowerQualityOrHigherThan(Quality.LOWEST)
+                        supportedFallback,
+                        FallbackStrategy.lowerQualityOrHigherThan(supportedFallback.last())
                     )
                     val plainRecorder = Recorder.Builder()
                         .setQualitySelector(fallbackSelector)
@@ -1098,8 +1114,9 @@ class CameraXController(
                 var boundExtensionMode = ExtensionMode.NONE
                 val extensionCamera = if (requestedExtensionMode != ExtensionMode.NONE && selector != baseSelector) {
                     runCatching {
-                        if (previewView.implementationMode != PreviewView.ImplementationMode.PERFORMANCE) {
-                            previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                        val preferredMode = preferredPreviewImplementationMode()
+                        if (previewView.implementationMode != preferredMode) {
+                            previewView.implementationMode = preferredMode
                         }
                         preview.surfaceProvider = previewView.surfaceProvider
                         activeVideoCapture = null
@@ -1137,8 +1154,9 @@ class CameraXController(
                     }
                     val dualTargetCamera = runCatching {
                         usedInitialPreviewInTier1a = true
-                        if (previewView.implementationMode != PreviewView.ImplementationMode.PERFORMANCE) {
-                            previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                        val preferredMode = preferredPreviewImplementationMode()
+                        if (previewView.implementationMode != preferredMode) {
+                            previewView.implementationMode = preferredMode
                         }
                         preview.surfaceProvider = previewView.surfaceProvider
                         val dualEffect = liveGlProcessor.createCameraEffect(
@@ -1212,8 +1230,9 @@ class CameraXController(
                             val t2Video = buildConfiguredVideoCapture() ?: boundVideoCapture!!
                             val t2Image = if (supportsThreeStreams && !relaxLocksForUltraWide) buildFreshImageCapture(allowPhysicalSubId = targetSubPhysicalId != null) else null
                             runCatching {
-                                if (previewView.implementationMode != PreviewView.ImplementationMode.PERFORMANCE) {
-                                    previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                                val preferredMode = preferredPreviewImplementationMode()
+                                if (previewView.implementationMode != preferredMode) {
+                                    previewView.implementationMode = preferredMode
                                 }
                                 t2Preview.surfaceProvider = previewView.surfaceProvider
                                 activeVideoCapture = t2Video
@@ -1303,8 +1322,9 @@ class CameraXController(
                             val stillImage = if (usedInitialPreviewInTier1a || extensionCamera != null) buildFreshImageCapture(allowPhysicalSubId = targetSubPhysicalId != null) else boundImageCapture
                             val stillAnalysis = if (supportsThreeStreams) boundAnalysis else null
                             runCatching {
-                                if (previewView.implementationMode != PreviewView.ImplementationMode.PERFORMANCE) {
-                                    previewView.implementationMode = PreviewView.ImplementationMode.PERFORMANCE
+                                val preferredMode = preferredPreviewImplementationMode()
+                                if (previewView.implementationMode != preferredMode) {
+                                    previewView.implementationMode = preferredMode
                                 }
                                 stillPreview.surfaceProvider = previewView.surfaceProvider
                                 activeVideoCapture = null
@@ -2404,16 +2424,36 @@ class CameraXController(
                 var boundImage: ImageCapture? = null
 
                 if (includeVideo) {
-                    val primaryRecorder = Recorder.Builder()
-                        .setQualitySelector(
-                            QualitySelector.from(
-                                Quality.HD,
-                                FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                    val primaryCamInfo = runCatching { provider.getCameraInfo(primarySelector) }.getOrNull()
+                    val primaryC2Info = runCatching { primaryCamInfo?.let { Camera2CameraInfo.from(it) } }.getOrNull()
+                    val primaryOutputSizes = runCatching {
+                        primaryC2Info?.getCameraCharacteristic(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                            ?.getOutputSizes(android.media.MediaRecorder::class.java)
+                            ?.toList()
+                            .orEmpty()
+                    }.getOrDefault(emptyList())
+                    val primaryVideoCaps = resolveCachedVideoCapabilities(
+                        cameraInfo = primaryCamInfo,
+                        c2Info = primaryC2Info,
+                        outputSizes = primaryOutputSizes
+                    )
+                    if (primaryVideoCaps.hasEncoderProfiles) {
+                        val primaryRecorder = Recorder.Builder()
+                            .setQualitySelector(
+                                QualitySelector.from(
+                                    primaryVideoCaps.supportedQualities.firstOrNull() ?: Quality.HD,
+                                    FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                                )
                             )
-                        )
-                        .build()
-                    boundVideo = VideoCapture.withOutput(primaryRecorder)
-                    primaryGroupBuilder.addUseCase(boundVideo)
+                            .build()
+                        boundVideo = VideoCapture.withOutput(primaryRecorder)
+                        primaryGroupBuilder.addUseCase(boundVideo)
+                    } else if (includeImage) {
+                        boundImage = ImageCapture.Builder()
+                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                            .build()
+                        primaryGroupBuilder.addUseCase(boundImage)
+                    }
                 } else if (includeImage) {
                     boundImage = ImageCapture.Builder()
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
@@ -2734,18 +2774,13 @@ class CameraXController(
             streamMap?.getOutputSizes(android.media.MediaRecorder::class.java)?.toList() ?: emptyList()
         }.getOrDefault(emptyList())
 
-        val canQueryRecorder = hasNativeCamcorderProfiles(c2Info, outputSizes, cameraInfo)
-        val videoCaps = if (canQueryRecorder) {
-            runCatching { Recorder.getVideoCapabilities(cameraInfo) }.getOrNull()
-        } else null
-        val supportedQualities = if (videoCaps != null) {
-            runCatching {
-                videoCaps.getSupportedQualities(DynamicRange.SDR)
-            }.getOrDefault(listOf(Quality.HD, Quality.FHD))
-        } else {
-            emptyList()
-        }
-        val supportsVideoStab = videoCaps?.isStabilizationSupported ?: false
+        val cachedVideoCaps = resolveCachedVideoCapabilities(
+            cameraInfo = cameraInfo,
+            c2Info = c2Info,
+            outputSizes = outputSizes
+        )
+        val supportedQualities = cachedVideoCaps.supportedQualities
+        val supportsVideoStab = cachedVideoCaps.isStabilizationSupported
 
         val focalLengths = runCatching {
             c2Info?.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList()
@@ -3070,14 +3105,27 @@ class CameraXController(
         }
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun currentCameraSupportsAutofocus(): Boolean {
+        val cam = camera ?: return true
+        val afModes = runCatching {
+            Camera2CameraInfo.from(cam.cameraInfo)
+                .getCameraCharacteristic(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+        }.getOrNull()
+        return supportsAutofocus(afModes)
+    }
+
+    @OptIn(ExperimentalCamera2Interop::class)
     fun tapToFocus(previewView: PreviewView, x: Float, y: Float) {
         val cam = camera ?: return
         runCatching {
             val point = previewView.meteringPointFactory.createPoint(x, y)
-            val action = FocusMeteringAction.Builder(
-                point,
+            val meteringFlags = if (currentCameraSupportsAutofocus()) {
                 FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB
-            )
+            } else {
+                FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB
+            }
+            val action = FocusMeteringAction.Builder(point, meteringFlags)
                 .setAutoCancelDuration(3, TimeUnit.SECONDS)
                 .build()
             cam.cameraControl.startFocusAndMetering(action)
@@ -3087,14 +3135,17 @@ class CameraXController(
     /**
      * Long-press iPhone-style AE/AF Lock that holds focus & exposure until user taps elsewhere or unlocks.
      */
+    @OptIn(ExperimentalCamera2Interop::class)
     fun lockFocusAndExposure(previewView: PreviewView, x: Float, y: Float) {
         val cam = camera ?: return
         runCatching {
             val point = previewView.meteringPointFactory.createPoint(x, y)
-            val action = FocusMeteringAction.Builder(
-                point,
+            val meteringFlags = if (currentCameraSupportsAutofocus()) {
                 FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB
-            )
+            } else {
+                FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB
+            }
+            val action = FocusMeteringAction.Builder(point, meteringFlags)
                 .disableAutoCancel()
                 .build()
             cam.cameraControl.startFocusAndMetering(action)
@@ -3136,9 +3187,17 @@ class CameraXController(
     val isImageCaptureReady: Boolean
         get() = imageCapture != null
 
+    @OptIn(ExperimentalCamera2Interop::class)
     fun ensureVideoCaptureReady(onResult: (Boolean) -> Unit) {
         if (videoCapture != null) {
             onResult(true)
+            return
+        }
+        val knownCamId = runCatching {
+            camera?.cameraInfo?.let { Camera2CameraInfo.from(it).cameraId }
+        }.getOrNull()
+        if (knownCamId != null && hasCachedUnsupportedEncoderProfiles(knownCamId)) {
+            onResult(false)
             return
         }
         val req = lastBindRequest
@@ -3723,29 +3782,54 @@ class CameraXController(
                 product.contains("emulator")
         }
 
+        internal fun preferredPreviewImplementationMode(
+            useCompatibleForDual: Boolean = false
+        ): PreviewView.ImplementationMode =
+            if (useCompatibleForDual || isEmulatorDevice()) {
+                PreviewView.ImplementationMode.COMPATIBLE
+            } else {
+                PreviewView.ImplementationMode.PERFORMANCE
+            }
+
+        internal fun supportsAutofocus(afModes: IntArray?): Boolean {
+            if (afModes == null || afModes.isEmpty()) return true
+            return afModes.any { it != CaptureRequest.CONTROL_AF_MODE_OFF }
+        }
+
+        internal data class CachedVideoCapability(
+            val hasEncoderProfiles: Boolean,
+            val supportedQualities: List<Quality>,
+            val isStabilizationSupported: Boolean
+        )
+
+        private val videoCapabilityCache = java.util.concurrent.ConcurrentHashMap<String, CachedVideoCapability>()
+
+        internal fun clearVideoCapabilityCacheForTest() {
+            videoCapabilityCache.clear()
+        }
+
+        internal fun hasCachedUnsupportedEncoderProfiles(cameraId: String): Boolean {
+            return videoCapabilityCache[cameraId]?.hasEncoderProfiles == false
+        }
+
         @OptIn(ExperimentalCamera2Interop::class)
-        internal fun hasNativeCamcorderProfiles(
+        internal fun hasMatchingCamcorderProfile(
             c2Info: Camera2CameraInfo?,
             outputSizes: List<AndroidSize>,
-            cameraInfo: CameraInfo? = null
+            camIdOverride: Int? = null
         ): Boolean {
-            val hasRecorderCaps = cameraInfo?.let { info ->
-                runCatching {
-                    Recorder.getVideoCapabilities(info).getSupportedQualities(DynamicRange.SDR).isNotEmpty()
-                }.getOrDefault(false)
-            } ?: false
-            if (hasRecorderCaps) return true
-
             if (outputSizes.isEmpty()) return false
-            val camIdInt = runCatching { c2Info?.cameraId?.toIntOrNull() }.getOrNull() ?: return true
+            val camIdInt = camIdOverride ?: runCatching { c2Info?.cameraId?.toIntOrNull() }.getOrNull() ?: return false
             val candidateQualities = intArrayOf(
                 android.media.CamcorderProfile.QUALITY_2160P,
                 android.media.CamcorderProfile.QUALITY_1080P,
                 android.media.CamcorderProfile.QUALITY_720P,
-                android.media.CamcorderProfile.QUALITY_480P
+                android.media.CamcorderProfile.QUALITY_480P,
+                android.media.CamcorderProfile.QUALITY_HIGH,
+                android.media.CamcorderProfile.QUALITY_LOW
             )
             @Suppress("DEPRECATION")
-            val matchesCamcorderProfile = candidateQualities.any { q ->
+            return candidateQualities.any { q ->
                 val has = runCatching { android.media.CamcorderProfile.hasProfile(camIdInt, q) }.getOrDefault(false)
                 if (!has) {
                     false
@@ -3757,11 +3841,111 @@ class CameraXController(
                     }
                 }
             }
-            if (matchesCamcorderProfile) return true
+        }
 
-            // Fallback for Android emulators & HALs that expose standard 480p+ MediaRecorder output streams
-            // without matching CamcorderProfile entries.
-            return outputSizes.any { maxOf(it.width, it.height) >= 640 && minOf(it.width, it.height) >= 480 }
+        @OptIn(ExperimentalCamera2Interop::class)
+        internal fun resolveCachedVideoCapabilities(
+            cameraInfo: CameraInfo?,
+            c2Info: Camera2CameraInfo?,
+            outputSizes: List<AndroidSize>,
+            cameraIdOverride: String? = null,
+            assumeEmulator: Boolean = isEmulatorDevice(),
+            matchesCamcorderOverride: Boolean? = null,
+            recorderCapsProvider: (CameraInfo) -> CachedVideoCapability? = { info ->
+                runCatching {
+                    val caps = Recorder.getVideoCapabilities(info)
+                    val qualities = caps.getSupportedQualities(DynamicRange.SDR)
+                    CachedVideoCapability(
+                        hasEncoderProfiles = qualities.isNotEmpty(),
+                        supportedQualities = qualities,
+                        isStabilizationSupported = caps.isStabilizationSupported
+                    )
+                }.getOrNull()
+            }
+        ): CachedVideoCapability {
+            val camIdKey = cameraIdOverride?.takeIf { it.isNotBlank() } ?: runCatching {
+                c2Info?.cameraId ?: cameraInfo?.let { Camera2CameraInfo.from(it).cameraId }
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+
+            if (camIdKey != null) {
+                videoCapabilityCache[camIdKey]?.let { return it }
+            }
+
+            if (outputSizes.isEmpty()) {
+                val empty = CachedVideoCapability(
+                    hasEncoderProfiles = false,
+                    supportedQualities = emptyList(),
+                    isStabilizationSupported = false
+                )
+                if (camIdKey != null) {
+                    videoCapabilityCache[camIdKey] = empty
+                }
+                return empty
+            }
+
+            // Probe CamcorderProfile first so we avoid triggering CameraX CapabilitiesByQuality error logs
+            // when a camera HAL (such as Android Emulator) exposes zero supported EncoderProfiles.
+            val matchesCamcorder = matchesCamcorderOverride ?: hasMatchingCamcorderProfile(
+                c2Info = c2Info,
+                outputSizes = outputSizes,
+                camIdOverride = camIdKey?.toIntOrNull()
+            )
+
+            val probed = when {
+                cameraInfo != null && (matchesCamcorder || !assumeEmulator) -> {
+                    recorderCapsProvider(cameraInfo) ?: CachedVideoCapability(
+                        hasEncoderProfiles = matchesCamcorder,
+                        supportedQualities = if (matchesCamcorder) listOf(Quality.HD, Quality.FHD) else emptyList(),
+                        isStabilizationSupported = false
+                    )
+                }
+                matchesCamcorder -> {
+                    CachedVideoCapability(
+                        hasEncoderProfiles = true,
+                        supportedQualities = listOf(Quality.HD, Quality.FHD),
+                        isStabilizationSupported = false
+                    )
+                }
+                cameraInfo == null && c2Info == null -> {
+                    val hasStandardSize = outputSizes.any {
+                        maxOf(it.width, it.height) >= 640 && minOf(it.width, it.height) >= 480
+                    }
+                    CachedVideoCapability(
+                        hasEncoderProfiles = hasStandardSize,
+                        supportedQualities = if (hasStandardSize) listOf(Quality.HD, Quality.FHD) else emptyList(),
+                        isStabilizationSupported = false
+                    )
+                }
+                else -> {
+                    CachedVideoCapability(
+                        hasEncoderProfiles = false,
+                        supportedQualities = emptyList(),
+                        isStabilizationSupported = false
+                    )
+                }
+            }
+
+            if (camIdKey != null) {
+                videoCapabilityCache[camIdKey] = probed
+            }
+            return probed
+        }
+
+        @OptIn(ExperimentalCamera2Interop::class)
+        internal fun hasNativeCamcorderProfiles(
+            c2Info: Camera2CameraInfo?,
+            outputSizes: List<AndroidSize>,
+            cameraInfo: CameraInfo? = null
+        ): Boolean {
+            if (outputSizes.isEmpty()) return false
+            if (cameraInfo == null && c2Info == null) {
+                return outputSizes.any { maxOf(it.width, it.height) >= 640 && minOf(it.width, it.height) >= 480 }
+            }
+            return resolveCachedVideoCapabilities(
+                cameraInfo = cameraInfo,
+                c2Info = c2Info,
+                outputSizes = outputSizes
+            ).hasEncoderProfiles
         }
 
         internal fun shouldUseFastSnap(

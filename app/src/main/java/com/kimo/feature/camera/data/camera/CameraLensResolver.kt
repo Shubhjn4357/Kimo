@@ -108,7 +108,8 @@ data class CameraHardwareDescriptor(
     val intrinsicZoomRatio: Float? = null,
     val isHiddenFromCameraIdList: Boolean = false,
     val hasMultiResolutionStreamMap: Boolean = false,
-    val isInCameraIdList: Boolean = true
+    val isInCameraIdList: Boolean = true,
+    val hasYuvOutput: Boolean = true
 ) {
     val smallestFocalLengthMm: Float?
         get() = focalLengthsMm.filter { it > 0f }.minOrNull()
@@ -192,6 +193,26 @@ data class LensResolutionResult(
  * - Fallback: Single 1.0x sensor -> gracefully hides 0.6x and exposes 1x (+ 2x digital crop)
  */
 object CameraLensResolver {
+
+    /**
+     * Computes horizontal Field of View in degrees using active sensor width and minimum focal length:
+     * FoV = 2 * atan(sensorWidth / (2 * focalLength)).
+     */
+    @OptIn(ExperimentalCamera2Interop::class)
+    fun calculateHorizontalFovDegrees(cameraInfo: CameraInfo): Float {
+        val c2 = runCatching { Camera2CameraInfo.from(cameraInfo) }.getOrNull() ?: return 0f
+        val focalLength = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+            ?.filter { it > 0f }
+            ?.minOrNull() ?: return 0f
+        val physicalSize = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE) ?: return 0f
+        val activeArray = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        val pixelArray = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        val sensorWidth = computeActiveSensorWidthMm(physicalSize.width, activeArray?.width(), pixelArray?.width)
+            ?: return 0f
+        if (focalLength <= 0f || sensorWidth <= 0f) return 0f
+        val fovRadians = 2.0 * atan((sensorWidth / (2.0 * focalLength)).toDouble())
+        return Math.toDegrees(fovRadians).toFloat()
+    }
 
     /**
      * Queries live CameraManager and CameraX ProcessCameraProvider characteristics to resolve back camera lenses.
@@ -370,7 +391,8 @@ object CameraLensResolver {
             // on Android Camera2 HALs even though they power < 1.0x ultrawide sub-streams.
             val isKnownSubCamera = desc.cameraId in allSubIds ||
                 (!desc.isSelectableViaCameraX && !desc.isHiddenFromCameraIdList && desc.focalLengthsMm.isNotEmpty())
-            (desc.isBackwardCompatible && desc.supportsPreviewResolution) || isKnownSubCamera
+            val supportsImaging = desc.hasYuvOutput && desc.supportsPreviewResolution
+            (desc.isBackwardCompatible && supportsImaging) || (isKnownSubCamera && desc.hasYuvOutput)
         }
         if (eligibleBack.isEmpty()) {
             return LensResolutionResult(
@@ -679,6 +701,9 @@ object CameraLensResolver {
         val supportsPreview = previewSizes == null || previewSizes.any {
             maxOf(it.width, it.height) >= 640 && minOf(it.width, it.height) >= 480
         }
+        val outputFormats = c2StreamMap?.outputFormats?.takeIf { it.isNotEmpty() }
+            ?: charsStreamMap?.outputFormats?.takeIf { it.isNotEmpty() }
+        val hasYuvOutput = outputFormats == null || android.graphics.ImageFormat.YUV_420_888 in outputFormats
         val hasMultiResMap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 (c2.getCameraCharacteristic(CameraCharacteristics.SCALER_MULTI_RESOLUTION_STREAM_CONFIGURATION_MAP)
@@ -726,7 +751,8 @@ object CameraLensResolver {
             physicalSubCameraIds = subIds,
             isSelectableViaCameraX = isSelectableViaCameraX,
             intrinsicZoomRatio = intrinsic,
-            hasMultiResolutionStreamMap = hasMultiResMap
+            hasMultiResolutionStreamMap = hasMultiResMap,
+            hasYuvOutput = hasYuvOutput
         )
     }
 
@@ -757,6 +783,8 @@ object CameraLensResolver {
         val supportsPreview = previewSizes == null || previewSizes.any {
             maxOf(it.width, it.height) >= 640 && minOf(it.width, it.height) >= 480
         }
+        val outputFormats = streamMap?.outputFormats?.takeIf { it.isNotEmpty() }
+        val hasYuvOutput = outputFormats == null || android.graphics.ImageFormat.YUV_420_888 in outputFormats
         val hasMultiResMap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
                 chars.get(CameraCharacteristics.SCALER_MULTI_RESOLUTION_STREAM_CONFIGURATION_MAP) != null
@@ -786,7 +814,8 @@ object CameraLensResolver {
             isSelectableViaCameraX = isSelectableViaCameraX,
             isHiddenFromCameraIdList = isHiddenFromCameraIdList,
             hasMultiResolutionStreamMap = hasMultiResMap,
-            isInCameraIdList = isInCameraIdList
+            isInCameraIdList = isInCameraIdList,
+            hasYuvOutput = hasYuvOutput
         )
     }
 
