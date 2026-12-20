@@ -1483,17 +1483,16 @@ fun CameraScreen(
                     )
                 } else if (!isCapturing && activeSheetKey == null) {
                     val galleryThumbPath = state.lastSavedThumbnailPath ?: state.sessionTakes.lastOrNull()?.thumbnailPath
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 22.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 22.dp, vertical = 2.dp)
                     ) {
                         // Left slot: Native Android Gallery shortcut (Frosted Glass Style)
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
+                                .align(Alignment.CenterStart)
                                 .minimumInteractiveComponentSize()
                                 .size(44.dp)
                                 .cameraFrostedGlass(shape = CircleShape)
@@ -1541,13 +1540,14 @@ fun CameraScreen(
                             showInlineToolsWindow = false,
                             onLongPressOpenToolsWindow = {
                                 viewModel.setShowSettingsSheet(!state.showSettingsSheet)
-                            }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 56.dp)
                         )
 
                         // Right slot: Flip Camera button (hidden in Dual Mode where the Dual HUD owns the single Swap action)
-                        if (state.captureMode == CameraCaptureMode.DUAL) {
-                            Spacer(modifier = Modifier.size(44.dp))
-                        } else {
+                        if (state.captureMode != CameraCaptureMode.DUAL) {
                             FrostedCameraCircleIcon(
                                 icon = CameraIcons.FlipCamera,
                                 contentDescription = "Switch front and rear camera",
@@ -1559,7 +1559,8 @@ fun CameraScreen(
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     flipSpinDeg += 180f
                                     viewModel.toggleLensFacing()
-                                }
+                                },
+                                modifier = Modifier.align(Alignment.CenterEnd)
                             )
                         }
                     }
