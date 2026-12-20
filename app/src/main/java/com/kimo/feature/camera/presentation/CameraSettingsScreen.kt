@@ -169,6 +169,16 @@ fun CameraSettingsScreen(
                                         }
                                         .padding(vertical = 4.dp)
                                 )
+                                if (state.capabilities.lensDiscoverySummary.contains("1x only") ||
+                                    state.capabilities.lensDiscoverySummary.contains("blocked by OS HAL")
+                                ) {
+                                    Text(
+                                        text = "Android/OEM only exposes the 1x rear lens to third-party apps on this device.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2
+                                    )
+                                }
                             }
                         }
                     }

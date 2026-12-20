@@ -2924,14 +2924,19 @@ class CameraXController(
             } == true
         }.getOrDefault(false)
 
+        val rearSummary = lastLensResolution?.diagnosticSummary?.takeIf { it.isNotBlank() }
         val discoverySummary = if (lensFacing == CameraLensFacing.BACK) {
             if (mainBackHardwareMinZoom < 0.92f && lastLensResolution?.hasUltrawide != true) {
                 "Strategy A • Unlocked (${formatZoomStopLabel(mainBackHardwareMinZoom)}–${maxZoom.toInt()}x)"
             } else {
-                lastLensResolution?.diagnosticSummary.orEmpty()
+                rearSummary.orEmpty()
             }
         } else {
-            "Front camera (1x–${maxZoom.toInt()}x)"
+            if (rearSummary != null) {
+                "Front active • Rear: $rearSummary"
+            } else {
+                "Front camera (1x–${maxZoom.toInt()}x)"
+            }
         }
 
         return CameraCapabilities(
