@@ -291,14 +291,62 @@ private fun trackAccentColor(type: TrackType): Color = when (type) {
     TrackType.VOICEOVER -> KimoDesign.colors.trackVoiceover
 }
 
+internal const val DRAG_TARGET_NEW_LAYER_ABOVE = -1
+internal const val DRAG_TARGET_NEW_LANE_BELOW = -2
+
+/**
+ * Computes which timeline lane a vertically dragged clip is targeting using actual row heights
+ * (accounting for expanded selected tracks). Returns:
+ * - [DRAG_TARGET_NEW_LAYER_ABOVE] (-1) when dragged above the topmost row
+ * - [DRAG_TARGET_NEW_LANE_BELOW] (-2) when dragged below the bottommost row
+ * - `0 until rowHeightsPx.size` when hovering over an existing lane
+ */
+internal fun computeDragTargetRow(
+    sourceRowIndex: Int,
+    dragDeltaY: Float,
+    rowHeightsPx: List<Float>,
+    rowSpacingPx: Float,
+    fallbackRowStepPx: Float
+): Int {
+    if (rowHeightsPx.isEmpty()) return sourceRowIndex
+    val clampedSource = sourceRowIndex.coerceIn(0, rowHeightsPx.lastIndex)
+    // Build vertical center Y of each row relative to row 0 top
+    var top = 0f
+    var sourceCenterY = 0f
+    val centers = FloatArray(rowHeightsPx.size) { idx ->
+        val h = rowHeightsPx[idx].coerceAtLeast(1f)
+        val center = top + h * 0.5f
+        if (idx == clampedSource) sourceCenterY = center
+        top += h + rowSpacingPx
+        center
+    }
+    val totalHeight = (top - rowSpacingPx).coerceAtLeast(fallbackRowStepPx)
+    val pointerY = sourceCenterY + dragDeltaY
+    val edgeMargin = (fallbackRowStepPx * 0.42f).coerceAtLeast(18f)
+    if (pointerY < -edgeMargin) return DRAG_TARGET_NEW_LAYER_ABOVE
+    if (pointerY > totalHeight + edgeMargin) return DRAG_TARGET_NEW_LANE_BELOW
+
+    var bestIdx = clampedSource
+    var bestDist = Float.MAX_VALUE
+    for (idx in centers.indices) {
+        val dist = abs(pointerY - centers[idx])
+        if (dist < bestDist) {
+            bestDist = dist
+            bestIdx = idx
+        }
+    }
+    return bestIdx
+}
+
 private data class ActiveClipDragState(
     val sourceTrackId: String,
     val sourceRowIndex: Int,
     val clipId: String,
     val clipLabel: String,
     val previewModel: Any?,
-    val targetRowIndex: Int, // -1 means drop to create a new stacked layer on top
-    val previewStartUs: Long
+    val targetRowIndex: Int, // -1 = new layer above, -2 = new lane below, >= 0 = existing track row
+    val previewStartUs: Long,
+    val willAutoStackOverlap: Boolean = false
 )
 
 private enum class TimelineGestureOwner {
@@ -772,8 +820,13 @@ fun StudioTimelineSection(
                         label = "track_height_${track.id}"
                     ).value
                 }
+                val rowSpacingPx = with(density) { TRACK_ROW_SPACING.toPx() }
+                val animatedRowHeightsPx: List<Float> = with(density) {
+                    animatedTrackHeights.map { it.toPx() }
+                }
                 val rowsSumDp = animatedTrackHeights.fold(0.dp) { acc, h -> acc + h } +
-                    (TRACK_ROW_SPACING * (dynamicTracks.size - 1).coerceAtLeast(0)) + 20.dp
+                    (TRACK_ROW_SPACING * (dynamicTracks.size - 1).coerceAtLeast(0)) + 20.dp +
+                    if (activeDrag != null) 68.dp else 0.dp
                 val verticalCenterPadDp = computeVerticalCenterPadDp(
                     viewportHeightDp = viewportHeightDp.value,
                     contentHeightDp = rowsSumDp.value
@@ -985,9 +1038,53 @@ fun StudioTimelineSection(
                                         }
                                     }
 
+                                    // Auto-revealed New Overlay / Layer Above drop lane during clip drag
+                                    activeDrag?.let { drag ->
+                                        val aboveActive = drag.targetRowIndex == DRAG_TARGET_NEW_LAYER_ABOVE
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(30.dp)
+                                                .padding(start = leadOffsetDp, end = trailOffsetDp)
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(
+                                                    if (aboveActive) KimoDesign.colors.info.copy(alpha = 0.28f)
+                                                    else Color.White.copy(alpha = 0.05f)
+                                                )
+                                                .then(
+                                                    if (aboveActive) Modifier.padding(0.dp) else Modifier
+                                                )
+                                                .testTag("timeline_drop_lane_above"),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.Add,
+                                                    contentDescription = "New layer above",
+                                                    tint = if (aboveActive) KimoDesign.colors.info else Color.White.copy(alpha = 0.56f),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = if (aboveActive) "Release to place on new layer above" else "Drag up for new overlay layer",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (aboveActive) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (aboveActive) Color.White else Color.White.copy(alpha = 0.52f),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+
                                     // Dynamic Track Rows (collapsible/expandable with centered-playhead time-to-pixel mapping)
                                     dynamicTracks.forEachIndexed { rowIndex, track ->
                                         key(track.id) {
+                                            val isDraggingFromThisRow = activeDrag?.sourceTrackId == track.id
                                             val isDropHighlighted = activeDrag?.targetRowIndex == rowIndex &&
                                                 activeDrag?.sourceTrackId != track.id
                                             val rowExpanded = track.id == selectedTrackId ||
@@ -1001,6 +1098,8 @@ fun StudioTimelineSection(
                                                 rowIndex = rowIndex,
                                                 totalRows = dynamicTracks.size,
                                                 rowStepPx = rowStepPx,
+                                                rowHeightsPx = animatedRowHeightsPx,
+                                                rowSpacingPx = rowSpacingPx,
                                                 canvasWidth = trackCanvasWidthDp,
                                                 leadOffsetDp = leadOffsetDp,
                                                 coverPreviewModel = if (track.type == TrackType.VIDEO) coverPreviewModel else null,
@@ -1021,7 +1120,11 @@ fun StudioTimelineSection(
                                                     if (clip.id == selectedClipId) {
                                                         onClearSelection()
                                                     } else {
-                                                        onSelectClip(track.id, clip.id, clip.timelineStartUs)
+                                                        val clipEndUs = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
+                                                        val curPlayhead = latestPlayheadUsProvider()
+                                                        // Match Instagram Edits & CapCut: select in-place when playhead is already inside the clip
+                                                        val seekTarget = if (curPlayhead in clip.timelineStartUs..clipEndUs) null else clip.timelineStartUs
+                                                        onSelectClip(track.id, clip.id, seekTarget)
                                                     }
                                                 },
                                                 onClearSelection = onClearSelection,
@@ -1039,6 +1142,17 @@ fun StudioTimelineSection(
                                                         ?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
                                                         ?: clipAsset?.localPath?.let { File(it) }?.takeIf { it.exists() }
                                                         ?: clipAsset?.takeIf { it.mediaType != MediaType.AUDIO }?.uri?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                                    val candidateTrack = dynamicTracks.getOrNull(targetRowIdx)
+                                                    val willStackOverlap = candidateTrack != null &&
+                                                        candidateTrack.id != track.id &&
+                                                        !candidateTrack.locked &&
+                                                        TimelineEngine.areTrackTypesCompatible(track.type, candidateTrack.type) &&
+                                                        TimelineEngine.hasTimeOverlap(
+                                                            track = candidateTrack,
+                                                            startUs = previewStartUs,
+                                                            durationUs = TimelineEngine.clipDurationUs(clip),
+                                                            excludeClipId = clip.id
+                                                        )
                                                     activeDrag = ActiveClipDragState(
                                                         sourceTrackId = track.id,
                                                         sourceRowIndex = rowIndex,
@@ -1046,16 +1160,18 @@ fun StudioTimelineSection(
                                                         clipLabel = clip.label.ifBlank { "Clip" },
                                                         previewModel = thumbModel,
                                                         targetRowIndex = targetRowIdx,
-                                                        previewStartUs = previewStartUs
+                                                        previewStartUs = previewStartUs,
+                                                        willAutoStackOverlap = willStackOverlap
                                                     )
                                                 },
                                                 onDragCommit = { clip, finalStartUs, targetRowIdx ->
                                                     activeDrag = null
-                                                    val createStack = targetRowIdx < 0
-                                                    val resolvedTargetId = if (createStack) {
-                                                        track.id
-                                                    } else {
-                                                        dynamicTracks
+                                                    val createStackAbove = targetRowIdx == DRAG_TARGET_NEW_LAYER_ABOVE
+                                                    val createLaneBelow = targetRowIdx == DRAG_TARGET_NEW_LANE_BELOW
+                                                    val resolvedTargetId = when {
+                                                        createStackAbove -> track.id
+                                                        createLaneBelow -> TimelineEngine.AUTO_NEW_LANE_BELOW_TRACK_ID
+                                                        else -> dynamicTracks
                                                             .getOrNull(targetRowIdx.coerceIn(0, dynamicTracks.lastIndex))
                                                             ?.id ?: track.id
                                                     }
@@ -1064,7 +1180,7 @@ fun StudioTimelineSection(
                                                         clip.id,
                                                         resolvedTargetId,
                                                         finalStartUs,
-                                                        createStack
+                                                        createStackAbove
                                                     )
                                                     if (snapped) {
                                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -1074,6 +1190,7 @@ fun StudioTimelineSection(
                                                 onDragCancel = {
                                                     activeDrag = null
                                                 },
+                                                modifier = Modifier.zIndex(if (isDraggingFromThisRow) 50f else 1f),
                                                 onReorderClip = { fromIdx, toIdx ->
                                                     onReorderClipInTrack(track.id, fromIdx, toIdx)
                                                 },
@@ -1142,6 +1259,46 @@ fun StudioTimelineSection(
                                                     }
                                                 }
                                             )
+                                        }
+                                    }
+
+                                    // Auto-revealed New Lane Below drop lane during clip drag
+                                    activeDrag?.let { drag ->
+                                        val belowActive = drag.targetRowIndex == DRAG_TARGET_NEW_LANE_BELOW
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(30.dp)
+                                                .padding(start = leadOffsetDp, end = trailOffsetDp)
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(
+                                                    if (belowActive) KimoDesign.colors.info.copy(alpha = 0.28f)
+                                                    else Color.White.copy(alpha = 0.05f)
+                                                )
+                                                .testTag("timeline_drop_lane_below"),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.Add,
+                                                    contentDescription = "New lane below",
+                                                    tint = if (belowActive) KimoDesign.colors.info else Color.White.copy(alpha = 0.56f),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = if (belowActive) "Release to place on new lane below" else "Drag down for new lane",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (belowActive) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (belowActive) Color.White else Color.White.copy(alpha = 0.52f),
+                                                    maxLines = 1
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1885,9 +2042,17 @@ fun StudioTimelineSection(
         activeDrag?.let { drag ->
             val targetTrack = dynamicTracks.getOrNull(drag.targetRowIndex)
             val targetLabel = when {
-                drag.targetRowIndex < 0 -> "Drop ↑ to create a new layer above"
-                targetTrack != null -> "↑↓ ${targetTrack.name}  •  ←→ ${formatTimelineClock(drag.previewStartUs)}"
-                else -> "Move ↑↓ row • ←→ ${formatTimelineClock(drag.previewStartUs)}"
+                drag.targetRowIndex == DRAG_TARGET_NEW_LAYER_ABOVE ->
+                    "Release ↑ New overlay layer • ${formatTimelineClock(drag.previewStartUs)}"
+                drag.targetRowIndex == DRAG_TARGET_NEW_LANE_BELOW ->
+                    "Release ↓ New separate lane • ${formatTimelineClock(drag.previewStartUs)}"
+                targetTrack != null && drag.willAutoStackOverlap ->
+                    "Overlap on ${targetTrack.name} → Auto new layer • ${formatTimelineClock(drag.previewStartUs)}"
+                targetTrack != null && targetTrack.id != drag.sourceTrackId ->
+                    "Move to ${targetTrack.name} • ${formatTimelineClock(drag.previewStartUs)}"
+                targetTrack != null ->
+                    "↑↓ Change lane • ←→ ${formatTimelineClock(drag.previewStartUs)}"
+                else -> "Move ↑↓ lane • ←→ ${formatTimelineClock(drag.previewStartUs)}"
             }
             Surface(
                 shape = RoundedCornerShape(10.dp),
@@ -2014,6 +2179,8 @@ private fun TimelineTrackRow(
     rowIndex: Int,
     totalRows: Int,
     rowStepPx: Float,
+    rowHeightsPx: List<Float>,
+    rowSpacingPx: Float,
     canvasWidth: Dp,
     pxPerSecDp: Dp,
     pxPerSecPx: Float,
@@ -2058,7 +2225,8 @@ private fun TimelineTrackRow(
     onSlideDragPreview: ((EditorClip, Long) -> Unit)? = null,
     onSlideDragCommit: ((EditorClip, Long) -> Unit)? = null,
     onSlideDragCancel: (() -> Unit)? = null,
-    onAddInlineClick: () -> Unit
+    onAddInlineClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val laneAccent = trackAccentColor(track.type)
@@ -2068,7 +2236,7 @@ private fun TimelineTrackRow(
 
     // Flat full-bleed track lane matching reference screenshots (no outer card frame or Cover gap)
     Box(
-        modifier = Modifier
+        modifier = modifier
             .width(canvasWidth)
             .height(rowHeight)
             .background(
@@ -2171,6 +2339,8 @@ private fun TimelineTrackRow(
                         rowIndex = rowIndex,
                         totalRows = totalRows,
                         rowStepPx = rowStepPx,
+                        rowHeightsPx = rowHeightsPx,
+                        rowSpacingPx = rowSpacingPx,
                         clipIndex = index,
                         clipCount = track.clips.size,
                         offsetX = startDp,
@@ -2232,8 +2402,10 @@ private fun TimelineTrackRow(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .offset(x = (junctionDp - 22.dp).coerceAtLeast(0.dp))
-                                .size(44.dp)
+                                .offset(x = (junctionDp - 14.dp).coerceAtLeast(0.dp))
+                                .width(28.dp)
+                                .height(44.dp)
+                                .zIndex(14f)
                                 .clickable {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     onOpenTransitionForClip(track.id, clip.id)
@@ -2299,6 +2471,8 @@ private fun TimelineDraggableClipItem(
     rowIndex: Int,
     totalRows: Int,
     rowStepPx: Float,
+    rowHeightsPx: List<Float>,
+    rowSpacingPx: Float,
     clipIndex: Int,
     clipCount: Int,
     offsetX: Dp,
@@ -2347,7 +2521,22 @@ private fun TimelineDraggableClipItem(
     val latestClipStartUs by rememberUpdatedState(clip.timelineStartUs)
     val latestRowIndex by rememberUpdatedState(rowIndex)
     val latestTotalRows by rememberUpdatedState(totalRows)
+    val latestRowHeightsPx by rememberUpdatedState(rowHeightsPx)
+    val latestRowSpacingPx by rememberUpdatedState(rowSpacingPx)
     val latestPxPerSec by rememberUpdatedState(pxPerSecPx)
+    val latestTrackLocked by rememberUpdatedState(trackLocked)
+    val latestIsSelected by rememberUpdatedState(isSelected)
+    val latestIsEnvelopeMode by rememberUpdatedState(isAudioEnvelopeEditMode)
+    val latestTrimMode by rememberUpdatedState(trimMode)
+    val latestMultiSelectMode by rememberUpdatedState(isCompoundMultiSelectMode)
+    val latestIsCompoundClip by rememberUpdatedState(clip.compoundSpecId != null)
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnEnsureSelected by rememberUpdatedState(onEnsureSelected)
+    val latestOnToggleMultiSelect by rememberUpdatedState(onToggleMultiSelect)
+    val latestOnDoubleTapCompound by rememberUpdatedState(onDoubleTapCompound)
+    val latestOnDragUpdate by rememberUpdatedState(onDragUpdate)
+    val latestOnDragCommit by rememberUpdatedState(onDragCommit)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
     val latestOnScrubStart by rememberUpdatedState(onScrubStart)
     val latestOnScrubToUs by rememberUpdatedState(onScrubToUs)
     val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
@@ -2420,22 +2609,23 @@ private fun TimelineDraggableClipItem(
                 }
             }
             .clip(RoundedCornerShape(10.dp))
-            .pointerInput(clip.id, trackLocked, isCompoundMultiSelectMode, isCompoundClip) {
+            .pointerInput(clip.id, isCompoundClip, isCompoundMultiSelectMode) {
+                val enableDoubleTap = !isCompoundMultiSelectMode && isCompoundClip
                 detectTapGestures(
                     onTap = {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        if (isCompoundMultiSelectMode) {
-                            onToggleMultiSelect()
+                        if (latestMultiSelectMode) {
+                            latestOnToggleMultiSelect()
                         } else {
-                            onClick()
+                            latestOnClick()
                         }
                     },
-                    onDoubleTap = {
-                        if (!isCompoundMultiSelectMode && isCompoundClip) {
+                    onDoubleTap = if (enableDoubleTap) {
+                        {
                             KimoHaptics.performConfirm(view, hapticsEnabled)
-                            onDoubleTapCompound()
+                            latestOnDoubleTapCompound()
                         }
-                    }
+                    } else null
                 )
             }
             .pointerInput(clip.id, trackLocked, trimMode, isSelected, isAudioEnvelopeEditMode, isCompoundMultiSelectMode) {
@@ -2482,51 +2672,67 @@ private fun TimelineDraggableClipItem(
                     }
                 )
             }
-            .pointerInput(clip.id, trackLocked, isAudioEnvelopeEditMode, isSelected, trimMode, isCompoundMultiSelectMode) {
-                val envelopeInteractive = isAudioEnvelopeEditMode &&
-                    isSelected &&
-                    (trackType.isAudioTrack || (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted))
-                if (trackLocked || envelopeInteractive || trimMode != TimelineTrimMode.NORMAL || isCompoundMultiSelectMode) return@pointerInput
+            // Keyed ONLY on clip.id so calling onEnsureSelected() on drag start NEVER cancels this coroutine mid-drag!
+            .pointerInput(clip.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
+                        val envelopeInteractive = latestIsEnvelopeMode &&
+                            latestIsSelected &&
+                            (trackType.isAudioTrack || (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted))
+                        if (latestTrackLocked || envelopeInteractive || latestTrimMode != TimelineTrimMode.NORMAL || latestMultiSelectMode) {
+                            return@detectDragGesturesAfterLongPress
+                        }
                         KimoHaptics.performDragStart(view, hapticsEnabled)
                         isDragging = true
                         dragStartAnchorUs = latestClipStartUs
                         dragDeltaX = 0f
                         dragDeltaY = 0f
                         lastNotifiedTargetRow = latestRowIndex
-                        onEnsureSelected()
-                        onDragUpdate(dragStartAnchorUs, latestRowIndex)
+                        latestOnEnsureSelected()
+                        latestOnDragUpdate(dragStartAnchorUs, latestRowIndex)
                     },
                     onDragEnd = {
+                        if (!isDragging) return@detectDragGesturesAfterLongPress
                         val deltaUs = ((dragDeltaX / latestPxPerSec) * 1_000_000f).toLong()
                         val targetStartUs = (dragStartAnchorUs + deltaUs).coerceAtLeast(0L)
-                        val rowOffset = (dragDeltaY / rowStepPx).roundToInt()
-                        val targetRow = (latestRowIndex + rowOffset).coerceIn(-1, latestTotalRows - 1)
+                        val targetRow = computeDragTargetRow(
+                            sourceRowIndex = latestRowIndex,
+                            dragDeltaY = dragDeltaY,
+                            rowHeightsPx = latestRowHeightsPx,
+                            rowSpacingPx = latestRowSpacingPx,
+                            fallbackRowStepPx = rowStepPx
+                        )
                         isDragging = false
                         dragDeltaX = 0f
                         dragDeltaY = 0f
-                        onDragCommit(targetStartUs, targetRow)
+                        latestOnDragCommit(targetStartUs, targetRow)
                     },
                     onDragCancel = {
+                        if (!isDragging) return@detectDragGesturesAfterLongPress
                         isDragging = false
                         dragDeltaX = 0f
                         dragDeltaY = 0f
-                        onDragCancel()
+                        latestOnDragCancel()
                     },
                     onDrag = { change, dragAmount ->
+                        if (!isDragging) return@detectDragGesturesAfterLongPress
                         change.consume()
                         dragDeltaX += dragAmount.x
                         dragDeltaY += dragAmount.y
                         val deltaUs = ((dragDeltaX / latestPxPerSec) * 1_000_000f).toLong()
                         val previewStartUs = (dragStartAnchorUs + deltaUs).coerceAtLeast(0L)
-                        val rowOffset = (dragDeltaY / rowStepPx).roundToInt()
-                        val targetRow = (latestRowIndex + rowOffset).coerceIn(-1, latestTotalRows - 1)
+                        val targetRow = computeDragTargetRow(
+                            sourceRowIndex = latestRowIndex,
+                            dragDeltaY = dragDeltaY,
+                            rowHeightsPx = latestRowHeightsPx,
+                            rowSpacingPx = latestRowSpacingPx,
+                            fallbackRowStepPx = rowStepPx
+                        )
                         if (targetRow != lastNotifiedTargetRow) {
                             lastNotifiedTargetRow = targetRow
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                         }
-                        onDragUpdate(previewStartUs, targetRow)
+                        latestOnDragUpdate(previewStartUs, targetRow)
                     }
                 )
             }

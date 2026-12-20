@@ -542,7 +542,7 @@ class CameraXController(
                 lensFacing == CameraLensFacing.FRONT && hasFront -> CameraSelector.DEFAULT_FRONT_CAMERA
                 lensFacing == CameraLensFacing.BACK && hasBack && activeUsingPhysicalUltraWide && detectedUltraWideId != null ->
                     buildPhysicalCameraSelector(detectedUltraWideId)
-                canUseLogicalSubSelector && detectedPrimaryId != null && detectedSubUwId != null ->
+                canUseLogicalSubSelector ->
                     buildLogicalSubCameraSelector(detectedPrimaryId, detectedSubUwId)
                 lensFacing == CameraLensFacing.BACK && hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
                 hasBack -> CameraSelector.DEFAULT_BACK_CAMERA
@@ -2693,8 +2693,17 @@ class CameraXController(
             runCatching { c2Info?.getCameraCharacteristic(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) }.getOrNull()
         } else null
         val c2Min = c2ZoomRange?.lower?.takeIf { it > 0.1f } ?: 1.0f
+        val directCmMin = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && lensFacing == CameraLensFacing.BACK) {
+            runCatching {
+                val cm = context.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+                val id = c2Info?.cameraId ?: primaryBackCameraId ?: "0"
+                cm?.getCameraCharacteristics(id)
+                    ?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                    ?.lower
+            }.getOrNull()?.takeIf { it > 0.1f } ?: 1.0f
+        } else 1.0f
         val stateMin = zoomState?.minZoomRatio?.takeIf { it > 0.1f } ?: 1.0f
-        val logicalMinZoom = minOf(stateMin, c2Min).coerceAtLeast(0.1f)
+        val logicalMinZoom = minOf(stateMin, c2Min, directCmMin).coerceAtLeast(0.1f)
         val backResolverMin = if (lensFacing == CameraLensFacing.BACK) {
             lastLensResolution?.takeIf { it.hasUltrawide }?.minZoomRatio
         } else null

@@ -1,6 +1,7 @@
 package com.kimo.feature.camera.presentation
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -145,13 +146,28 @@ fun CameraSettingsScreen(
                                 maxLines = 1
                             )
                             if (state.capabilities.lensDiscoverySummary.isNotBlank()) {
+                                val ctx = androidx.compose.ui.platform.LocalContext.current
                                 Text(
                                     text = "Lenses: ${state.capabilities.lensDiscoverySummary}",
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                                     ),
                                     color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 4
+                                    maxLines = 5,
+                                    modifier = Modifier
+                                        .clickable {
+                                            runCatching {
+                                                val cb = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                                cb?.setPrimaryClip(
+                                                    android.content.ClipData.newPlainText(
+                                                        "Camera Lens Info",
+                                                        "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}: ${state.capabilities.lensDiscoverySummary}"
+                                                    )
+                                                )
+                                                android.widget.Toast.makeText(ctx, "Lens info copied", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        .padding(vertical = 4.dp)
                                 )
                             }
                         }

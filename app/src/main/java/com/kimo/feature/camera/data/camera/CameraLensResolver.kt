@@ -315,11 +315,11 @@ object CameraLensResolver {
                 }
             }
             // 4) Probe hidden OEM auxiliary IDs omitted from cameraIdList & physicalCameraIds
-            val hiddenProbeIds = listOf(
-                "2", "3", "4", "5", "6", "7", "8", "9", "10",
-                "20", "21", "22", "23", "24", "25",
-                "50", "51", "52", "53", "54", "55"
-            )
+            val hiddenProbeIds = buildList {
+                for (i in 0..25) add(i.toString())
+                for (i in 50..60) add(i.toString())
+                for (i in 100..105) add(i.toString())
+            }
             for (probeId in hiddenProbeIds) {
                 if (descriptorsById.containsKey(probeId)) continue
                 val pChars = runCatching { camManager.getCameraCharacteristics(probeId) }.getOrNull() ?: continue
@@ -405,6 +405,7 @@ object CameraLensResolver {
 
         fun isWiderThanPrimary(cand: CameraHardwareDescriptor): Boolean {
             if (cand.cameraId == primary.cameraId) return false
+            if (cand.minZoomRatio in 0.1f..0.919f) return true
             val byIntrinsic = cand.intrinsicZoomRatio?.let { it in 0.25f..0.90f } == true
             if (byIntrinsic) return true
             val f = cand.smallestFocalLengthMm ?: return false
@@ -512,7 +513,9 @@ object CameraLensResolver {
         )
 
         val osIdsTag = if (publicCameraIdList.isNotEmpty()) publicCameraIdList.joinToString(",") else "?"
+        val camXTag = if (cameraXCameraIds.isNotEmpty()) cameraXCameraIds.joinToString(",") else "?"
         val subIdsTag = if (primary.physicalSubCameraIds.isNotEmpty()) primary.physicalSubCameraIds.joinToString(",") else "none"
+        val focalTag = if (primary.focalLengthsMm.isNotEmpty()) primary.focalLengthsMm.joinToString(",") { String.format(Locale.US, "%.2f", it) } else "?"
         val summary = when (strategy) {
             MultiCameraStrategy.LOGICAL_MULTI_CAMERA ->
                 "Strategy A • Logical (${formatZoomStopLabel(effectiveMinZoom)}–${maxZoom.roundToInt()}x, id=${primary.cameraId}, subs=$subIdsTag)"
@@ -527,9 +530,9 @@ object CameraLensResolver {
                     "Single lens exposed (aux id=$hiddenIds blocked by OS HAL · camIds=$osIdsTag)"
                 }
                 bestDirectC2Uw != null ->
-                    "1x in CameraX (camId=${bestDirectC2Uw.cameraId} wide skipped by CameraX · camIds=$osIdsTag)"
+                    "1x in CameraX (camId=${bestDirectC2Uw.cameraId} wide skipped by CameraX · camIds=$osIdsTag, camX=$camXTag)"
                 else ->
-                    "1x only (id=${primary.cameraId}, camIds=$osIdsTag, subs=$subIdsTag, zoom=${logicalMinZoom}–${maxZoom.roundToInt()}x)"
+                    "1x only (id=${primary.cameraId}, camIds=$osIdsTag, camX=$camXTag, subs=$subIdsTag, f=[$focalTag], log=${if (primary.isLogicalMultiCamera) "T" else "F"}, zoom=${logicalMinZoom}–${maxZoom.roundToInt()}x)"
             }
         }
 
@@ -649,15 +652,19 @@ object CameraLensResolver {
             ?: chars?.get(CameraCharacteristics.LENS_FACING)
             ?: fallbackFacing
             ?: return null
-        val focalLengths = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-            ?.filter { it > 0f }
-            ?.takeIf { it.isNotEmpty() }
-            ?: chars?.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                ?.filter { it > 0f }
-                ?.takeIf { it.isNotEmpty() }
-            ?: emptyList()
+        val c2Focals = c2.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+            ?.filter { it > 0f }.orEmpty()
+        val cmFocals = chars?.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+            ?.filter { it > 0f }.orEmpty()
+        val focalLengths = if (cmFocals.size > c2Focals.size) cmFocals else c2Focals.ifEmpty { cmFocals }
         val physicalSize = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
             ?: chars?.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        val activeArray = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+            ?: chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        val pixelArray = c2.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+            ?: chars?.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        val activeSensorW = computeActiveSensorWidthMm(physicalSize?.width, activeArray?.width(), pixelArray?.width)
+        val activeSensorH = computeActiveSensorHeightMm(physicalSize?.height, activeArray?.height(), pixelArray?.height)
         val availCaps = c2.getCameraCharacteristic(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
             ?.takeIf { it.isNotEmpty() }
             ?: chars?.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.takeIf { it.isNotEmpty() }
@@ -709,8 +716,8 @@ object CameraLensResolver {
             cameraId = id,
             lensFacing = facing,
             focalLengthsMm = focalLengths,
-            sensorWidthMm = physicalSize?.width,
-            sensorHeightMm = physicalSize?.height,
+            sensorWidthMm = activeSensorW,
+            sensorHeightMm = activeSensorH,
             minZoomRatio = minZoom,
             maxZoomRatio = maxZoom,
             isBackwardCompatible = isBackward,
@@ -735,6 +742,10 @@ object CameraLensResolver {
             ?.filter { it > 0f }
             ?: emptyList()
         val physicalSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        val pixelArray = chars.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+        val activeSensorW = computeActiveSensorWidthMm(physicalSize?.width, activeArray?.width(), pixelArray?.width)
+        val activeSensorH = computeActiveSensorHeightMm(physicalSize?.height, activeArray?.height(), pixelArray?.height)
         val availCaps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
         val isBackward = availCaps == null ||
             CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE in availCaps
@@ -764,8 +775,8 @@ object CameraLensResolver {
             cameraId = cameraId,
             lensFacing = facing,
             focalLengthsMm = focalLengths,
-            sensorWidthMm = physicalSize?.width,
-            sensorHeightMm = physicalSize?.height,
+            sensorWidthMm = activeSensorW,
+            sensorHeightMm = activeSensorH,
             minZoomRatio = minZoom,
             maxZoomRatio = maxZoom,
             isBackwardCompatible = isBackward,
@@ -777,5 +788,31 @@ object CameraLensResolver {
             hasMultiResolutionStreamMap = hasMultiResMap,
             isInCameraIdList = isInCameraIdList
         )
+    }
+
+    private fun computeActiveSensorWidthMm(
+        fullWidthMm: Float?,
+        activeWidthPx: Int?,
+        pixelWidthPx: Int?
+    ): Float? {
+        if (fullWidthMm == null || fullWidthMm <= 0.5f) return fullWidthMm
+        if (activeWidthPx == null || pixelWidthPx == null || activeWidthPx <= 0 || pixelWidthPx <= 0) {
+            return fullWidthMm
+        }
+        val cropFactor = (activeWidthPx.toFloat() / pixelWidthPx.toFloat()).coerceIn(0.4f, 1.0f)
+        return fullWidthMm * cropFactor
+    }
+
+    private fun computeActiveSensorHeightMm(
+        fullHeightMm: Float?,
+        activeHeightPx: Int?,
+        pixelHeightPx: Int?
+    ): Float? {
+        if (fullHeightMm == null || fullHeightMm <= 0.5f) return fullHeightMm
+        if (activeHeightPx == null || pixelHeightPx == null || activeHeightPx <= 0 || pixelHeightPx <= 0) {
+            return fullHeightMm
+        }
+        val cropFactor = (activeHeightPx.toFloat() / pixelHeightPx.toFloat()).coerceIn(0.4f, 1.0f)
+        return fullHeightMm * cropFactor
     }
 }

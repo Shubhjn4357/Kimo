@@ -125,6 +125,7 @@ object TimelineEngine {
     const val MIN_CLIP_DURATION_US = 250_000L
     const val SNAP_THRESHOLD_US = 180_000L
     const val CANVAS_CENTER_SNAP_THRESHOLD = 0.035f
+    const val AUTO_NEW_LANE_BELOW_TRACK_ID = "__AUTO_NEW_LANE_BELOW__"
 
     fun clipDurationUs(clip: EditorClip): Long {
         val raw = (clip.sourceEndUs - clip.sourceStartUs).coerceAtLeast(MIN_CLIP_DURATION_US)
@@ -317,17 +318,19 @@ object TimelineEngine {
         val movedDurationUs = clipDurationUs(clip)
         val movedClip = clip.copy(timelineStartUs = snap.snappedTimeUs)
 
-        // Check if dropping onto same track or another visual track causes an overlap:
-        // auto-stack onto a clean upper layer so overlaid assets stay visible on top!
-        val requestedTarget = project.tracks.firstOrNull { it.id == targetTrackId }
+        // Check if dropping onto same track or another track causes an overlap:
+        // auto-stack onto a clean new layer so overlaid visuals & overlapping audio NEVER collide!
+        val createNewLaneBelow = !createNewStackAbove && targetTrackId == AUTO_NEW_LANE_BELOW_TRACK_ID
+        val requestedTarget = if (createNewLaneBelow) null else project.tracks.firstOrNull { it.id == targetTrackId }
         val shouldAutoStackOverlap = !createNewStackAbove &&
+            !createNewLaneBelow &&
             requestedTarget != null &&
             !requestedTarget.locked &&
-            (requestedTarget.type.isVisualTrack || requestedTarget.type == TrackType.TEXT) &&
+            (requestedTarget.type.isVisualTrack || requestedTarget.type == TrackType.TEXT || requestedTarget.type.isAudioTrack) &&
             targetTrackId != sourceTrackId &&
             hasTimeOverlap(requestedTarget, snap.snappedTimeUs, movedDurationUs, excludeClipId = clipId)
 
-        if (!createNewStackAbove && !shouldAutoStackOverlap && targetTrackId == sourceTrackId) {
+        if (!createNewStackAbove && !createNewLaneBelow && !shouldAutoStackOverlap && targetTrackId == sourceTrackId) {
             val (movedProject, didSnap) = moveClip(
                 project = project,
                 trackId = sourceTrackId,
@@ -339,17 +342,21 @@ object TimelineEngine {
             return Triple(movedProject, sourceTrackId, didSnap)
         }
 
-        if (createNewStackAbove || shouldAutoStackOverlap) {
+        if (createNewStackAbove || createNewLaneBelow || shouldAutoStackOverlap) {
             val newType = when {
                 requestedTarget?.type == TrackType.TEXT || sourceTrack.type == TrackType.TEXT -> TrackType.TEXT
                 sourceTrack.type == TrackType.STICKER || sourceTrack.type == TrackType.GRAPHIC -> sourceTrack.type
                 sourceTrack.type == TrackType.VIDEO || sourceTrack.type == TrackType.IMAGE || sourceTrack.type == TrackType.OVERLAY -> TrackType.OVERLAY
-                sourceTrack.type.isAudioTrack -> sourceTrack.type
+                sourceTrack.type.isAudioTrack -> requestedTarget?.type?.takeIf { it.isAudioTrack } ?: sourceTrack.type
                 else -> sourceTrack.type
             }
-            // If moving from base VIDEO to an overlay layer, scale nicely as PiP if still full 1.0x
-            val stackedClip = if (sourceTrack.type == TrackType.VIDEO && newType == TrackType.OVERLAY &&
-                abs(movedClip.transform.scaleX - 1f) < 0.02f && abs(movedClip.transform.scaleY - 1f) < 0.02f
+            // If promoting from base VIDEO to an overlay layer above, scale nicely as PiP if still full 1.0x
+            val stackedClip = if (
+                (createNewStackAbove || shouldAutoStackOverlap) &&
+                sourceTrack.type == TrackType.VIDEO &&
+                newType == TrackType.OVERLAY &&
+                abs(movedClip.transform.scaleX - 1f) < 0.02f &&
+                abs(movedClip.transform.scaleY - 1f) < 0.02f
             ) {
                 movedClip.copy(transform = movedClip.transform.copy(scaleX = 0.68f, scaleY = 0.68f))
             } else {
@@ -371,7 +378,8 @@ object TimelineEngine {
             val stripped = project.tracks.map { t ->
                 if (t.id == sourceTrackId) t.copy(clips = t.clips.filterNot { it.id == clipId }) else t
             }
-            val nextTracks = pruneEmptyDynamicTracks(listOf(createdTrack) + stripped)
+            val ordered = if (createNewLaneBelow) stripped + listOf(createdTrack) else listOf(createdTrack) + stripped
+            val nextTracks = pruneEmptyDynamicTracks(ordered)
             val next = project.copy(tracks = nextTracks)
             return Triple(next.copy(durationUs = computeProjectDurationUs(next)), newTrackId, snap.didSnap)
         }
