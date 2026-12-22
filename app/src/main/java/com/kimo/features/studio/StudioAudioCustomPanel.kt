@@ -707,6 +707,40 @@ fun StudioAudioCustomPanel(
                     )
                 }
 
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val eqPresets = listOf(
+                        Triple("Flat", Triple(0f, 0f, 0f), "audio_eq_preset_flat"),
+                        Triple("Podcast", Triple(2f, 3.5f, 2.5f), "audio_eq_preset_podcast"),
+                        Triple("Warm", Triple(4f, 0.5f, -1.5f), "audio_eq_preset_warm"),
+                        Triple("Crisp", Triple(-1.5f, 1.5f, 4.5f), "audio_eq_preset_crisp"),
+                        Triple("Voice Boost", Triple(-2f, 5f, 2f), "audio_eq_preset_voice_boost"),
+                        Triple("De-ess", Triple(0f, 1.5f, -4f), "audio_eq_preset_deess")
+                    )
+                    eqPresets.forEach { (label, gains, tag) ->
+                        val (lo, mid, hi) = gains
+                        val isMatch = kotlin.math.abs(spec.eqLowDb - lo) < 0.25f &&
+                            kotlin.math.abs(spec.eqMidDb - mid) < 0.25f &&
+                            kotlin.math.abs(spec.eqHighDb - hi) < 0.25f
+                        EditsCustomChip(
+                            label = label,
+                            selected = isMatch,
+                            onClick = {
+                                onBeginEdit()
+                                onUpdateAudioSpec(
+                                    spec.copy(eqLowDb = lo, eqMidDb = mid, eqHighDb = hi)
+                                )
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = tag
+                        )
+                    }
+                }
+
                 val eqCurveColor = MaterialTheme.colorScheme.primary
                 val eqGuideColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 Box(

@@ -88,7 +88,7 @@ enum class StudioToolOption(
     SFX("Sounds", AudioIcons.Waveform, "dock_tool_sfx"),
     STICKERS("Stickers", MediaIcons.Sticker, "dock_tool_stickers"),
     TRANSITIONS("Blend", AppIcons.Swap, "dock_tool_transitions"),
-    CUT("Split & Speed", EditorIcons.Split, "dock_tool_cut"),
+    CUT("Cut", EditorIcons.Split, "dock_tool_cut"),
     TRANSFORM("Move", EditorIcons.Transform, "dock_tool_transform"),
     MOTION("Animate", AppIcons.Sparkle, "dock_tool_motion"),
     TRACKING("Tracking", EditorIcons.Cutout, "dock_tool_tracking"),
@@ -177,6 +177,7 @@ object StudioContextualTools {
                     StudioToolOption.DELETE
                 )
                 TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
+                    StudioToolOption.CUT,
                     StudioToolOption.TRANSFORM,
                     StudioToolOption.EDIT_TEXT,
                     StudioToolOption.DEPTH_TEXT,
@@ -192,10 +193,10 @@ object StudioContextualTools {
                     StudioToolOption.LOOKS,
                     StudioToolOption.FRAMES,
                     StudioToolOption.LAYERS,
-                    StudioToolOption.CUT,
                     StudioToolOption.DELETE
                 )
                 TrackType.TEXT -> listOf(
+                    StudioToolOption.CUT,
                     StudioToolOption.EDIT_TEXT,
                     StudioToolOption.DEPTH_TEXT,
                     StudioToolOption.MOTION,
@@ -203,19 +204,18 @@ object StudioContextualTools {
                     StudioToolOption.TRANSFORM,
                     StudioToolOption.SUBTITLES,
                     StudioToolOption.FORMAT,
-                    StudioToolOption.CUT,
                     StudioToolOption.DELETE
                 )
                 TrackType.SUBTITLE -> listOf(
+                    StudioToolOption.CUT,
                     StudioToolOption.SUBTITLES,
                     StudioToolOption.EDIT_TEXT,
                     StudioToolOption.FORMAT,
-                    StudioToolOption.CUT,
                     StudioToolOption.DELETE
                 )
                 TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
-                    StudioToolOption.AUDIO,
                     StudioToolOption.CUT,
+                    StudioToolOption.AUDIO,
                     StudioToolOption.MUSIC,
                     StudioToolOption.SFX,
                     StudioToolOption.FORMAT,

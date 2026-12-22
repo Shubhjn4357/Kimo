@@ -44,9 +44,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -910,6 +914,20 @@ internal fun StudioFloatingToolPanelBody(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
+                val matchContext = LocalContext.current
+                val matchScope = androidx.compose.runtime.rememberCoroutineScope()
+                val referenceShots = remember(project.tracks, clip.id, thumbnailsByAssetId) {
+                    project.tracks
+                        .filter { it.type == com.kimo.core.model.TrackType.VIDEO || it.type == com.kimo.core.model.TrackType.OVERLAY || it.type == com.kimo.core.model.TrackType.IMAGE }
+                        .flatMap { it.clips }
+                        .filter { it.id != clip.id }
+                        .mapNotNull { other ->
+                            val thumb = thumbnailsByAssetId[other.assetId]?.firstOrNull()
+                                ?: project.assets.firstOrNull { it.id == other.assetId }?.localPath
+                            thumb?.takeIf { it.isNotBlank() }?.let { other.label.ifBlank { "Clip" } to it }
+                        }
+                        .take(6)
+                }
                 StudioColorGradingPanel(
                     colorGrade = clip.colorGrade,
                     customPresets = project.customColorPresets,
@@ -937,7 +955,26 @@ internal fun StudioFloatingToolPanelBody(
                     onCopyClipAttributes = onCopyClipAttributes,
                     onOpenPasteAttributes = onOpenPasteAttributes,
                     simpleStudioMode = simpleStudioMode,
-                    savedCameraLooks = savedCameraLooks
+                    savedCameraLooks = savedCameraLooks,
+                    referenceShots = referenceShots,
+                    onMatchShotToReference = { refModel ->
+                        val srcModel = selectedClipPreviewModel ?: return@StudioColorGradingPanel
+                        matchScope.launch {
+                            val matched = withContext(Dispatchers.IO) {
+                                val srcStats = com.kimo.core.color.ColorMatchEngine.extractStatsFromModel(matchContext, srcModel)
+                                val refStats = com.kimo.core.color.ColorMatchEngine.extractStatsFromModel(matchContext, refModel)
+                                if (srcStats != null && refStats != null) {
+                                    com.kimo.core.color.ColorMatchEngine.computeColorMatchGrade(srcStats, refStats)
+                                } else null
+                            }
+                            if (matched != null) {
+                                onUpdateColorGrade(matched.copy(
+                                    lensDistortion = clip.colorGrade.lensDistortion,
+                                    deflickerStrength = clip.colorGrade.deflickerStrength
+                                ))
+                            }
+                        }
+                    }
                 )
             }
         }

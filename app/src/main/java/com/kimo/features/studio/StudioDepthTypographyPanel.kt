@@ -1,15 +1,27 @@
 package com.kimo.features.studio
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,9 +31,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.kimo.core.model.DepthRevealAnimation
 import com.kimo.core.model.DepthTypographySpec
 import com.kimo.core.ui.icons.AppIcons
@@ -36,12 +56,86 @@ import com.kimo.design.tokens.KimoHaptics
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class DepthPanelTab(val label: String) {
-    TEXT("Text"),
-    STYLE("Style"),
-    MOTION("Motion"),
-    DEPTH("Depth Mask")
+private enum class DepthEditorMode(val label: String) {
+    EASY("Easy"),
+    FINE_TUNE("Fine-Tune")
 }
+
+private data class DepthQuickLook(
+    val id: String,
+    val label: String,
+    val fontId: String,
+    val gradientId: String,
+    val primaryHex: Long,
+    val accentHex: Long,
+    val glowEnabled: Boolean,
+    val glowIntensity: Float,
+    val animation: DepthRevealAnimation,
+    val letterSpacingEm: Float
+)
+
+private val DEPTH_QUICK_LOOKS = listOf(
+    DepthQuickLook(
+        id = "editorial",
+        label = "Editorial",
+        fontId = "anton",
+        gradientId = "editorial",
+        primaryHex = 0xFFFFFFFFL,
+        accentHex = 0xFFCBD5E1L,
+        glowEnabled = false,
+        glowIntensity = 0.25f,
+        animation = DepthRevealAnimation.RISE_BEHIND,
+        letterSpacingEm = 0.04f
+    ),
+    DepthQuickLook(
+        id = "viral_pop",
+        label = "Viral Pop",
+        fontId = "bebas_neue",
+        gradientId = "sunset",
+        primaryHex = 0xFFFDE047L,
+        accentHex = 0xFFFB7185L,
+        glowEnabled = true,
+        glowIntensity = 0.50f,
+        animation = DepthRevealAnimation.KINETIC_ZOOM,
+        letterSpacingEm = 0.06f
+    ),
+    DepthQuickLook(
+        id = "cinema_gold",
+        label = "Cinema Gold",
+        fontId = "playfair_display",
+        gradientId = "gold",
+        primaryHex = 0xFFFEF08AL,
+        accentHex = 0xFFF59E0BL,
+        glowEnabled = true,
+        glowIntensity = 0.35f,
+        animation = DepthRevealAnimation.SPLIT_HORIZON,
+        letterSpacingEm = 0.08f
+    ),
+    DepthQuickLook(
+        id = "neon_pulse",
+        label = "Neon Pulse",
+        fontId = "syne",
+        gradientId = "cyber",
+        primaryHex = 0xFF38BDF8L,
+        accentHex = 0xFFA855F7L,
+        glowEnabled = true,
+        glowIntensity = 0.72f,
+        animation = DepthRevealAnimation.MASKED_SLIDE,
+        letterSpacingEm = 0.05f
+    ),
+    DepthQuickLook(
+        id = "minimal",
+        label = "Minimal",
+        fontId = "space_grotesk",
+        gradientId = "solid",
+        primaryHex = 0xFFFFFFFFL,
+        accentHex = 0xFFFFFFFFL,
+        glowEnabled = false,
+        glowIntensity = 0.2f,
+        animation = DepthRevealAnimation.RISE_BEHIND,
+        letterSpacingEm = 0.12f
+    )
+)
 
 private val DEPTH_PRIMARY_SWATCHES = listOf(
     0xFFFFFFFFL,
@@ -66,9 +160,9 @@ private val DEPTH_ACCENT_SWATCHES = listOf(
 )
 
 /**
- * Dedicated Behind-Subject Depth Typography & Depth Mask Studio panel.
- * Cleanly separates Text, Style, Motion/Layout, and Depth Mask precision controls into
- * lightweight tabs so every customization is easy to reach without clutter.
+ * Dedicated, simplified Depth Text Studio.
+ * Default "Easy" view exposes a live preview card, 1-tap Look presets, Behind/Front placement toggle,
+ * headline input, font row, and 3 essential sliders. Advanced precision knobs live cleanly under "Fine-Tune".
  */
 @Composable
 fun StudioDepthTypographyPanel(
@@ -81,7 +175,7 @@ fun StudioDepthTypographyPanel(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    var activeTab by rememberSaveable { mutableStateOf(DepthPanelTab.TEXT) }
+    var editorMode by rememberSaveable { mutableStateOf(DepthEditorMode.EASY) }
     var showSaveTemplateDialog by rememberSaveable { mutableStateOf(false) }
     var templateNameDraft by rememberSaveable { mutableStateOf("") }
 
@@ -119,8 +213,9 @@ fun StudioDepthTypographyPanel(
         modifier = modifier
             .fillMaxWidth()
             .testTag("studio_depth_typography_panel"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Header: Enable switch + AI Style + Save
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -170,25 +265,80 @@ fun StudioDepthTypographyPanel(
         }
 
         if (!depthTypography.enabled) {
-            Text(
-                text = "Enable Depth Text to place bold animated typography behind your subject with customizable depth masking.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            // Friendly empty-state quick start card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        KimoHaptics.performConfirm(view, hapticsEnabled)
+                        onUpdateDepthTypography(
+                            depthTypography.copy(
+                                enabled = true,
+                                headline = depthTypography.headline.ifBlank { "MAKE IT COUNT" },
+                                cutoutOcclusionEnabled = true
+                            )
+                        )
+                    }
+                    .padding(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
+                    ) {
+                        Icon(
+                            imageVector = EditorIcons.Layers,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Tap to place text behind your subject",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Pick a look card, type your hook, and drag it right on the video.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
             return
         }
 
-        EditsUnderlineTabRow(
-            items = DepthPanelTab.entries,
-            selectedItem = activeTab,
-            labelProvider = { it.label },
-            onSelect = { activeTab = it },
-            hapticsEnabled = hapticsEnabled,
-            testTagPrefix = "depth_panel_tab"
+        // Live mini preview card so edits feel instant and visual
+        DepthTextLivePreviewCard(
+            spec = depthTypography,
+            modifier = Modifier.fillMaxWidth()
         )
 
-        when (activeTab) {
-            DepthPanelTab.TEXT -> {
+        // Two simple modes: Easy (default) vs Fine-Tune
+        EditsUnderlineTabRow(
+            items = DepthEditorMode.entries,
+            selectedItem = editorMode,
+            labelProvider = { it.label },
+            onSelect = { editorMode = it },
+            hapticsEnabled = hapticsEnabled,
+            testTagPrefix = "depth_editor_mode"
+        )
+
+        when (editorMode) {
+            DepthEditorMode.EASY -> {
+                // 1) Headline input
                 OutlinedTextField(
                     value = depthTypography.headline,
                     onValueChange = { next ->
@@ -202,19 +352,115 @@ fun StudioDepthTypographyPanel(
                         .testTag("depth_text_headline_input")
                 )
 
-                OutlinedTextField(
-                    value = depthTypography.kicker,
-                    onValueChange = { next ->
-                        onUpdateDepthTypography(depthTypography.copy(kicker = next.take(32)))
-                    },
-                    label = { Text("Kicker / Subhead (optional)") },
-                    placeholder = { Text("CHAPTER 01") },
-                    singleLine = true,
+                // 2) Placement toggle: Behind Subject vs In Front
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PlacementChoicePill(
+                        label = "Behind Subject",
+                        selected = depthTypography.cutoutOcclusionEnabled,
+                        icon = EditorIcons.Cutout,
+                        onClick = {
+                            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                            onUpdateDepthTypography(depthTypography.copy(cutoutOcclusionEnabled = true))
+                        },
+                        testTag = "depth_place_behind_btn",
+                        modifier = Modifier.weight(1f)
+                    )
+                    PlacementChoicePill(
+                        label = "In Front",
+                        selected = !depthTypography.cutoutOcclusionEnabled,
+                        icon = EditorIcons.Text,
+                        onClick = {
+                            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                            onUpdateDepthTypography(depthTypography.copy(cutoutOcclusionEnabled = false))
+                        },
+                        testTag = "depth_place_front_btn",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // 3) 1-tap Look Presets
+                Text(
+                    text = "Quick Looks",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("depth_text_kicker_input")
-                )
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DEPTH_QUICK_LOOKS.forEach { look ->
+                        val isActive = depthTypography.gradientStyleId.equals(look.gradientId, true) &&
+                            depthTypography.fontId.equals(look.fontId, true)
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSegmentSelect(view, hapticsEnabled)
+                                onUpdateDepthTypography(
+                                    depthTypography.copy(
+                                        fontId = look.fontId,
+                                        gradientStyleId = look.gradientId,
+                                        primaryColorHex = look.primaryHex,
+                                        accentColorHex = look.accentHex,
+                                        glowEnabled = look.glowEnabled,
+                                        glowIntensity = look.glowIntensity,
+                                        revealAnimation = look.animation,
+                                        letterSpacingEm = look.letterSpacingEm
+                                    )
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = BorderStroke(
+                                width = if (isActive) 1.5.dp else 1.dp,
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 88.dp, minHeight = 52.dp)
+                                .testTag("depth_quick_look_${look.id}")
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(42.dp)
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(Color(look.primaryHex), Color(look.accentHex))
+                                            )
+                                        )
+                                )
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Text(
+                                    text = look.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
 
+                // 4) Font quick strip
                 val fontChoices = remember {
                     listOf(
                         "anton" to "Anton",
@@ -242,6 +488,63 @@ fun StudioDepthTypographyPanel(
                         )
                     }
                 }
+
+                // 5) Just the 3 core sliders
+                StudioSlider(
+                    label = "Size",
+                    valueText = "${(depthTypography.scaleFactor * 100f).roundToInt()}%",
+                    value = depthTypography.scaleFactor.coerceIn(0.55f, 1.85f),
+                    onValueChange = { onUpdateDepthTypography(depthTypography.copy(scaleFactor = it)) },
+                    valueRange = 0.55f..1.85f,
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "depth_text_scale_slider"
+                )
+
+                StudioSlider(
+                    label = "Height",
+                    valueText = "${(depthTypography.verticalBias * 100f).roundToInt()}%",
+                    value = depthTypography.verticalBias.coerceIn(0.10f, 0.84f),
+                    onValueChange = { onUpdateDepthTypography(depthTypography.copy(verticalBias = it)) },
+                    valueRange = 0.10f..0.84f,
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "depth_text_vertical_slider"
+                )
+
+                if (depthTypography.cutoutOcclusionEnabled) {
+                    StudioSlider(
+                        label = "Edge Softness",
+                        valueText = "${(depthTypography.edgeFeather * 100f).roundToInt()}%",
+                        value = depthTypography.edgeFeather.coerceIn(0.02f, 0.45f),
+                        onValueChange = { onUpdateDepthTypography(depthTypography.copy(edgeFeather = it)) },
+                        valueRange = 0.02f..0.45f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "depth_mask_feather_slider"
+                    )
+                }
+
+                Text(
+                    text = "Tip: Drag or pinch directly on the video preview to move your text.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            DepthEditorMode.FINE_TUNE -> {
+                OutlinedTextField(
+                    value = depthTypography.kicker,
+                    onValueChange = { next ->
+                        onUpdateDepthTypography(depthTypography.copy(kicker = next.take(32)))
+                    },
+                    label = { Text("Kicker / Subhead (optional)") },
+                    placeholder = { Text("CHAPTER 01") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("depth_text_kicker_input")
+                )
 
                 Row(
                     modifier = Modifier
@@ -272,16 +575,44 @@ fun StudioDepthTypographyPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "depth_text_reset_pos"
                     )
+                    StudioBorderlessButton(
+                        text = "Reset Mask",
+                        leadingIcon = AppIcons.Reset,
+                        onClick = {
+                            onUpdateDepthTypography(
+                                depthTypography.copy(
+                                    confidenceThreshold = 0.52f,
+                                    edgeFeather = 0.18f
+                                )
+                            )
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "depth_mask_reset_button"
+                    )
                 }
 
-                Text(
-                    text = "Tip: Drag, pinch, or twist directly on the preview canvas to position.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                KimoColorPaletteRow(
+                    selectedHex = depthTypography.primaryColorHex,
+                    onSelectHex = { hex ->
+                        onUpdateDepthTypography(depthTypography.copy(primaryColorHex = hex))
+                    },
+                    label = "Primary",
+                    swatches = DEPTH_PRIMARY_SWATCHES,
+                    hapticsEnabled = hapticsEnabled,
+                    testTagPrefix = "depth_text_primary_color"
                 )
-            }
 
-            DepthPanelTab.STYLE -> {
+                KimoColorPaletteRow(
+                    selectedHex = depthTypography.accentColorHex,
+                    onSelectHex = { hex ->
+                        onUpdateDepthTypography(depthTypography.copy(accentColorHex = hex))
+                    },
+                    label = "Accent",
+                    swatches = DEPTH_ACCENT_SWATCHES,
+                    hapticsEnabled = hapticsEnabled,
+                    testTagPrefix = "depth_text_accent_color"
+                )
+
                 val gradientChoices = remember {
                     listOf(
                         "editorial" to "Editorial",
@@ -308,28 +639,6 @@ fun StudioDepthTypographyPanel(
                     }
                 }
 
-                KimoColorPaletteRow(
-                    selectedHex = depthTypography.primaryColorHex,
-                    onSelectHex = { hex ->
-                        onUpdateDepthTypography(depthTypography.copy(primaryColorHex = hex))
-                    },
-                    label = "Primary",
-                    swatches = DEPTH_PRIMARY_SWATCHES,
-                    hapticsEnabled = hapticsEnabled,
-                    testTagPrefix = "depth_text_primary_color"
-                )
-
-                KimoColorPaletteRow(
-                    selectedHex = depthTypography.accentColorHex,
-                    onSelectHex = { hex ->
-                        onUpdateDepthTypography(depthTypography.copy(accentColorHex = hex))
-                    },
-                    label = "Accent",
-                    swatches = DEPTH_ACCENT_SWATCHES,
-                    hapticsEnabled = hapticsEnabled,
-                    testTagPrefix = "depth_text_accent_color"
-                )
-
                 StudioSettingSwitchRow(
                     title = "Luminous Glow",
                     checked = depthTypography.glowEnabled,
@@ -337,7 +646,6 @@ fun StudioDepthTypographyPanel(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "depth_text_glow_switch"
                 )
-
                 if (depthTypography.glowEnabled) {
                     StudioSlider(
                         label = "Glow Intensity",
@@ -361,9 +669,7 @@ fun StudioDepthTypographyPanel(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "depth_text_spacing_slider"
                 )
-            }
 
-            DepthPanelTab.MOTION -> {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -393,28 +699,6 @@ fun StudioDepthTypographyPanel(
                 )
 
                 StudioSlider(
-                    label = "Size",
-                    valueText = "${(depthTypography.scaleFactor * 100f).roundToInt()}%",
-                    value = depthTypography.scaleFactor.coerceIn(0.55f, 1.85f),
-                    onValueChange = { onUpdateDepthTypography(depthTypography.copy(scaleFactor = it)) },
-                    valueRange = 0.55f..1.85f,
-                    compact = true,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "depth_text_scale_slider"
-                )
-
-                StudioSlider(
-                    label = "Vertical Position",
-                    valueText = "${(depthTypography.verticalBias * 100f).roundToInt()}%",
-                    value = depthTypography.verticalBias.coerceIn(0.10f, 0.84f),
-                    onValueChange = { onUpdateDepthTypography(depthTypography.copy(verticalBias = it)) },
-                    valueRange = 0.10f..0.84f,
-                    compact = true,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "depth_text_vertical_slider"
-                )
-
-                StudioSlider(
                     label = "Rotation",
                     valueText = "${depthTypography.rotationDegrees.roundToInt()}°",
                     value = depthTypography.rotationDegrees.coerceIn(-35f, 35f),
@@ -424,6 +708,19 @@ fun StudioDepthTypographyPanel(
                     hapticsEnabled = hapticsEnabled,
                     testTag = "depth_text_rotation_slider"
                 )
+
+                if (depthTypography.cutoutOcclusionEnabled) {
+                    StudioSlider(
+                        label = "Mask Precision",
+                        valueText = "${(depthTypography.confidenceThreshold * 100f).roundToInt()}%",
+                        value = depthTypography.confidenceThreshold.coerceIn(0.20f, 0.85f),
+                        onValueChange = { onUpdateDepthTypography(depthTypography.copy(confidenceThreshold = it)) },
+                        valueRange = 0.20f..0.85f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "depth_mask_threshold_slider"
+                    )
+                }
 
                 val maxSec = (projectDurationUs.coerceAtLeast(3_000_000L) / 1_000_000f).coerceIn(3f, 120f)
                 val startSec = (depthTypography.startUs / 1_000_000f).coerceIn(0f, (maxSec - 0.5f).coerceAtLeast(0f))
@@ -459,73 +756,143 @@ fun StudioDepthTypographyPanel(
                     testTag = "depth_text_end_slider"
                 )
             }
+        }
+    }
+}
 
-            DepthPanelTab.DEPTH -> {
-                StudioSettingSwitchRow(
-                    title = "Place Behind Subject",
-                    leadingIcon = EditorIcons.Cutout,
-                    checked = depthTypography.cutoutOcclusionEnabled,
-                    onCheckedChange = {
-                        onUpdateDepthTypography(depthTypography.copy(cutoutOcclusionEnabled = it))
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "depth_mask_occlusion_switch"
+@Composable
+private fun DepthTextLivePreviewCard(
+    spec: DepthTypographySpec,
+    modifier: Modifier = Modifier
+) {
+    val displayHeadline = (spec.headline.ifBlank { "MAKE IT COUNT" }).let {
+        if (spec.uppercase) it.uppercase(Locale.getDefault()) else it
+    }
+    val primary = Color(spec.primaryColorHex)
+    val accent = Color(spec.accentColorHex)
+    val textBrush = if (spec.gradientStyleId.equals("solid", true)) {
+        Brush.horizontalGradient(listOf(primary, primary))
+    } else {
+        Brush.horizontalGradient(listOf(primary, accent))
+    }
+    Box(
+        modifier = modifier
+            .height(64.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF0E121A), Color(0xFF1A2232))
                 )
-
-                if (depthTypography.cutoutOcclusionEnabled) {
-                    StudioSlider(
-                        label = "Mask Precision",
-                        valueText = "${(depthTypography.confidenceThreshold * 100f).roundToInt()}%",
-                        value = depthTypography.confidenceThreshold.coerceIn(0.20f, 0.85f),
-                        onValueChange = {
-                            onUpdateDepthTypography(depthTypography.copy(confidenceThreshold = it))
-                        },
-                        valueRange = 0.20f..0.85f,
-                        compact = true,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "depth_mask_threshold_slider"
-                    )
-
-                    StudioSlider(
-                        label = "Edge Softness",
-                        valueText = "${(depthTypography.edgeFeather * 100f).roundToInt()}%",
-                        value = depthTypography.edgeFeather.coerceIn(0.02f, 0.45f),
-                        onValueChange = {
-                            onUpdateDepthTypography(depthTypography.copy(edgeFeather = it))
-                        },
-                        valueRange = 0.02f..0.45f,
-                        compact = true,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "depth_mask_feather_slider"
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        StudioBorderlessButton(
-                            text = "Reset Mask",
-                            leadingIcon = AppIcons.Reset,
-                            onClick = {
-                                onUpdateDepthTypography(
-                                    depthTypography.copy(
-                                        confidenceThreshold = 0.52f,
-                                        edgeFeather = 0.18f
-                                    )
-                                )
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "depth_mask_reset_button"
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "Turn on 'Place Behind Subject' to tuck the headline smoothly behind people in the foreground.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(0.74f)) {
+            if (spec.kicker.isNotBlank()) {
+                Text(
+                    text = if (spec.uppercase) spec.kicker.uppercase(Locale.getDefault()) else spec.kicker,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        letterSpacing = 1.6.sp,
+                        color = accent.copy(alpha = 0.88f)
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
+            Text(
+                text = displayHeadline,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Black,
+                    brush = textBrush,
+                    letterSpacing = (spec.letterSpacingEm * 12f).sp,
+                    shadow = if (spec.glowEnabled) {
+                        Shadow(
+                            color = accent.copy(alpha = 0.65f * spec.glowIntensity),
+                            offset = Offset.Zero,
+                            blurRadius = 18f * spec.glowIntensity.coerceIn(0.2f, 1f)
+                        )
+                    } else null
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Surface(
+            shape = CircleShape,
+            color = if (spec.cutoutOcclusionEnabled) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+            } else {
+                Color.White.copy(alpha = 0.12f)
+            },
+            border = BorderStroke(
+                width = 0.8.dp,
+                color = if (spec.cutoutOcclusionEnabled) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                } else {
+                    Color.White.copy(alpha = 0.28f)
+                }
+            ),
+            modifier = Modifier.align(Alignment.CenterEnd)
+        ) {
+            Text(
+                text = if (spec.cutoutOcclusionEnabled) "BEHIND" else "FRONT",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (spec.cutoutOcclusionEnabled) MaterialTheme.colorScheme.primary else Color.White,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlacementChoicePill(
+    label: String,
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            width = if (selected) 1.4.dp else 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            }
+        ),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
         }
     }
 }

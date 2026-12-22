@@ -1329,6 +1329,7 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
     onDuplicateSelectedClip: () -> Unit,
     onToggleSelectedTrackLock: () -> Unit,
     onShiftClipLayerOrder: (Boolean) -> Unit,
+    onQuickSplitAtPlayhead: (() -> Unit)? = null,
     onToggleTeleprompter: () -> Unit,
     onToggleMonitorVideo: () -> Unit,
     onStartRecording: () -> Unit,
@@ -1366,7 +1367,8 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
                             grade.saturation != 0f || grade.temperature != 0f || grade.tint != 0f ||
                             grade.highlights != 0f || grade.shadows != 0f || grade.whites != 0f ||
                             grade.blacks != 0f || grade.vibrance != 0f || grade.sharpness > 0f ||
-                            grade.vignette > 0f || grade.fade > 0f
+                            grade.vignette > 0f || grade.fade > 0f ||
+                            grade.lensDistortion != 0f || grade.deflickerStrength > 0f
                         )
                 ) {
                     add(StudioToolOption.COLOR)
@@ -1412,9 +1414,6 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
                 if (effectiveVisualClip?.motionTrackBinding != null) {
                     add(StudioToolOption.TRACKING)
                 }
-                if (effectiveVisualClip?.motionTrackBinding != null) {
-                    add(StudioToolOption.TRACKING)
-                }
                 if (project.links.isNotEmpty()) add(StudioToolOption.LINKS)
                 if (project.subtitles.isNotEmpty()) add(StudioToolOption.SUBTITLES)
                 if (project.tracks.any { t -> t.clips.any { it.doodleSpec?.strokes?.isNotEmpty() == true } }) {
@@ -1441,6 +1440,7 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
             onDuplicateSelectedClip = onDuplicateSelectedClip,
             onToggleSelectedTrackLock = onToggleSelectedTrackLock,
             onShiftClipLayerOrder = onShiftClipLayerOrder,
+            onQuickSplitAtPlayhead = onQuickSplitAtPlayhead,
             simpleStudioMode = simpleStudioMode,
             modifier = Modifier
                 .align(Alignment.BottomCenter)

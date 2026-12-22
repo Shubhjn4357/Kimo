@@ -114,35 +114,37 @@ internal object StudioDockHierarchy {
                 StudioToolOption.TRANSFORM,
                 StudioToolOption.LOOKS,
                 StudioToolOption.COLOR,
-                StudioToolOption.TRACKING,
                 StudioToolOption.AUDIO,
-                StudioToolOption.MOTION
+                StudioToolOption.MOTION,
+                StudioToolOption.TRACKING
             )
             TrackType.IMAGE, TrackType.OVERLAY, TrackType.STICKER, TrackType.GRAPHIC, TrackType.EFFECT, TrackType.ADJUSTMENT -> listOf(
+                StudioToolOption.CUT,
                 StudioToolOption.TRANSFORM,
-                StudioToolOption.COMPOSITE,
                 StudioToolOption.CUTOUTS,
-                StudioToolOption.TRACKING,
+                StudioToolOption.COMPOSITE,
                 StudioToolOption.MOTION,
                 StudioToolOption.COLOR,
-                StudioToolOption.CUT
+                StudioToolOption.TRACKING
             )
             TrackType.TEXT -> listOf(
-                StudioToolOption.EDIT_TEXT,
-                StudioToolOption.TRACKING,
-                StudioToolOption.MOTION,
-                StudioToolOption.TRANSFORM,
                 StudioToolOption.CUT,
+                StudioToolOption.EDIT_TEXT,
+                StudioToolOption.DEPTH_TEXT,
+                StudioToolOption.TRANSFORM,
+                StudioToolOption.MOTION,
+                StudioToolOption.TRACKING,
                 StudioToolOption.DELETE
             )
             TrackType.SUBTITLE -> listOf(
-                StudioToolOption.SUBTITLES,
                 StudioToolOption.CUT,
+                StudioToolOption.SUBTITLES,
+                StudioToolOption.EDIT_TEXT,
                 StudioToolOption.DELETE
             )
             TrackType.AUDIO, TrackType.MUSIC, TrackType.VOICEOVER, TrackType.SFX -> listOf(
-                StudioToolOption.AUDIO,
                 StudioToolOption.CUT,
+                StudioToolOption.AUDIO,
                 StudioToolOption.MUSIC,
                 StudioToolOption.SFX,
                 StudioToolOption.DELETE
@@ -184,6 +186,7 @@ fun StudioSmartBottomDock(
     onDuplicateSelectedClip: () -> Unit,
     onToggleSelectedTrackLock: () -> Unit,
     onShiftClipLayerOrder: (Boolean) -> Unit,
+    onQuickSplitAtPlayhead: (() -> Unit)? = null,
     simpleStudioMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -219,6 +222,7 @@ fun StudioSmartBottomDock(
             onDuplicateSelectedClip = onDuplicateSelectedClip,
             onToggleSelectedTrackLock = onToggleSelectedTrackLock,
             onShiftClipLayerOrder = onShiftClipLayerOrder,
+            onQuickSplitAtPlayhead = onQuickSplitAtPlayhead,
             simpleStudioMode = simpleStudioMode,
             modifier = modifier
         )
@@ -597,6 +601,7 @@ private fun StudioStreamlinedContextualDock(
     onDuplicateSelectedClip: () -> Unit,
     onToggleSelectedTrackLock: () -> Unit,
     onShiftClipLayerOrder: (Boolean) -> Unit,
+    onQuickSplitAtPlayhead: (() -> Unit)? = null,
     simpleStudioMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -670,6 +675,44 @@ private fun StudioStreamlinedContextualDock(
                             maxLines = 1,
                             softWrap = false
                         )
+                    }
+                }
+
+                // Always-pinned 1-tap Split action for ANY selected tile (video, overlay, audio, text, assets)
+                if (onQuickSplitAtPlayhead != null) {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performConfirm(view, hapticsEnabled)
+                            onQuickSplitAtPlayhead()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
+                            .testTag("dock_quick_split_btn")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = EditorIcons.Split,
+                                contentDescription = "Split selected clip at playhead",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "Split",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
 
@@ -843,7 +886,7 @@ private fun StudioStreamlinedContextualDock(
                         ) {
                             if (overflowTools.isNotEmpty()) {
                                 Text(
-                                    text = "${StudioContextualTools.contextBadgeLabel(selectedTrackType)} Pro Tools",
+                                    text = "All ${StudioContextualTools.contextBadgeLabel(selectedTrackType)} Tools",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color.White.copy(alpha = 0.65f)

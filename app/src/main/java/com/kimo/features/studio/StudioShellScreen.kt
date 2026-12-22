@@ -1286,6 +1286,13 @@ private fun BoxScope.StudioBottomDockWrapper(
         onShiftClipLayerOrder = { bringForward ->
             timelineActions.onShiftClipLayerOrder(bringForward)
         },
+        onQuickSplitAtPlayhead = {
+            playback.onPausePlayback()
+            val didSplit = timelineActions.onSplitAtPlayhead(playback.playheadUs)
+            if (didSplit) {
+                ui.lastSplitCutUs = playback.playheadUs
+            }
+        },
         onSelectTool = { tool ->
             when (tool) {
                 StudioToolOption.ADD_MEDIA -> {

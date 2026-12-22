@@ -120,6 +120,23 @@ fun StudioCutSpeedPanel(
     modifier: Modifier = Modifier
 ) {
     var activeTab by rememberSaveable { mutableStateOf(CutSpeedSimpleTab.ESSENTIALS) }
+    var showMulticamDialog by rememberSaveable { mutableStateOf(false) }
+
+    if (showMulticamDialog && project != null) {
+        StudioMulticamDialog(
+            project = project,
+            playheadUs = playheadUs,
+            waveformsByKey = waveformsByKey,
+            hapticsEnabled = hapticsEnabled,
+            onDismiss = { showMulticamDialog = false },
+            onApplyOffsetToClip = { trackId, clipId, newStartUs ->
+                onMoveClip(trackId, clipId, newStartUs, playheadUs)
+            },
+            onSplitAtAngleSwitchUs = { switchUs ->
+                onSplitAtPlayhead(switchUs)
+            }
+        )
+    }
 
     Column(
         modifier = modifier
@@ -389,6 +406,30 @@ fun StudioCutSpeedPanel(
                         hapticsEnabled = hapticsEnabled,
                         testTag = "studio_action_split_next_beat"
                     )
+                    if (project != null) {
+                        EditsCustomActionPill(
+                            text = "Multicam",
+                            leadingIcon = EditorIcons.Layers,
+                            onClick = {
+                                onPausePlayback()
+                                showMulticamDialog = true
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "studio_action_multicam_sync"
+                        )
+                    }
+                    if (project != null) {
+                        EditsCustomActionPill(
+                            text = "Multicam",
+                            leadingIcon = EditorIcons.Layers,
+                            onClick = {
+                                onPausePlayback()
+                                showMulticamDialog = true
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "studio_action_multicam_sync"
+                        )
+                    }
                     EditsCustomActionPill(
                         text = "Smart Cuts",
                         leadingIcon = AppIcons.Sparkle,

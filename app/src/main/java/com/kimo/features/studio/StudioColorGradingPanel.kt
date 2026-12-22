@@ -113,6 +113,8 @@ fun StudioColorGradingPanel(
     onOpenPasteAttributes: (() -> Unit)? = null,
     simpleStudioMode: Boolean = false,
     savedCameraLooks: List<CustomColorPreset> = emptyList(),
+    referenceShots: List<Pair<String, Any?>> = emptyList(),
+    onMatchShotToReference: ((Any?) -> Unit)? = null,
     modifier: Modifier = Modifier,
     previewModel: Any? = null
 ) {
@@ -553,6 +555,88 @@ fun StudioColorGradingPanel(
                                 },
                                 testTag = "color_basic_sharpen_slider"
                             )
+                            val safeLens = colorGrade.lensDistortion.safeFinite()
+                            val lensInt = (safeLens * 100f).roundToInt()
+                            ColorSliderRow(
+                                label = "Lens Fix",
+                                valueText = if (lensInt > 0) "+$lensInt" else "$lensInt",
+                                value = safeLens,
+                                valueRange = -1f..1f,
+                                onValueChange = {
+                                    onBeginEdit()
+                                    onUpdateColorGrade(colorGrade.copy(enabled = true, lensDistortion = it))
+                                },
+                                testTag = "color_basic_lens_fix_slider"
+                            )
+                            val safeDeflicker = colorGrade.deflickerStrength.safeFinite()
+                            val deflickerInt = (safeDeflicker * 100f).roundToInt()
+                            ColorSliderRow(
+                                label = "Deflicker",
+                                valueText = "$deflickerInt%",
+                                value = safeDeflicker,
+                                valueRange = 0f..1f,
+                                onValueChange = {
+                                    onBeginEdit()
+                                    onUpdateColorGrade(colorGrade.copy(enabled = true, deflickerStrength = it))
+                                },
+                                testTag = "color_basic_deflicker_slider"
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                EditsCustomActionPill(
+                                    text = "Wide Fix",
+                                    selected = safeLens <= -0.18f,
+                                    onClick = {
+                                        onBeginEdit()
+                                        val nextLens = if (safeLens <= -0.18f) 0f else -0.28f
+                                        onUpdateColorGrade(colorGrade.copy(enabled = true, lensDistortion = nextLens))
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "color_quick_wide_fix"
+                                )
+                                EditsCustomActionPill(
+                                    text = "LED Deflicker",
+                                    selected = safeDeflicker >= 0.25f,
+                                    onClick = {
+                                        onBeginEdit()
+                                        val nextDef = if (safeDeflicker >= 0.25f) 0f else 0.45f
+                                        onUpdateColorGrade(colorGrade.copy(enabled = true, deflickerStrength = nextDef))
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "color_quick_led_deflicker"
+                                )
+                            }
+                            if (referenceShots.isNotEmpty() && onMatchShotToReference != null) {
+                                Text(
+                                    text = "Match Shot",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    referenceShots.forEachIndexed { idx, (label, model) ->
+                                        EditsCustomActionPill(
+                                            text = "Match: ${label.take(14)}",
+                                            leadingIcon = AppIcons.Sparkle,
+                                            onClick = {
+                                                onBeginEdit()
+                                                onMatchShotToReference(model)
+                                            },
+                                            hapticsEnabled = hapticsEnabled,
+                                            testTag = "color_match_shot_$idx"
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -686,7 +770,9 @@ fun StudioColorGradingPanel(
                                 com.kimo.design.components.ProAdjustParam("shadows", "Shadows", EditorIcons.AdjustContrast, colorGrade.shadows.safeFinite(), -1f..1f, (colorGrade.shadows.safeFinite() * 100f).roundToInt(), true),
                                 com.kimo.design.components.ProAdjustParam("whites", "Whites", EditorIcons.AdjustExposure, colorGrade.whites.safeFinite(), -1f..1f, (colorGrade.whites.safeFinite() * 100f).roundToInt(), true),
                                 com.kimo.design.components.ProAdjustParam("blacks", "Blacks", EditorIcons.AdjustExposure, colorGrade.blacks.safeFinite(), -1f..1f, (colorGrade.blacks.safeFinite() * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("tint", "Tint", EditorIcons.AdjustTemperature, colorGrade.tint.safeFinite(), -1f..1f, (colorGrade.tint.safeFinite() * 100f).roundToInt(), true)
+                                com.kimo.design.components.ProAdjustParam("tint", "Tint", EditorIcons.AdjustTemperature, colorGrade.tint.safeFinite(), -1f..1f, (colorGrade.tint.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("lensDistortion", "Lens Fix", EditorIcons.AspectRatio, colorGrade.lensDistortion.safeFinite(), -1f..1f, (colorGrade.lensDistortion.safeFinite() * 100f).roundToInt(), true),
+                                com.kimo.design.components.ProAdjustParam("deflicker", "Deflicker", EditorIcons.AdjustSharpen, colorGrade.deflickerStrength.safeFinite(), 0f..1f, (colorGrade.deflickerStrength.safeFinite() * 100f).roundToInt(), false)
                             )
                         }
                         val activeParam = adjustParams.firstOrNull { it.id == selectedAdjustId } ?: adjustParams.first()
@@ -727,6 +813,8 @@ fun StudioColorGradingPanel(
                                     "whites" -> colorGrade.copy(enabled = true, whites = v)
                                     "blacks" -> colorGrade.copy(enabled = true, blacks = v)
                                     "tint" -> colorGrade.copy(enabled = true, tint = v)
+                                    "lensDistortion" -> colorGrade.copy(enabled = true, lensDistortion = v)
+                                    "deflicker" -> colorGrade.copy(enabled = true, deflickerStrength = v)
                                     else -> colorGrade
                                 }
                                 onUpdateColorGrade(next)
