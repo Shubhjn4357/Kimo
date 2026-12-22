@@ -20,6 +20,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +77,7 @@ import com.kimo.core.export.ExportBitrateTier
 import com.kimo.core.export.ExportRenderProfile
 import com.kimo.core.export.ExportState
 import com.kimo.core.export.ExportVideoCodec
+import com.kimo.core.export.SocialExportPresets
 import com.kimo.core.media.AutoClipPipelineEngine
 import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.EditorProject
@@ -317,6 +321,125 @@ fun StudioExportDrawer(
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = KimoDesign.colors.success
                         )
+                    }
+                }
+
+                // One-tap social & delivery presets
+                var activeSocialPresetId by remember(project.id) { mutableStateOf<String?>(null) }
+                Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .testTag("export_social_presets_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SocialExportPresets.ALL.forEach { preset ->
+                        val selected = activeSocialPresetId == preset.id || (
+                            activeSocialPresetId == null &&
+                                renderProfile.resolution == preset.resolution &&
+                                renderProfile.fps == preset.fps &&
+                                renderProfile.codec == preset.codec &&
+                                (preset.maxFileSizeMb == null) == (renderProfile.customVideoBitrateMbps == null)
+                            )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                width = if (selected) 1.dp else 0.75.dp,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant
+                                }
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    activeSocialPresetId = preset.id
+                                    updateProfile(
+                                        SocialExportPresets.applyPreset(
+                                            current = renderProfile,
+                                            preset = preset,
+                                            durationUs = project.durationUs
+                                        )
+                                    )
+                                }
+                                .testTag("export_preset_${preset.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = preset.label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = preset.badge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Pre-export Safe-Zone Check warning for Reels/Shorts/TikTok overlays
+                val safeZoneWarnings = remember(
+                    project.depthTypography,
+                    project.subtitles,
+                    project.subtitleStyle,
+                    project.tracks
+                ) {
+                    SocialExportPresets.checkSafeZoneViolations(project)
+                }
+                if (safeZoneWarnings.isNotEmpty() && exportState !is ExportState.Completed) {
+                    Spacer(modifier = Modifier.height(KimoSpacing.sm))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = KimoDesign.colors.warning.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, KimoDesign.colors.warning.copy(alpha = 0.42f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("export_safe_zone_warning_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Safe-Zone Check (${safeZoneWarnings.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = KimoDesign.colors.warning
+                            )
+                            safeZoneWarnings.forEach { warning ->
+                                Text(
+                                    text = "• $warning",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
                     }
                 }
             }

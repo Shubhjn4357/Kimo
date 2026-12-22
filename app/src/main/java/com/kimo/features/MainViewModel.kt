@@ -6705,6 +6705,16 @@ class MainViewModel(
         }
     }
 
+    fun applySmartProjectEdit(updated: EditorProject, label: String) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        if (updated == current) return
+        commandStack.pushBeforeEdit(current, label)
+        syncUndoRedoFlags()
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        viewModelScope.launch { container.projectRepository.saveProject(updated) }
+        showStudioNotification(label, StudioNotificationType.SUCCESS)
+    }
+
     fun applyAutoEmojiToSubtitles(enable: Boolean) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val enrichedCues = com.kimo.core.subtitles.SubtitleEmojiEnricher.applyToCues(current.subtitles, enable)

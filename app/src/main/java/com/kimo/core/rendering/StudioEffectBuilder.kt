@@ -282,6 +282,9 @@ object StudioEffectBuilder {
             if (com.kimo.core.color.HslSecondaryShaderEngine.hasActiveHslBands(mergedColorGrade)) {
                 effects.add(com.kimo.core.color.HslSecondaryGlEffect(mergedColorGrade))
             }
+            if (com.kimo.core.color.LensAndDeflickerShaderEngine.hasActiveOpticalCleanup(mergedColorGrade)) {
+                effects.add(com.kimo.core.color.LensAndDeflickerGlEffect(mergedColorGrade))
+            }
         }
 
         if (!activeRestylePresetId.isNullOrBlank()) {

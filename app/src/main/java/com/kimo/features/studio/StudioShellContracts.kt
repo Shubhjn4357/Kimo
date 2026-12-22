@@ -190,6 +190,7 @@ data class StudioTimelineActions(
     val onUpdateSelectedClipSpeed: (Float) -> Unit,
     val onUpdateSelectedClipSpeedRamp: (String?, List<SpeedRampPoint>, Boolean) -> Unit = { _, _, _ -> },
     val onAutoCutSilenceGaps: (List<com.kimo.core.audio.SilenceGapInterval>) -> Unit = {},
+    val onApplySmartProjectEdit: (com.kimo.core.model.EditorProject, String) -> Unit = { _, _ -> },
     val onAddTextOverlay: (String, Long) -> Unit,
     val onUpdateSelectedClipTextStyle: (TextOverlayStyleSpec) -> Unit = {},
     val onUpdateSelectedClipTransitions: (ClipTransitionSpec, ClipTransitionSpec) -> Unit = { _, _ -> },

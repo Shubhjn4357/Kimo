@@ -193,6 +193,7 @@ private fun buildStudioTimelineActions(viewModel: MainViewModel): StudioTimeline
         onUpdateSelectedClipSpeed = viewModel::updateSelectedClipSpeed,
         onUpdateSelectedClipSpeedRamp = viewModel::updateSelectedClipSpeedRamp,
         onAutoCutSilenceGaps = viewModel::autoCutSilenceGaps,
+        onApplySmartProjectEdit = viewModel::applySmartProjectEdit,
         onAddTextOverlay = viewModel::addTextOverlay,
         onUpdateSelectedClipTextStyle = viewModel::updateSelectedClipTextStyle,
         onUpdateSelectedClipTransitions = viewModel::updateSelectedClipTransitions,

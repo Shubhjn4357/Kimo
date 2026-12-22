@@ -117,10 +117,12 @@ fun StudioCutSpeedPanel(
     project: EditorProject? = null,
     waveformsByKey: Map<String, List<Float>> = emptyMap(),
     onAutoCutSilenceGaps: (List<SilenceGapInterval>) -> Unit = {},
+    onApplySmartProjectEdit: (EditorProject, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var activeTab by rememberSaveable { mutableStateOf(CutSpeedSimpleTab.ESSENTIALS) }
     var showMulticamDialog by rememberSaveable { mutableStateOf(false) }
+    var smartActionHint by remember { mutableStateOf<String?>(null) }
 
     if (showMulticamDialog && project != null) {
         StudioMulticamDialog(
@@ -408,17 +410,71 @@ fun StudioCutSpeedPanel(
                     )
                     if (project != null) {
                         EditsCustomActionPill(
-                            text = "Multicam",
-                            leadingIcon = EditorIcons.Layers,
+                            text = "Punch-In",
+                            leadingIcon = EditorIcons.Split,
                             onClick = {
                                 onPausePlayback()
-                                showMulticamDialog = true
+                                val (updated, applied) = com.kimo.core.timeline.EditorSmartActionsEngine.applyAlternatingPunchIn(
+                                    project = project,
+                                    trackId = selectedTrackId
+                                )
+                                if (updated != project) {
+                                    smartActionHint = null
+                                    onApplySmartProjectEdit(
+                                        updated,
+                                        if (applied) "Punch-In 1.12x applied to alternating cuts" else "Punch-In reset to 1.0x"
+                                    )
+                                } else {
+                                    smartActionHint = "Split your clip into 2+ cuts first to alternate Punch-In zoom."
+                                }
                             },
                             hapticsEnabled = hapticsEnabled,
-                            testTag = "studio_action_multicam_sync"
+                            testTag = "studio_action_punch_in"
                         )
-                    }
-                    if (project != null) {
+                        EditsCustomActionPill(
+                            text = "Beat Montage",
+                            leadingIcon = AudioIcons.Waveform,
+                            onClick = {
+                                onPausePlayback()
+                                val (updated, alignedCount) = com.kimo.core.timeline.EditorSmartActionsEngine.buildBeatCutMontage(
+                                    project = project,
+                                    trackId = selectedTrackId
+                                )
+                                if (alignedCount > 0 && updated != project) {
+                                    smartActionHint = null
+                                    onApplySmartProjectEdit(
+                                        updated,
+                                        "Beat Montage synced $alignedCount cuts to beat"
+                                    )
+                                } else {
+                                    smartActionHint = "Tap Detect Beats first so Montage can snap cuts to the rhythm."
+                                }
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "studio_action_beat_montage"
+                        )
+                        EditsCustomActionPill(
+                            text = "Close Gaps",
+                            leadingIcon = EditorIcons.FastForward,
+                            onClick = {
+                                onPausePlayback()
+                                val (updated, closedCount) = com.kimo.core.timeline.EditorSmartActionsEngine.closeAllGaps(
+                                    project = project,
+                                    primaryTrackId = selectedTrackId
+                                )
+                                if (closedCount > 0 && updated != project) {
+                                    smartActionHint = null
+                                    onApplySmartProjectEdit(
+                                        updated,
+                                        if (closedCount == 1) "Closed 1 timeline gap" else "Closed $closedCount timeline gaps"
+                                    )
+                                } else {
+                                    smartActionHint = "Timeline is already tight — no empty gaps found."
+                                }
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "studio_action_close_gaps"
+                        )
                         EditsCustomActionPill(
                             text = "Multicam",
                             leadingIcon = EditorIcons.Layers,
@@ -440,6 +496,18 @@ fun StudioCutSpeedPanel(
                         },
                         hapticsEnabled = hapticsEnabled,
                         testTag = "cut_open_ai_analyze_button"
+                    )
+                }
+
+                val hintText = smartActionHint
+                if (!hintText.isNullOrBlank()) {
+                    Text(
+                        text = hintText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .testTag("studio_smart_action_hint")
                     )
                 }
 
