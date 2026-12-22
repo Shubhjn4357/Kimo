@@ -6715,6 +6715,41 @@ class MainViewModel(
         showStudioNotification(label, StudioNotificationType.SUCCESS)
     }
 
+    fun replaceClipWithPickedUri(trackId: String?, clipId: String, uri: Uri) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        viewModelScope.launch {
+            _isImportingMedia.value = true
+            try {
+                val imported = withContext(container.dispatchers.io) {
+                    runCatching {
+                        val staged = container.mediaImportEngine.inspectUriForStaging(uri)
+                            ?: return@runCatching null
+                        container.mediaImportEngine.materializeAsset(staged)
+                    }.getOrNull()
+                }
+                if (imported == null) {
+                    showStudioNotification("Could not load replacement media.", StudioNotificationType.WARNING)
+                    return@launch
+                }
+                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
+                val updated = com.kimo.core.timeline.EditorSmartActionsEngine.replaceClipMediaAsset(
+                    project = latest,
+                    trackId = trackId,
+                    clipId = clipId,
+                    newAsset = imported
+                )
+                commandStack.pushBeforeEdit(latest, "Replaced clip media")
+                syncUndoRedoFlags()
+                _activeProjectState.value = ProjectLoadState.Ready(updated)
+                container.projectRepository.saveProject(updated)
+                refreshAssetsAndThumbnails(updated)
+                showStudioNotification("Clip replaced — all edits preserved.", StudioNotificationType.SUCCESS)
+            } finally {
+                _isImportingMedia.value = false
+            }
+        }
+    }
+
     fun applyAutoEmojiToSubtitles(enable: Boolean) {
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         val enrichedCues = com.kimo.core.subtitles.SubtitleEmojiEnricher.applyToCues(current.subtitles, enable)

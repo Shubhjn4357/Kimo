@@ -1002,6 +1002,7 @@ private fun BoxScope.StudioFloatingToolHost(
             onUpdateSelectedClipSpeedRamp = timelineActions.onUpdateSelectedClipSpeedRamp,
             onAutoCutSilenceGaps = timelineActions.onAutoCutSilenceGaps,
             onApplySmartProjectEdit = timelineActions.onApplySmartProjectEdit,
+            onReplaceClipWithUri = timelineActions.onReplaceClipWithUri,
             onUpdateColorGrade = timelineActions.onUpdateColorGrade,
             onApplyColorGradeToAllClips = timelineActions.onApplyColorGradeToAllClips,
             onApplyCopycatColorGrade = timelineActions.onApplyCopycatColorGrade,

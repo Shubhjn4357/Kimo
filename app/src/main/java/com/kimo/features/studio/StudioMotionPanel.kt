@@ -143,6 +143,10 @@ private val KEYFRAME_PROPERTY_CHOICES = listOf(
     KeyframePropertyChoice(KeyframeProperty.ANCHOR_Y, "Anchor Y")
 )
 
+private object StudioMotionTimingStore {
+    var clipboard by mutableStateOf<com.kimo.core.motion.ClipTimingClipboard?>(null)
+}
+
 @Composable
 fun StudioMotionPanel(
     selectedClip: EditorClip?,
@@ -173,6 +177,7 @@ fun StudioMotionPanel(
     onPreviewEffectIntensity: ((String, Float) -> Unit)? = null,
     copiedKeyframesCount: Int = 0,
     animateLiveTiles: Boolean = true,
+    onApplyTimingEdit: ((EditorClip, String) -> Unit)? = null,
     trackingContent: (@Composable () -> Unit)? = null
 ) {
     if (selectedClip == null) {
@@ -812,7 +817,9 @@ fun StudioMotionPanel(
                             Triple("Whip Pan", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.12f, 0.98f, 0.16f, 1f), "motion_curve_whip"),
                             Triple("Spring Pop", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.28f, 1.44f, 0.56f, 1f), "motion_curve_spring_pop"),
                             Triple("Ease Expo", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.87f, 0f, 0.13f, 1f), "motion_curve_ease_expo"),
-                            Triple("Bounce", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.34f, 1.56f, 0.64f, 1f), "motion_curve_bounce")
+                            Triple("Bounce", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.34f, 1.56f, 0.64f, 1f), "motion_curve_bounce"),
+                            Triple("Slow Drift", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.22f, 0.0f, 0.78f, 1f), "motion_curve_slow_drift"),
+                            Triple("Elastic Pop", EasingSpec(com.kimo.core.model.EasingType.CUBIC_BEZIER, 0.22f, 1.62f, 0.45f, 1f), "motion_curve_elastic_pop")
                         )
                     }
                     Row(
@@ -834,6 +841,56 @@ fun StudioMotionPanel(
                                 hapticsEnabled = hapticsEnabled,
                                 testTag = tag
                             )
+                        }
+                    }
+
+                    if (onApplyTimingEdit != null) {
+                        val copiedTiming = StudioMotionTimingStore.clipboard
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EditsCustomActionPill(
+                                text = "Apply Curve All",
+                                enabled = selectedClip.keyframes.isNotEmpty(),
+                                onClick = {
+                                    val updated = com.kimo.core.motion.KeyframeTimingClipboard.applyEasingToAllKeyframes(
+                                        clip = selectedClip,
+                                        easing = activeEasingSpec
+                                    )
+                                    onApplyTimingEdit(updated, "Applied $activeEasingLabel curve to all keyframes")
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_apply_curve_all_button"
+                            )
+                            EditsCustomActionPill(
+                                text = "Copy Timing",
+                                enabled = selectedClip.keyframes.isNotEmpty(),
+                                onClick = {
+                                    StudioMotionTimingStore.clipboard =
+                                        com.kimo.core.motion.KeyframeTimingClipboard.captureFromClip(selectedClip)
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "motion_copy_timing_button"
+                            )
+                            if (copiedTiming != null) {
+                                EditsCustomActionPill(
+                                    text = "Paste Timing (${copiedTiming.entries.size})",
+                                    selected = true,
+                                    onClick = {
+                                        val updated = com.kimo.core.motion.KeyframeTimingClipboard.applyToClip(
+                                            target = selectedClip,
+                                            clipboard = copiedTiming
+                                        )
+                                        onApplyTimingEdit(updated, "Pasted scaled motion timing from ${copiedTiming.sourceLabel}")
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "motion_paste_timing_button"
+                                )
+                            }
                         }
                     }
 

@@ -285,6 +285,9 @@ object StudioEffectBuilder {
             if (com.kimo.core.color.LensAndDeflickerShaderEngine.hasActiveOpticalCleanup(mergedColorGrade)) {
                 effects.add(com.kimo.core.color.LensAndDeflickerGlEffect(mergedColorGrade))
             }
+            if (com.kimo.core.color.FilmFinishShaderEngine.hasActiveFilmFinish(mergedColorGrade)) {
+                effects.add(com.kimo.core.color.FilmFinishGlEffect(mergedColorGrade))
+            }
         }
 
         if (!activeRestylePresetId.isNullOrBlank()) {

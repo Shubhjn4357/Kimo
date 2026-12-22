@@ -1089,12 +1089,15 @@ fun StudioInteractiveCanvas(
                 val baseHasHslBands = baseColorGrade != null &&
                     com.kimo.core.color.HslSecondaryShaderEngine.hasActiveHslBands(baseColorGrade)
                 val baseHasOpticalCleanup = baseColorGrade != null &&
-                    com.kimo.core.color.LensAndDeflickerShaderEngine.hasActiveOpticalCleanup(baseColorGrade)
+                    (com.kimo.core.color.LensAndDeflickerShaderEngine.hasActiveOpticalCleanup(baseColorGrade) ||
+                        com.kimo.core.color.FilmFinishShaderEngine.hasActiveFilmFinish(baseColorGrade))
                 val baseCompositingRenderEffect = remember(
                     baseVisualLook.renderEffect,
                     baseColorGrade?.hslBands,
                     baseColorGrade?.lensDistortion,
                     baseColorGrade?.deflickerStrength,
+                    baseColorGrade?.filmGrain,
+                    baseColorGrade?.halation,
                     baseColorGrade?.enabled,
                     baseChromaKey,
                     baseEvaluatedMask,
@@ -2465,6 +2468,8 @@ fun StudioInteractiveCanvas(
                         overlayColorGrade?.hslBands,
                         overlayColorGrade?.lensDistortion,
                         overlayColorGrade?.deflickerStrength,
+                        overlayColorGrade?.filmGrain,
+                        overlayColorGrade?.halation,
                         overlayColorGrade?.enabled,
                         overlayChromaKey,
                         overlayEvaluatedMask,
@@ -3712,7 +3717,15 @@ fun StudioInteractiveCanvas(
                             .zIndex(195f)
                     )
                 }
-                if (baseClipHasLook && activeBannerSpec == null && !isTransforming) {
+                var showSafeZoneOverlay by remember { mutableStateOf(false) }
+                if (showSafeZoneOverlay && !isTransforming) {
+                    StudioSafeZoneOverlay(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(196f)
+                    )
+                }
+                if (activeBannerSpec == null && !isTransforming) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -3723,58 +3736,84 @@ fun StudioInteractiveCanvas(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = if (wipeCompareEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
+                            color = if (showSafeZoneOverlay) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
                             border = BorderStroke(
                                 0.8.dp,
-                                if (wipeCompareEnabled) Color.White else Color.White.copy(alpha = 0.28f)
+                                if (showSafeZoneOverlay) Color.White else Color.White.copy(alpha = 0.28f)
                             ),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    wipeCompareEnabled = !wipeCompareEnabled
+                                    showSafeZoneOverlay = !showSafeZoneOverlay
                                 }
-                                .testTag("studio_split_wipe_toggle_pill")
+                                .testTag("studio_safe_zone_toggle_pill")
                         ) {
                             Text(
-                                text = if (wipeCompareEnabled) "WIPE ON" else "WIPE",
+                                text = if (showSafeZoneOverlay) "SAFE ON" else "SAFE",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (wipeCompareEnabled) Color.Black else Color.White,
+                                color = if (showSafeZoneOverlay) Color.Black else Color.White,
                                 maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                             )
                         }
-                        if (onHoldCompareOriginalChanged != null) {
+                        if (baseClipHasLook) {
                             Surface(
                                 shape = CircleShape,
-                                color = if (colorCompareBefore) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
+                                color = if (wipeCompareEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
                                 border = BorderStroke(
                                     0.8.dp,
-                                    if (colorCompareBefore) Color.White else Color.White.copy(alpha = 0.28f)
+                                    if (wipeCompareEnabled) Color.White else Color.White.copy(alpha = 0.28f)
                                 ),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .pointerInput(onHoldCompareOriginalChanged) {
-                                        detectTapGestures(
-                                            onPress = {
-                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                onHoldCompareOriginalChanged(true)
-                                                tryAwaitRelease()
-                                                onHoldCompareOriginalChanged(false)
-                                            }
-                                        )
+                                    .clickable {
+                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        wipeCompareEnabled = !wipeCompareEnabled
                                     }
-                                    .testTag("studio_hold_compare_original_pill")
+                                    .testTag("studio_split_wipe_toggle_pill")
                             ) {
                                 Text(
-                                    text = if (colorCompareBefore) "ORIGINAL" else "HOLD RAW",
+                                    text = if (wipeCompareEnabled) "WIPE ON" else "WIPE",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (colorCompareBefore) Color.Black else Color.White,
+                                    color = if (wipeCompareEnabled) Color.Black else Color.White,
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                 )
+                            }
+                            if (onHoldCompareOriginalChanged != null) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (colorCompareBefore) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (colorCompareBefore) Color.White else Color.White.copy(alpha = 0.28f)
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .pointerInput(onHoldCompareOriginalChanged) {
+                                            detectTapGestures(
+                                                onPress = {
+                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                    onHoldCompareOriginalChanged(true)
+                                                    tryAwaitRelease()
+                                                    onHoldCompareOriginalChanged(false)
+                                                }
+                                            )
+                                        }
+                                        .testTag("studio_hold_compare_original_pill")
+                                ) {
+                                    Text(
+                                        text = if (colorCompareBefore) "ORIGINAL" else "HOLD RAW",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (colorCompareBefore) Color.Black else Color.White,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -4060,8 +4099,9 @@ private fun chainLiveCompositingRenderEffect(
 ): RenderEffect? = runCatching {
     val hasHsl = colorGrade != null && com.kimo.core.color.HslSecondaryShaderEngine.hasActiveHslBands(colorGrade)
     val hasOptical = colorGrade != null && com.kimo.core.color.LensAndDeflickerShaderEngine.hasActiveOpticalCleanup(colorGrade)
+    val hasFilm = colorGrade != null && com.kimo.core.color.FilmFinishShaderEngine.hasActiveFilmFinish(colorGrade)
     val hasPrivacyBlur = privacyBlurRegions.any { it.enabled }
-    if (!hasHsl && !hasOptical && !chromaKey.enabled && !mask.isActive && !hasPrivacyBlur) return@runCatching baseEffect
+    if (!hasHsl && !hasOptical && !hasFilm && !chromaKey.enabled && !mask.isActive && !hasPrivacyBlur) return@runCatching baseEffect
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return@runCatching baseEffect
 
     var currentAndroid: AndroidRenderEffect? = baseEffect?.asAndroidRenderEffect()
@@ -4100,6 +4140,20 @@ private fun chainLiveCompositingRenderEffect(
                 runCatching { AndroidRenderEffect.createChainEffect(opticalAgsl, currentAndroid) }.getOrDefault(opticalAgsl)
             } else {
                 opticalAgsl
+            }
+        }
+    }
+    if (hasFilm && colorGrade != null) {
+        val filmAgsl = com.kimo.core.color.FilmFinishShaderEngine.buildLiveFilmFinishRenderEffect(
+            grade = colorGrade,
+            surfaceWidthPx = widthPx,
+            surfaceHeightPx = heightPx
+        )
+        if (filmAgsl != null) {
+            currentAndroid = if (currentAndroid != null) {
+                runCatching { AndroidRenderEffect.createChainEffect(filmAgsl, currentAndroid) }.getOrDefault(filmAgsl)
+            } else {
+                filmAgsl
             }
         }
     }

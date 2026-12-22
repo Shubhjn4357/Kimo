@@ -274,6 +274,7 @@ internal fun StudioFloatingToolPanelBody(
     onUpdateSelectedClipSpeedRamp: (String?, List<SpeedRampPoint>, Boolean) -> Unit,
     onAutoCutSilenceGaps: (List<com.kimo.core.audio.SilenceGapInterval>) -> Unit = {},
     onApplySmartProjectEdit: (EditorProject, String) -> Unit = { _, _ -> },
+    onReplaceClipWithUri: (String?, String, Uri) -> Unit = { _, _, _ -> },
     onUpdateColorGrade: (ColorGradeSpec) -> Unit,
     onApplyColorGradeToAllClips: (ColorGradeSpec) -> Unit,
     onApplyCopycatColorGrade: (ColorGradeSpec, String) -> Unit = { _, _ -> },
@@ -836,6 +837,13 @@ internal fun StudioFloatingToolPanelBody(
                     copiedKeyframesCount = copiedKeyframesCount,
                     animateLiveTiles = !isPlaying,
                     onPreviewMotionClip = onStartPreviewClipPlayback,
+                    onApplyTimingEdit = { updatedClip, label ->
+                        val updatedTracks = project.tracks.map { track ->
+                            if (track.clips.none { it.id == updatedClip.id }) track
+                            else track.copy(clips = track.clips.map { if (it.id == updatedClip.id) updatedClip else it })
+                        }
+                        onApplySmartProjectEdit(project.copy(tracks = updatedTracks, updatedAt = System.currentTimeMillis()), label)
+                    },
                     trackingContent = {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -903,7 +911,8 @@ internal fun StudioFloatingToolPanelBody(
                 project = project,
                 waveformsByKey = waveformsByKey,
                 onAutoCutSilenceGaps = onAutoCutSilenceGaps,
-                onApplySmartProjectEdit = onApplySmartProjectEdit
+                onApplySmartProjectEdit = onApplySmartProjectEdit,
+                onReplaceClipWithUri = onReplaceClipWithUri
             )
         }
 

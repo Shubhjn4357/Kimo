@@ -1,5 +1,9 @@
 package com.kimo.features.studio
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -118,11 +122,25 @@ fun StudioCutSpeedPanel(
     waveformsByKey: Map<String, List<Float>> = emptyMap(),
     onAutoCutSilenceGaps: (List<SilenceGapInterval>) -> Unit = {},
     onApplySmartProjectEdit: (EditorProject, String) -> Unit = { _, _ -> },
+    onReplaceClipWithUri: (String?, String, Uri) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var activeTab by rememberSaveable { mutableStateOf(CutSpeedSimpleTab.ESSENTIALS) }
     var showMulticamDialog by rememberSaveable { mutableStateOf(false) }
     var smartActionHint by remember { mutableStateOf<String?>(null) }
+    var pendingReplaceTrackId by remember { mutableStateOf<String?>(null) }
+    var pendingReplaceClipId by remember { mutableStateOf<String?>(null) }
+    val replaceClipPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val clipId = pendingReplaceClipId
+        val trackId = pendingReplaceTrackId
+        pendingReplaceClipId = null
+        pendingReplaceTrackId = null
+        if (uri != null && clipId != null) {
+            onReplaceClipWithUri(trackId, clipId, uri)
+        }
+    }
 
     if (showMulticamDialog && project != null) {
         StudioMulticamDialog(
@@ -475,6 +493,87 @@ fun StudioCutSpeedPanel(
                             hapticsEnabled = hapticsEnabled,
                             testTag = "studio_action_close_gaps"
                         )
+                        EditsCustomActionPill(
+                            text = "J/L Polish",
+                            leadingIcon = AudioIcons.Waveform,
+                            onClick = {
+                                onPausePlayback()
+                                val (updated, applied) = com.kimo.core.timeline.EditorSmartActionsEngine.applyAutoJLCutPolish(
+                                    project = project,
+                                    trackId = selectedTrackId
+                                )
+                                if (updated != project) {
+                                    smartActionHint = null
+                                    onApplySmartProjectEdit(
+                                        updated,
+                                        if (applied) "Auto J/L-Cut audio overlap applied" else "J/L-Cut overlaps reset"
+                                    )
+                                } else {
+                                    smartActionHint = "Split into 2+ cuts first to add smooth J/L-Cut audio overlaps."
+                                }
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "studio_action_jl_polish"
+                        )
+                        EditsCustomActionPill(
+                            text = "Hook Teaser",
+                            leadingIcon = AppIcons.Sparkle,
+                            onClick = {
+                                onPausePlayback()
+                                val (updated, created) = com.kimo.core.timeline.EditorSmartActionsEngine.buildHookTeaser(
+                                    project = project,
+                                    trackId = selectedTrackId,
+                                    selectedClipId = selectedClip?.id,
+                                    waveformsByKey = waveformsByKey
+                                )
+                                if (created && updated != project) {
+                                    smartActionHint = null
+                                    onApplySmartProjectEdit(updated, "Added 2.4s Hook Teaser at start")
+                                } else {
+                                    smartActionHint = "Add a video clip first to generate a Hook Teaser intro."
+                                }
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "studio_action_hook_teaser"
+                        )
+                        EditsCustomActionPill(
+                            text = "Reframe All",
+                            leadingIcon = EditorIcons.AspectRatio,
+                            onClick = {
+                                onPausePlayback()
+                                val (updated, count) = com.kimo.core.timeline.EditorSmartActionsEngine.batchAutoReframe(
+                                    project = project,
+                                    trackId = selectedTrackId
+                                )
+                                if (count > 0 && updated != project) {
+                                    smartActionHint = null
+                                    onApplySmartProjectEdit(
+                                        updated,
+                                        if (count == 1) "Reframed 1 clip to canvas" else "Reframed $count clips to canvas"
+                                    )
+                                } else {
+                                    smartActionHint = "All clips already match this canvas aspect ratio."
+                                }
+                            },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "studio_action_batch_reframe"
+                        )
+                        if (selectedClip != null) {
+                            EditsCustomActionPill(
+                                text = "Replace",
+                                leadingIcon = MediaIcons.Image,
+                                onClick = {
+                                    onPausePlayback()
+                                    pendingReplaceTrackId = selectedTrackId
+                                    pendingReplaceClipId = selectedClip.id
+                                    replaceClipPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                    )
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "studio_action_replace_clip"
+                            )
+                        }
                         EditsCustomActionPill(
                             text = "Multicam",
                             leadingIcon = EditorIcons.Layers,

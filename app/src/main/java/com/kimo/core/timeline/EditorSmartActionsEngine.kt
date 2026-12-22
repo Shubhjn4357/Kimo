@@ -258,6 +258,238 @@ object EditorSmartActionsEngine {
         return recalculateDuration(updated) to collapsedGaps.size
     }
 
+    /**
+     * Toggles subtle J-Cut / L-Cut audio overlaps across consecutive cuts on the primary video track
+     * so dialogue and ambience glide naturally across shot changes without abrupt pops.
+     * Calling again when already polished resets overlaps back to 0ms.
+     *
+     * @return Pair(updatedProject, appliedPolish)
+     */
+    fun applyAutoJLCutPolish(
+        project: EditorProject,
+        trackId: String? = null,
+        overlapMs: Long = 180L
+    ): Pair<EditorProject, Boolean> {
+        val targetTrack = resolvePrimaryVideoTrack(project, trackId) ?: return project to false
+        if (targetTrack.clips.size < 2) return project to false
+
+        val sortedIds = targetTrack.clips.sortedBy { it.timelineStartUs }.map { it.id }
+        val alreadyPolished = targetTrack.clips.any {
+            it.audioEnhancement.jCutLeadMs >= overlapMs / 2 || it.audioEnhancement.lCutTrailMs >= overlapMs / 2
+        }
+        val shouldApply = !alreadyPolished
+
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != targetTrack.id) track
+            else {
+                track.copy(
+                    clips = track.clips.map { clip ->
+                        val idx = sortedIds.indexOf(clip.id)
+                        val lead = if (shouldApply && idx > 0) overlapMs else 0L
+                        val trail = if (shouldApply && idx < sortedIds.lastIndex) overlapMs else 0L
+                        clip.copy(
+                            audioEnhancement = clip.audioEnhancement.copy(
+                                jCutLeadMs = lead,
+                                lCutTrailMs = trail
+                            )
+                        )
+                    }
+                )
+            }
+        }
+        return project.copy(tracks = updatedTracks, updatedAt = System.currentTimeMillis()) to shouldApply
+    }
+
+    /**
+     * Swaps the underlying media asset of [clipId] inside [trackId] while preserving its
+     * exact timeline placement, speed ramp, color grade, masks, transitions, keyframes, and transform.
+     */
+    fun replaceClipMediaAsset(
+        project: EditorProject,
+        trackId: String?,
+        clipId: String,
+        newAsset: com.kimo.core.model.MediaAsset
+    ): EditorProject {
+        val mergedAssets = (project.assets.filterNot { it.id == newAsset.id } + newAsset)
+        val updatedTracks = project.tracks.map { track ->
+            if (trackId != null && track.id != trackId) track
+            else {
+                track.copy(
+                    clips = track.clips.map { clip ->
+                        if (clip.id != clipId) clip
+                        else {
+                            val currentSourceSpan = (clip.sourceEndUs - clip.sourceStartUs).coerceAtLeast(300_000L)
+                            val newAssetDurUs = newAsset.durationUs?.takeIf { it > 0L }
+                            val (nextStart, nextEnd) = when {
+                                newAsset.mediaType == com.kimo.core.model.MediaType.IMAGE -> 0L to currentSourceSpan
+                                newAssetDurUs == null -> clip.sourceStartUs to clip.sourceEndUs
+                                clip.sourceStartUs + currentSourceSpan <= newAssetDurUs -> clip.sourceStartUs to (clip.sourceStartUs + currentSourceSpan)
+                                currentSourceSpan <= newAssetDurUs -> 0L to currentSourceSpan
+                                else -> 0L to newAssetDurUs
+                            }
+                            clip.copy(
+                                assetId = newAsset.id,
+                                label = newAsset.displayName.ifBlank { clip.label },
+                                sourceStartUs = nextStart,
+                                sourceEndUs = nextEnd,
+                                reversedAssetPath = null,
+                                isReversed = false,
+                                waveformCacheKey = null
+                            )
+                        }
+                    }
+                )
+            }
+        }
+        return recalculateDuration(
+            project.copy(
+                assets = mergedAssets,
+                tracks = updatedTracks,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    /**
+     * Duplicates a punchy [teaserDurationUs] highlight (from [selectedClipId] or the peak audio
+     * waveform window) to t=0s, shifts existing timeline content forward cleanly, and adds a
+     * crisp flash transition into the intro.
+     *
+     * @return Pair(updatedProject, createdTeaser)
+     */
+    fun buildHookTeaser(
+        project: EditorProject,
+        trackId: String? = null,
+        selectedClipId: String? = null,
+        waveformsByKey: Map<String, List<Float>> = emptyMap(),
+        teaserDurationUs: Long = 2_400_000L
+    ): Pair<EditorProject, Boolean> {
+        val primaryTrack = resolvePrimaryVideoTrack(project, trackId) ?: return project to false
+        val sortedClips = primaryTrack.clips.sortedBy { it.timelineStartUs }
+        if (sortedClips.isEmpty()) return project to false
+
+        val sourceClip = sortedClips.firstOrNull { it.id == selectedClipId }
+            ?: sortedClips.maxByOrNull { clip ->
+                val wf = clip.waveformCacheKey?.let { waveformsByKey[it] }
+                    ?: waveformsByKey[clip.assetId]
+                wf?.maxOrNull() ?: 0f
+            }
+            ?: sortedClips.last()
+
+        val availSourceUs = (sourceClip.sourceEndUs - sourceClip.sourceStartUs).coerceAtLeast(300_000L)
+        val safeSpeed = sourceClip.speed.coerceAtLeast(0.1f)
+        val desiredSourceSpanUs = (teaserDurationUs * safeSpeed).roundToLong().coerceAtMost(availSourceUs)
+        val peakFraction = run {
+            val wf = sourceClip.waveformCacheKey?.let { waveformsByKey[it] }
+                ?: waveformsByKey[sourceClip.assetId]
+            if (wf.isNullOrEmpty()) 0.35f
+            else {
+                var bestIdx = 0
+                var bestVal = -1f
+                wf.forEachIndexed { idx, v ->
+                    if (v > bestVal) {
+                        bestVal = v
+                        bestIdx = idx
+                    }
+                }
+                (bestIdx.toFloat() / wf.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 0.85f)
+            }
+        }
+        val maxOffset = (availSourceUs - desiredSourceSpanUs).coerceAtLeast(0L)
+        val teaserSourceStartUs = sourceClip.sourceStartUs + (maxOffset * peakFraction).roundToLong()
+        val teaserSourceEndUs = (teaserSourceStartUs + desiredSourceSpanUs).coerceAtMost(sourceClip.sourceEndUs)
+
+        val teaserClip = sourceClip.copy(
+            id = "hook_${System.currentTimeMillis()}_${(100..999).random()}",
+            label = "Hook Teaser",
+            timelineStartUs = 0L,
+            sourceStartUs = teaserSourceStartUs,
+            sourceEndUs = teaserSourceEndUs,
+            inTransition = ClipTransitionSpec(type = "none", durationMs = 0L),
+            outTransition = ClipTransitionSpec(type = "flash", durationMs = 220L)
+        )
+        val shiftUs = TimelineEngine.clipDurationUs(teaserClip).coerceAtLeast(300_000L)
+
+        val updatedTracks = project.tracks.map { track ->
+            val shifted = track.clips.map { clip ->
+                clip.copy(timelineStartUs = clip.timelineStartUs + shiftUs)
+            }
+            if (track.id == primaryTrack.id) {
+                track.copy(clips = listOf(teaserClip) + shifted)
+            } else {
+                track.copy(clips = shifted)
+            }
+        }
+        val updatedSubtitles = project.subtitles.map {
+            it.copy(startUs = it.startUs + shiftUs, endUs = it.endUs + shiftUs)
+        }
+        val updatedMarkers = project.markers.map {
+            it.copy(timeUs = it.timeUs + shiftUs)
+        }
+        return recalculateDuration(
+            project.copy(
+                tracks = updatedTracks,
+                subtitles = updatedSubtitles,
+                markers = updatedMarkers,
+                updatedAt = System.currentTimeMillis()
+            )
+        ) to true
+    }
+
+    /**
+     * Re-centers and smart-scales every video/image clip on [trackId] so landscape footage
+     * fills portrait 9:16 frames (or vice-versa) cleanly without harsh black letterboxing.
+     *
+     * @return Pair(updatedProject, reframedClipCount)
+     */
+    fun batchAutoReframe(
+        project: EditorProject,
+        trackId: String? = null
+    ): Pair<EditorProject, Int> {
+        val targetTrack = resolvePrimaryVideoTrack(project, trackId) ?: return project to 0
+        val targetAspect = project.width.coerceAtLeast(1).toFloat() / project.height.coerceAtLeast(1).toFloat()
+        val assetMap = project.assets.associateBy { it.id }
+
+        var reframedCount = 0
+        val updatedTracks = project.tracks.map { track ->
+            if (track.id != targetTrack.id) track
+            else {
+                track.copy(
+                    clips = track.clips.map { clip ->
+                        val asset = assetMap[clip.assetId]
+                        val aw = asset?.width ?: 0
+                        val ah = asset?.height ?: 0
+                        val effectiveW = if (asset?.rotation == 90 || asset?.rotation == 270) ah else aw
+                        val effectiveH = if (asset?.rotation == 90 || asset?.rotation == 270) aw else ah
+                        val fillScale = if (effectiveW > 0 && effectiveH > 0) {
+                            val srcAspect = effectiveW.toFloat() / effectiveH.toFloat()
+                            val rawRatio = maxOf(targetAspect / srcAspect, srcAspect / targetAspect)
+                            rawRatio.coerceIn(1.0f, 1.85f)
+                        } else {
+                            1.0f
+                        }
+                        if (abs(clip.transform.scaleX - fillScale) > 0.02f ||
+                            abs(clip.transform.translateX) > 0.01f
+                        ) {
+                            reframedCount++
+                            clip.copy(
+                                transform = clip.transform.copy(
+                                    scaleX = fillScale,
+                                    scaleY = fillScale,
+                                    translateX = 0f,
+                                    translateY = if (fillScale > 1.15f) -0.02f else 0f
+                                )
+                            )
+                        } else {
+                            clip
+                        }
+                    }
+                )
+            }
+        }
+        return project.copy(tracks = updatedTracks, updatedAt = System.currentTimeMillis()) to reframedCount
+    }
+
     private fun resolvePrimaryVideoTrack(project: EditorProject, preferredTrackId: String?) =
         preferredTrackId?.let { id -> project.tracks.firstOrNull { it.id == id && it.clips.isNotEmpty() } }
             ?: project.tracks.firstOrNull { it.type == TrackType.VIDEO && it.clips.isNotEmpty() }

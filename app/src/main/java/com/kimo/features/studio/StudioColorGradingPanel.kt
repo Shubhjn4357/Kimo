@@ -581,6 +581,32 @@ fun StudioColorGradingPanel(
                                 },
                                 testTag = "color_basic_deflicker_slider"
                             )
+                            val safeGrain = colorGrade.filmGrain.safeFinite()
+                            val grainInt = (safeGrain * 100f).roundToInt()
+                            ColorSliderRow(
+                                label = "Film Grain",
+                                valueText = "$grainInt%",
+                                value = safeGrain,
+                                valueRange = 0f..1f,
+                                onValueChange = {
+                                    onBeginEdit()
+                                    onUpdateColorGrade(colorGrade.copy(enabled = true, filmGrain = it))
+                                },
+                                testTag = "color_basic_film_grain_slider"
+                            )
+                            val safeHalation = colorGrade.halation.safeFinite()
+                            val halationInt = (safeHalation * 100f).roundToInt()
+                            ColorSliderRow(
+                                label = "Halation",
+                                valueText = "$halationInt%",
+                                value = safeHalation,
+                                valueRange = 0f..1f,
+                                onValueChange = {
+                                    onBeginEdit()
+                                    onUpdateColorGrade(colorGrade.copy(enabled = true, halation = it))
+                                },
+                                testTag = "color_basic_halation_slider"
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -608,6 +634,23 @@ fun StudioColorGradingPanel(
                                     },
                                     hapticsEnabled = hapticsEnabled,
                                     testTag = "color_quick_led_deflicker"
+                                )
+                                EditsCustomActionPill(
+                                    text = "35mm Film",
+                                    selected = safeGrain >= 0.25f && safeHalation >= 0.25f,
+                                    onClick = {
+                                        onBeginEdit()
+                                        val active = safeGrain >= 0.25f && safeHalation >= 0.25f
+                                        onUpdateColorGrade(
+                                            colorGrade.copy(
+                                                enabled = true,
+                                                filmGrain = if (active) 0f else 0.36f,
+                                                halation = if (active) 0f else 0.42f
+                                            )
+                                        )
+                                    },
+                                    hapticsEnabled = hapticsEnabled,
+                                    testTag = "color_quick_35mm_film"
                                 )
                             }
                             if (referenceShots.isNotEmpty() && onMatchShotToReference != null) {
@@ -772,7 +815,9 @@ fun StudioColorGradingPanel(
                                 com.kimo.design.components.ProAdjustParam("blacks", "Blacks", EditorIcons.AdjustExposure, colorGrade.blacks.safeFinite(), -1f..1f, (colorGrade.blacks.safeFinite() * 100f).roundToInt(), true),
                                 com.kimo.design.components.ProAdjustParam("tint", "Tint", EditorIcons.AdjustTemperature, colorGrade.tint.safeFinite(), -1f..1f, (colorGrade.tint.safeFinite() * 100f).roundToInt(), true),
                                 com.kimo.design.components.ProAdjustParam("lensDistortion", "Lens Fix", EditorIcons.AspectRatio, colorGrade.lensDistortion.safeFinite(), -1f..1f, (colorGrade.lensDistortion.safeFinite() * 100f).roundToInt(), true),
-                                com.kimo.design.components.ProAdjustParam("deflicker", "Deflicker", EditorIcons.AdjustSharpen, colorGrade.deflickerStrength.safeFinite(), 0f..1f, (colorGrade.deflickerStrength.safeFinite() * 100f).roundToInt(), false)
+                                com.kimo.design.components.ProAdjustParam("deflicker", "Deflicker", EditorIcons.AdjustSharpen, colorGrade.deflickerStrength.safeFinite(), 0f..1f, (colorGrade.deflickerStrength.safeFinite() * 100f).roundToInt(), false),
+                                com.kimo.design.components.ProAdjustParam("filmGrain", "Grain", EditorIcons.AdjustGrain, colorGrade.filmGrain.safeFinite(), 0f..1f, (colorGrade.filmGrain.safeFinite() * 100f).roundToInt(), false),
+                                com.kimo.design.components.ProAdjustParam("halation", "Halation", EditorIcons.AdjustExposure, colorGrade.halation.safeFinite(), 0f..1f, (colorGrade.halation.safeFinite() * 100f).roundToInt(), false)
                             )
                         }
                         val activeParam = adjustParams.firstOrNull { it.id == selectedAdjustId } ?: adjustParams.first()
@@ -815,6 +860,8 @@ fun StudioColorGradingPanel(
                                     "tint" -> colorGrade.copy(enabled = true, tint = v)
                                     "lensDistortion" -> colorGrade.copy(enabled = true, lensDistortion = v)
                                     "deflicker" -> colorGrade.copy(enabled = true, deflickerStrength = v)
+                                    "filmGrain" -> colorGrade.copy(enabled = true, filmGrain = v)
+                                    "halation" -> colorGrade.copy(enabled = true, halation = v)
                                     else -> colorGrade
                                 }
                                 onUpdateColorGrade(next)

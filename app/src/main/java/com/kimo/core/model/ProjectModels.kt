@@ -330,7 +330,10 @@ data class ColorGradeSpec(
     val lutBlueGain: Float = 1f,
     // Lens & Optical Cleanup
     val lensDistortion: Float = 0f,     // -1f..1f (negative corrects barrel/wide warp, positive pincushion)
-    val deflickerStrength: Float = 0f   // 0f..1f (indoor LED/fluorescent flicker smoothing)
+    val deflickerStrength: Float = 0f,  // 0f..1f (indoor LED/fluorescent flicker smoothing)
+    // Cinematic Film Finishing
+    val filmGrain: Float = 0f,          // 0f..1f (organic luminance-weighted analog grain)
+    val halation: Float = 0f            // 0f..1f (warm crimson-amber highlight bloom)
 )
 
 @Serializable
