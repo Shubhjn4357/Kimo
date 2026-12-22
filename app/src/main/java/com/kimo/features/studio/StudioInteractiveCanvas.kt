@@ -286,6 +286,10 @@ fun StudioInteractiveCanvas(
     onCancelAiOverlay: () -> Unit = {},
     isDepthTitleEditMode: Boolean = false,
     onUpdateDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
+    isVisualPropsEditMode: Boolean = false,
+    selectedVisualElementId: String? = null,
+    onSelectVisualElement: ((String?) -> Unit)? = null,
+    onUpdateVisualElements: ((List<com.kimo.core.visualelements.VisualElement>, String) -> Unit)? = null,
     onUpdateSubtitleStyle: ((com.kimo.core.model.SubtitleStyleSpec) -> Unit)? = null,
     isScreenDemoFocusPickMode: Boolean = false,
     onScreenDemoCanvasTap: ((Float, Float) -> Unit)? = null,
@@ -2048,6 +2052,24 @@ fun StudioInteractiveCanvas(
                                 )
                             }
                         }
+                    }
+
+                    // LAYER 3.5: First-class B-Roll, Props & Motion Graphics Elements Overlay
+                    if (project.visualElements.isNotEmpty()) {
+                        VisualElementsCanvasOverlay(
+                            elements = project.visualElements,
+                            playheadMs = (playheadUs / 1_000L).coerceAtLeast(0L),
+                            selectedElementId = selectedVisualElementId,
+                            interactiveEditEnabled = isVisualPropsEditMode && !isFullscreen,
+                            onSelectElement = { id -> onSelectVisualElement?.invoke(id) },
+                            onUpdateElement = { updated ->
+                                val nextList = project.visualElements.map { if (it.id == updated.id) updated else it }
+                                onUpdateVisualElements?.invoke(nextList, "Moved prop")
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(5f)
+                        )
                     }
 
                     // LAYER 4: Direct On-Canvas Manual +/- Cutout Brush Painting Overlay

@@ -72,7 +72,7 @@ enum class StudioGlobalHub(
         label = "Media",
         icon = MediaIcons.Gallery,
         testTag = "hub_media",
-        tools = setOf(StudioToolOption.ADD_MEDIA, StudioToolOption.LAYERS, StudioToolOption.STICKERS)
+        tools = setOf(StudioToolOption.ADD_MEDIA, StudioToolOption.PROPS, StudioToolOption.LAYERS, StudioToolOption.STICKERS)
     ),
     AUDIO(
         label = "Audio",
@@ -282,6 +282,9 @@ private fun StudioGlobalHubDock(
                 },
                 HubSubToolEntry("Depth Text", EditorIcons.Layers, "hub_sub_depth_text", StudioToolOption.DEPTH_TEXT) {
                     onSelectTool(StudioToolOption.DEPTH_TEXT)
+                },
+                HubSubToolEntry("Props & B-Roll", MediaIcons.Sticker, "hub_sub_props", StudioToolOption.PROPS) {
+                    onSelectTool(StudioToolOption.PROPS)
                 },
                 HubSubToolEntry("Auto Captions", EditorIcons.Subtitles, "hub_sub_captions", StudioToolOption.SUBTITLES) {
                     onSelectTool(StudioToolOption.SUBTITLES)

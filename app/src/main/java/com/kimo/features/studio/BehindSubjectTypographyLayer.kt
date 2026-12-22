@@ -45,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.R
+import com.kimo.core.depth.DepthLightingMode
+import com.kimo.core.depth.DepthTextTemplateEngine
 import com.kimo.core.model.DepthRevealAnimation
 import com.kimo.core.model.DepthTypographySpec
 import com.kimo.design.tokens.KimoHaptics
@@ -111,18 +113,18 @@ fun BehindSubjectTypographyOverlay(
     val p = revealProgress.coerceIn(0f, 1f)
     val eased = 1f - (1f - p) * (1f - p) * (1f - p)
 
+    val plan = remember(spec) { DepthTextTemplateEngine.resolveModulePlan(spec) }
     val fontFamily = remember(spec.fontId) { resolveEditorialDisplayFont(spec.fontId) }
-    val primaryColor = Color(spec.primaryColorHex)
     val accentColor = Color(spec.accentColorHex)
-    val gradientColors = remember(spec.gradientStyleId, spec.primaryColorHex, spec.accentColorHex) {
-        resolveDepthGradientColors(spec.gradientStyleId, primaryColor, accentColor)
-    }
 
     val horizontalBias = ((spec.horizontalBias.coerceIn(0.14f, 0.86f) - 0.5f) * 2f)
     val verticalBias = ((spec.verticalBias.coerceIn(0.10f, 0.84f) - 0.5f) * 2f)
 
     val displayHeadline = remember(spec.headline, spec.uppercase) {
         if (spec.uppercase) spec.headline.uppercase() else spec.headline
+    }
+    val displayKicker = remember(spec.kicker, spec.uppercase) {
+        if (spec.uppercase) spec.kicker.uppercase() else spec.kicker
     }
 
     BoxWithConstraints(
@@ -131,16 +133,27 @@ fun BehindSubjectTypographyOverlay(
             .clipToBounds()
             .testTag("behind_subject_typography_overlay")
     ) {
+        val giantBoost = if (plan.giantBackground) 1.24f else 1f
         val baseHeadlineSp = (
             minOf(maxWidth.value * 0.21f, maxHeight.value * 0.24f) *
-                spec.scaleFactor.coerceIn(0.55f, 1.85f)
-            ).coerceIn(20f, 140f)
+                spec.scaleFactor.coerceIn(0.55f, 1.85f) * giantBoost
+            ).coerceIn(20f, 168f)
         val kickerSp = (baseHeadlineSp * 0.24f).coerceIn(10f, 24f)
         val words = remember(displayHeadline) {
             displayHeadline.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         }
 
-        // LAYER 2: Animated Editorial Typography (sits behind foreground subject)
+        // Volumetric light rays behind typography when lighting module requests them
+        if (plan.lightingMode == com.kimo.core.depth.DepthLightingMode.VOLUMETRIC) {
+            DepthVolumetricRaysLayer(
+                accentColor = accentColor,
+                intensity = spec.glowIntensity,
+                revealProgress = p,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // LAYER 2: Animated Parameter-Driven Typography (sits behind foreground subject)
         Box(
             contentAlignment = BiasAlignment(horizontalBias, verticalBias),
             modifier = Modifier
@@ -190,9 +203,10 @@ fun BehindSubjectTypographyOverlay(
                         }
                     )
             ) {
-                if (spec.kicker.isNotBlank()) {
+                // In SPLIT_SANDWICH mode, the kicker renders in front of the subject cutout below
+                if (spec.kicker.isNotBlank() && !plan.splitSandwich) {
                     Text(
-                        text = if (spec.uppercase) spec.kicker.uppercase() else spec.kicker,
+                        text = displayKicker,
                         color = accentColor,
                         fontFamily = FontFamily.SansSerif,
                         fontWeight = FontWeight.SemiBold,
@@ -204,61 +218,53 @@ fun BehindSubjectTypographyOverlay(
                     )
                 }
 
-                val headlineStyle = remember(
-                    fontFamily,
-                    baseHeadlineSp,
-                    spec.letterSpacingEm,
-                    gradientColors,
-                    spec.glowEnabled,
-                    spec.glowIntensity,
-                    accentColor
-                ) {
-                    editorialHeadlineStyle(
-                        fontFamily = fontFamily,
-                        sizeSp = baseHeadlineSp,
-                        letterSpacingEm = spec.letterSpacingEm,
-                        gradientColors = gradientColors,
-                        accentColor = accentColor,
-                        glowEnabled = spec.glowEnabled,
-                        glowIntensity = spec.glowIntensity
-                    )
-                }
-
                 if (spec.revealAnimation == DepthRevealAnimation.SPLIT_HORIZON && words.size >= 2) {
                     val splitIdx = (words.size + 1) / 2
                     val line1 = words.take(splitIdx).joinToString(" ")
                     val line2 = words.drop(splitIdx).joinToString(" ")
                     val spread = (1f - eased) * 78f
-                    Text(
+                    ParameterizedDepthHeadlineBlock(
                         text = line1,
-                        style = headlineStyle,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
+                        spec = spec,
+                        plan = plan,
+                        fontFamily = fontFamily,
+                        sizeSp = baseHeadlineSp,
+                        revealProgress = p,
+                        eased = eased,
                         modifier = Modifier.graphicsLayer { translationX = -spread }
                     )
-                    Text(
+                    ParameterizedDepthHeadlineBlock(
                         text = line2,
-                        style = headlineStyle,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
+                        spec = spec,
+                        plan = plan,
+                        fontFamily = fontFamily,
+                        sizeSp = baseHeadlineSp,
+                        revealProgress = p,
+                        eased = eased,
                         modifier = Modifier.graphicsLayer { translationX = spread }
                     )
                 } else {
-                    Text(
+                    ParameterizedDepthHeadlineBlock(
                         text = displayHeadline,
-                        style = headlineStyle,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Clip
+                        spec = spec,
+                        plan = plan,
+                        fontFamily = fontFamily,
+                        sizeSp = baseHeadlineSp,
+                        revealProgress = p,
+                        eased = eased
                     )
                 }
             }
         }
 
-        // LAYER 3: Optional inline Foreground Subject Cutout
-        if (renderCutoutLayer && spec.cutoutOcclusionEnabled && foregroundCutout != null && !foregroundCutout.isRecycled) {
+        // LAYER 3: Optional inline Subject Shadow, Neon Rim, and Foreground Subject Cutout
+        if (renderCutoutLayer && plan.requiresForegroundCutout && foregroundCutout != null && !foregroundCutout.isRecycled) {
+            DepthSubjectShadowAndRimLayer(
+                foregroundCutout = foregroundCutout,
+                plan = plan,
+                spec = spec,
+                contentScale = cutoutContentScale
+            )
             val imageBitmap = remember(foregroundCutout) { foregroundCutout.asImageBitmap() }
             Image(
                 bitmap = imageBitmap,
@@ -267,6 +273,36 @@ fun BehindSubjectTypographyOverlay(
                 colorFilter = cutoutColorFilter,
                 modifier = Modifier.fillMaxSize()
             )
+        }
+
+        // LAYER 4: SPLIT_SANDWICH front subtitle/kicker floating in front of the subject
+        if (plan.splitSandwich && spec.kicker.isNotBlank()) {
+            Box(
+                contentAlignment = BiasAlignment(horizontalBias, (verticalBias + 0.42f).coerceIn(-0.85f, 0.85f)),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
+            ) {
+                Text(
+                    text = displayKicker,
+                    color = accentColor,
+                    fontFamily = fontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = (kickerSp * 1.18f).sp,
+                    letterSpacing = (kickerSp * 0.24f).sp,
+                    style = TextStyle(
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.72f),
+                            offset = Offset(0f, 4f),
+                            blurRadius = 14f
+                        )
+                    ),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.graphicsLayer { alpha = (eased * 1.15f).coerceIn(0f, 1f) }
+                )
+            }
         }
 
         // Direct manipulation layer when embedded directly

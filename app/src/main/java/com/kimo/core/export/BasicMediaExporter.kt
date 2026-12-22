@@ -627,6 +627,11 @@ class BasicMediaExporter(private val context: Context) {
             targetWidth = targetW,
             targetHeight = targetH
         )
+        val visualElementsOverlay = com.kimo.core.rendering.VisualCompositionEffect.createOverlayEffect(
+            project = project,
+            targetWidth = targetW,
+            targetHeight = targetH
+        )
         val burnIn = SubtitleBurnInOverlay.createBurnInOverlayEffect(
             context = context,
             project = project,
@@ -655,6 +660,7 @@ class BasicMediaExporter(private val context: Context) {
         val singleClipIsPlainVideo = singleVideoAsset != null &&
             singleVideoAsset.mediaType == com.kimo.core.model.MediaType.VIDEO &&
             depthOverlay == null &&
+            visualElementsOverlay == null &&
             burnIn == null &&
             !hasSplitCollage &&
             !hasActiveFrame &&
@@ -696,6 +702,9 @@ class BasicMediaExporter(private val context: Context) {
         }
         if (depthOverlay != null) {
             compositionVideoEffects.add(depthOverlay)
+        }
+        if (visualElementsOverlay != null) {
+            compositionVideoEffects.add(visualElementsOverlay)
         }
         if (burnIn != null) {
             compositionVideoEffects.add(burnIn)

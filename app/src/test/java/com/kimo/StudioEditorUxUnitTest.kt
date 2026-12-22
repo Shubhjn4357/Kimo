@@ -183,23 +183,27 @@ class StudioEditorUxUnitTest {
     @Test
     fun contextualDock_resolvesTailoredToolsPerAssetTypeAndGlobalToggle() {
         val videoTools = StudioContextualTools.resolveTools(TrackType.VIDEO, forceGlobalTools = false)
-        assertTrue(videoTools.contains(StudioToolOption.CUT))
+        assertEquals(StudioToolOption.CUT, videoTools.first())
         assertTrue(videoTools.contains(StudioToolOption.TRANSFORM))
         assertTrue(videoTools.contains(StudioToolOption.DELETE))
 
         val overlayTools = StudioContextualTools.resolveTools(TrackType.OVERLAY, forceGlobalTools = false)
-        assertEquals(StudioToolOption.TRANSFORM, overlayTools.first())
+        assertEquals(StudioToolOption.CUT, overlayTools.first())
+        assertEquals(StudioToolOption.TRANSFORM, overlayTools[1])
         assertTrue(overlayTools.contains(StudioToolOption.LAYERS))
 
         val textTools = StudioContextualTools.resolveTools(TrackType.TEXT, forceGlobalTools = false)
-        assertEquals(StudioToolOption.EDIT_TEXT, textTools.first())
+        assertEquals(StudioToolOption.CUT, textTools.first())
+        assertEquals(StudioToolOption.EDIT_TEXT, textTools[1])
         assertTrue(textTools.contains(StudioToolOption.TRANSFORM))
 
         val subtitleTools = StudioContextualTools.resolveTools(TrackType.SUBTITLE, forceGlobalTools = false)
-        assertEquals(StudioToolOption.SUBTITLES, subtitleTools.first())
+        assertEquals(StudioToolOption.CUT, subtitleTools.first())
+        assertEquals(StudioToolOption.SUBTITLES, subtitleTools[1])
 
         val audioTools = StudioContextualTools.resolveTools(TrackType.AUDIO, forceGlobalTools = false)
-        assertEquals(StudioToolOption.AUDIO, audioTools.first())
+        assertEquals(StudioToolOption.CUT, audioTools.first())
+        assertEquals(StudioToolOption.AUDIO, audioTools[1])
         assertFalse(audioTools.contains(StudioToolOption.TRANSFORM))
 
         val globalOverride = StudioContextualTools.resolveTools(TrackType.VIDEO, forceGlobalTools = true)

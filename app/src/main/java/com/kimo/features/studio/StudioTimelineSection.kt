@@ -451,6 +451,13 @@ fun StudioTimelineSection(
     externalLockedFramePrecision: Boolean? = null,
     onToggleExternalLockedFramePrecision: (() -> Unit)? = null,
     showInlineModesButton: Boolean = false,
+    isDepthTextSelected: Boolean = false,
+    selectedVisualElementId: String? = null,
+    onSelectDepthTextLayer: (() -> Unit)? = null,
+    onUpdateDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
+    onSelectVisualElementLayer: ((com.kimo.core.visualelements.VisualElement) -> Unit)? = null,
+    onOpenPropsLayerDrawer: (() -> Unit)? = null,
+    onUpdateVisualElements: ((List<com.kimo.core.visualelements.VisualElement>, String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -537,6 +544,16 @@ fun StudioTimelineSection(
         } else {
             listOfNotNull(project.tracks.firstOrNull { it.type == TrackType.VIDEO } ?: project.tracks.firstOrNull())
         }
+    }
+    val showDepthTextLayer = project.depthTypography.enabled
+    val visualElementLanes = remember(project.visualElements) {
+        packVisualElementLanes(project.visualElements)
+    }
+    val extraOverlayLayerCount = (if (showDepthTextLayer) 1 else 0) + visualElementLanes.size
+    val extraOverlayLayersHeightDp = if (extraOverlayLayerCount > 0) {
+        (OVERLAY_LAYER_TRACK_HEIGHT + TRACK_ROW_SPACING) * extraOverlayLayerCount
+    } else {
+        0.dp
     }
 
     val rulerSpec = remember(totalDurationUs, timelineZoom) {
@@ -825,6 +842,7 @@ fun StudioTimelineSection(
                     animatedTrackHeights.map { it.toPx() }
                 }
                 val rowsSumDp = animatedTrackHeights.fold(0.dp) { acc, h -> acc + h } +
+                    extraOverlayLayersHeightDp +
                     (TRACK_ROW_SPACING * (dynamicTracks.size - 1).coerceAtLeast(0)) + 20.dp +
                     if (activeDrag != null) 68.dp else 0.dp
                 val verticalCenterPadDp = computeVerticalCenterPadDp(
@@ -854,6 +872,32 @@ fun StudioTimelineSection(
                                 .fillMaxWidth()
                                 .height(20.dp)
                         )
+
+                        // Non-destructive Props & B-Roll layer headers (stacked above Depth Text & Video)
+                        visualElementLanes.forEachIndexed { laneIdx, laneItems ->
+                            VisualElementsTimelineLayerHeader(
+                                laneIndex = laneIdx,
+                                isSelected = laneItems.any { it.id == selectedVisualElementId },
+                                hapticsEnabled = hapticsEnabled,
+                                onClick = {
+                                    val first = laneItems.firstOrNull()
+                                    if (first != null && onSelectVisualElementLayer != null) {
+                                        onSelectVisualElementLayer(first)
+                                    } else {
+                                        onOpenPropsLayerDrawer?.invoke()
+                                    }
+                                }
+                            )
+                        }
+
+                        // Non-destructive Depth Text layer header
+                        if (showDepthTextLayer) {
+                            DepthTextTimelineLayerHeader(
+                                isSelected = isDepthTextSelected,
+                                hapticsEnabled = hapticsEnabled,
+                                onClick = { onSelectDepthTextLayer?.invoke() }
+                            )
+                        }
 
                         dynamicTracks.forEachIndexed { rowIdx, track ->
                             key(track.id) {
@@ -1078,6 +1122,49 @@ fun StudioTimelineSection(
                                                     maxLines = 1
                                                 )
                                             }
+                                        }
+                                    }
+
+                                    // Non-destructive Props & B-Roll layer rows (draggable & trimmable above video)
+                                    visualElementLanes.forEachIndexed { laneIdx, laneItems ->
+                                        key("props_lane_$laneIdx") {
+                                            VisualElementTimelineLayerRow(
+                                                laneElements = laneItems,
+                                                allElements = project.visualElements,
+                                                selectedElementId = selectedVisualElementId,
+                                                totalDurationUs = totalDurationUs,
+                                                canvasWidth = trackCanvasWidthDp,
+                                                leadOffsetDp = leadOffsetDp,
+                                                pxPerSecDp = pxPerSecDp,
+                                                pxPerSecPx = pxPerSecPx,
+                                                hapticsEnabled = hapticsEnabled,
+                                                onSelectElement = { el ->
+                                                    onSelectVisualElementLayer?.invoke(el)
+                                                },
+                                                onUpdateElements = { updated, desc ->
+                                                    onUpdateVisualElements?.invoke(updated, desc)
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    // Non-destructive Depth Text layer row (draggable & trimmable above video)
+                                    if (showDepthTextLayer) {
+                                        key("depth_text_layer") {
+                                            DepthTextTimelineLayerRow(
+                                                depthTypography = project.depthTypography,
+                                                totalDurationUs = totalDurationUs,
+                                                canvasWidth = trackCanvasWidthDp,
+                                                leadOffsetDp = leadOffsetDp,
+                                                pxPerSecDp = pxPerSecDp,
+                                                pxPerSecPx = pxPerSecPx,
+                                                isSelected = isDepthTextSelected,
+                                                hapticsEnabled = hapticsEnabled,
+                                                onSelect = { onSelectDepthTextLayer?.invoke() },
+                                                onUpdateDepthTypography = { nextSpec ->
+                                                    onUpdateDepthTypography?.invoke(nextSpec)
+                                                }
+                                            )
                                         }
                                     }
 
@@ -1997,7 +2084,7 @@ fun StudioTimelineSection(
                 val floatingAddBtnSize = 36.dp
                 val scrollOffsetDp = with(density) { verticalRowsScroll.value.toDp() }
                 val videoRowCenterDp = if (primaryVideoRowIndex in animatedTrackHeights.indices) {
-                    var rowTopDp = verticalCenterPadDp + 20.dp + TRACK_ROW_SPACING
+                    var rowTopDp = verticalCenterPadDp + 20.dp + TRACK_ROW_SPACING + extraOverlayLayersHeightDp
                     for (idx in 0 until primaryVideoRowIndex) {
                         rowTopDp += animatedTrackHeights[idx] + TRACK_ROW_SPACING
                     }

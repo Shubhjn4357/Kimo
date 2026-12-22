@@ -78,6 +78,7 @@ import kotlin.math.roundToInt
 
 private enum class DoodlePanelTab(val label: String, val tagSuffix: String) {
     BRUSHES("Brushes", "brush"),
+    STAMPS("Stamps", "stamps"),
     SETTINGS("Settings", "draw"),
     COLOR("Color", "color"),
     MOTION("Motion", "animate")
@@ -315,6 +316,7 @@ fun StudioDoodlePanel(
                     } else {
                         val tabIcon: ImageVector = when (tab) {
                             DoodlePanelTab.BRUSHES -> EditorIcons.Doodle
+                            DoodlePanelTab.STAMPS -> AppIcons.HeartFilled
                             DoodlePanelTab.SETTINGS -> EditorIcons.Tune
                             DoodlePanelTab.MOTION -> EditorIcons.Motion
                             DoodlePanelTab.COLOR -> EditorIcons.ColorPalette
@@ -450,95 +452,94 @@ fun StudioDoodlePanel(
                     }
                 }
 
-                // 2-Column vertical wavy-stroke Brush grid (matching Ref Screenshot 2)
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                // 2-Column vertical wavy-stroke Brush grid
+                val brushGridState = rememberLazyGridState()
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    state = brushGridState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 240.dp, max = 360.dp)
+                        .testTag("doodle_brushes_grid"),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    filteredBrushes.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            pair.forEach { style ->
-                                val selected = style == brushStyle
-                                val previewColor = when (style) {
-                                    DoodleBrushStyle.HIGHLIGHTER -> if (colorHex == 0xFFFFFFFFL || colorHex == 0xFF0A0B0EL) 0xFFD9F99DL else colorHex
-                                    DoodleBrushStyle.NEON -> if (colorHex == 0xFFFFFFFFL || colorHex == 0xFF0A0B0EL) 0xFFC084FCL else colorHex
-                                    else -> if (colorHex == 0xFF0A0B0EL) 0xFFFFFFFFL else colorHex
-                                }
-                                val previewSpec = remember(style, previewColor) {
-                                    DoodleLayerSpec(
-                                        strokes = listOf(
-                                            DoodleStrokeSpec(
-                                                id = "brush_${style.name}",
-                                                points = PREVIEW_SQUIGGLE_POINTS,
-                                                colorHex = previewColor,
-                                                strokeWidthNorm = 0.088f,
-                                                brushStyle = style
-                                            )
-                                        ),
-                                        animation = DoodleAnimationType.STATIC
+                    items(filteredBrushes, key = { it.name }) { style ->
+                        val selected = style == brushStyle
+                        val previewColor = when (style) {
+                            DoodleBrushStyle.HIGHLIGHTER -> if (colorHex == 0xFFFFFFFFL || colorHex == 0xFF0A0B0EL) 0xFFD9F99DL else colorHex
+                            DoodleBrushStyle.NEON -> if (colorHex == 0xFFFFFFFFL || colorHex == 0xFF0A0B0EL) 0xFFC084FCL else colorHex
+                            else -> if (colorHex == 0xFF0A0B0EL) 0xFFFFFFFFL else colorHex
+                        }
+                        val previewSpec = remember(style, previewColor) {
+                            DoodleLayerSpec(
+                                strokes = listOf(
+                                    DoodleStrokeSpec(
+                                        id = "brush_${style.name}",
+                                        points = PREVIEW_SQUIGGLE_POINTS,
+                                        colorHex = previewColor,
+                                        strokeWidthNorm = 0.088f,
+                                        brushStyle = style
                                     )
-                                }
+                                ),
+                                animation = DoodleAnimationType.STATIC
+                            )
+                        }
 
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onBrushStyleChange(style)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) Color(0xFF23262E) else Color(0xFF1C1F26),
+                                border = BorderStroke(
+                                    width = if (selected) 2.dp else 0.8.dp,
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(74.dp)
+                                    .testTag("doodle_brush_${style.name.lowercase()}")
+                            ) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
-                                    Surface(
-                                        onClick = {
-                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            onBrushStyleChange(style)
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (selected) Color(0xFF23262E) else Color(0xFF1C1F26),
-                                        border = BorderStroke(
-                                            width = if (selected) 2.dp else 0.8.dp,
-                                            color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(74.dp)
-                                            .testTag("doodle_brush_${style.name.lowercase()}")
-                                    ) {
-                                        Canvas(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                                        ) {
-                                            with(StudioDoodleEngine) {
-                                                drawAnimatedDoodleLayer(
-                                                    spec = previewSpec,
-                                                    localUs = 0L,
-                                                    clipDurationUs = 1_000_000L,
-                                                    isPausedAtZero = true
-                                                )
-                                            }
-                                        }
+                                    with(StudioDoodleEngine) {
+                                        drawAnimatedDoodleLayer(
+                                            spec = previewSpec,
+                                            localUs = 0L,
+                                            clipDurationUs = 1_000_000L,
+                                            isPausedAtZero = true
+                                        )
                                     }
-                                    Text(
-                                        text = style.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center
-                                    )
                                 }
                             }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
+                            Text(
+                                text = style.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
                 }
+            }
 
-                // Quick animated vector stamps with live animated Canvas previews
+            DoodlePanelTab.STAMPS -> {
                 Text(
-                    text = "Quick Animated Stamps (${DoodleQuickStamp.entries.size})",
+                    text = "Animated Stamps (${DoodleQuickStamp.entries.size})",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color.White.copy(alpha = 0.72f)
                 )
@@ -552,95 +553,88 @@ fun StudioDoodlePanel(
                     label = "doodle_stamp_phase"
                 ).value
                 val quantizedStampUs = ((stampAnimPhase * 28f).toInt() / 28f * 2_200_000f).toLong()
+                val stampsGridState = rememberLazyGridState()
 
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    state = stampsGridState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 240.dp, max = 360.dp)
+                        .testTag("doodle_stamps_grid"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
                 ) {
-                    DoodleQuickStamp.entries.chunked(3).forEachIndexed { rowIdx, rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            rowItems.forEachIndexed { colIdx, stamp ->
-                                val stampSpec = remember(stamp, colorHex, brushStyle, animation) {
-                                    DoodleLayerSpec(
-                                        strokes = listOf(
-                                            DoodleStrokeSpec(
-                                                id = "preview_${stamp.name}",
-                                                points = StudioDoodleEngine.generateStampPoints(
-                                                    stamp = stamp,
-                                                    centerX = 0.5f,
-                                                    centerY = 0.5f,
-                                                    radius = 0.34f
-                                                ),
-                                                colorHex = colorHex,
-                                                strokeWidthNorm = 0.052f,
-                                                brushStyle = brushStyle,
-                                                opacity = 1f
-                                            )
+                    items(DoodleQuickStamp.entries, key = { it.name }) { stamp ->
+                        val stampSpec = remember(stamp, colorHex, brushStyle, animation) {
+                            DoodleLayerSpec(
+                                strokes = listOf(
+                                    DoodleStrokeSpec(
+                                        id = "preview_${stamp.name}",
+                                        points = StudioDoodleEngine.generateStampPoints(
+                                            stamp = stamp,
+                                            centerX = 0.5f,
+                                            centerY = 0.5f,
+                                            radius = 0.34f
                                         ),
-                                        animation = animation,
-                                        animationSpeed = 1.0f,
-                                        loopAnimation = true
+                                        colorHex = colorHex,
+                                        strokeWidthNorm = 0.052f,
+                                        brushStyle = brushStyle,
+                                        opacity = 1f
                                     )
-                                }
-                                StudioStaggeredReveal(
-                                    index = rowIdx * 3 + colIdx,
-                                    modifier = Modifier.weight(1f)
+                                ),
+                                animation = animation,
+                                animationSpeed = 1.0f,
+                                loopAnimation = true
+                            )
+                        }
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onInsertStamp(stamp)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFF181C24),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("doodle_stamp_${stamp.name.lowercase()}")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF0E1117)),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Surface(
-                                        onClick = {
-                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            onInsertStamp(stamp)
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = Color(0xFF181C24),
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("doodle_stamp_${stamp.name.lowercase()}")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(44.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(Color(0xFF0E1117)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                                    with(StudioDoodleEngine) {
-                                                        drawAnimatedDoodleLayer(
-                                                            spec = stampSpec,
-                                                            localUs = quantizedStampUs,
-                                                            clipDurationUs = 2_200_000L
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Text(
-                                                text = stamp.label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Medium,
-                                                color = Color.White.copy(alpha = 0.88f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                textAlign = TextAlign.Center
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        with(StudioDoodleEngine) {
+                                            drawAnimatedDoodleLayer(
+                                                spec = stampSpec,
+                                                localUs = quantizedStampUs,
+                                                clipDurationUs = 2_200_000L
                                             )
                                         }
                                     }
                                 }
-                            }
-                            repeat(3 - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+                                Text(
+                                    text = stamp.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
                             }
                         }
                     }

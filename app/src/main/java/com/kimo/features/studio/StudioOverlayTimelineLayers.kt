@@ -1,0 +1,543 @@
+package com.kimo.features.studio
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.kimo.core.model.DepthTypographySpec
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.visualelements.VisualElement
+import com.kimo.design.tokens.KimoHaptics
+import kotlin.math.roundToInt
+
+internal val OVERLAY_LAYER_TRACK_HEIGHT: Dp = 36.dp
+private const val MIN_DEPTH_DURATION_US: Long = 300_000L
+private const val MIN_PROP_DURATION_MS: Long = 300L
+
+/**
+ * Packs non-overlapping [VisualElement] items into compact horizontal timeline lanes.
+ * Higher `zIndex` layers appear on top so visual stacking mirrors the preview canvas.
+ */
+internal fun packVisualElementLanes(elements: List<VisualElement>): List<List<VisualElement>> {
+    if (elements.isEmpty()) return emptyList()
+    val sorted = elements.sortedWith(
+        compareByDescending<VisualElement> { it.zIndex }
+            .thenBy { it.startTimeMs }
+    )
+    val lanes = mutableListOf<MutableList<VisualElement>>()
+    for (el in sorted) {
+        val elStart = el.startTimeMs.coerceAtLeast(0L)
+        val targetLane = lanes.firstOrNull { lane ->
+            val lastEnd = lane.maxOf { (it.startTimeMs + it.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)) }
+            elStart >= lastEnd
+        }
+        if (targetLane != null) {
+            targetLane.add(el)
+        } else {
+            lanes.add(mutableListOf(el))
+        }
+    }
+    return lanes
+}
+
+@Composable
+internal fun DepthTextTimelineLayerHeader(
+    isSelected: Boolean,
+    hapticsEnabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(OVERLAY_LAYER_TRACK_HEIGHT)
+            .padding(horizontal = 4.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isSelected) Color(0xFF312E81) else Color(0xFF1A1C24))
+            .clickable {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onClick()
+            }
+            .semantics { contentDescription = "Depth text layer" }
+            .testTag("timeline_header_depth_text"),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = EditorIcons.Text,
+            contentDescription = "Depth text layer",
+            tint = if (isSelected) Color(0xFFA5B4FC) else Color(0xFF818CF8),
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+internal fun VisualElementsTimelineLayerHeader(
+    laneIndex: Int,
+    isSelected: Boolean,
+    hapticsEnabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(OVERLAY_LAYER_TRACK_HEIGHT)
+            .padding(horizontal = 4.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isSelected) Color(0xFF0C4A6E) else Color(0xFF1A1C24))
+            .clickable {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onClick()
+            }
+            .semantics { contentDescription = "Props layer ${laneIndex + 1}" }
+            .testTag("timeline_header_props_$laneIndex"),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = EditorIcons.Layers,
+            contentDescription = "Props layer ${laneIndex + 1}",
+            tint = if (isSelected) Color(0xFF7DD3FC) else Color(0xFF38BDF8),
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+internal fun DepthTextTimelineLayerRow(
+    depthTypography: DepthTypographySpec,
+    totalDurationUs: Long,
+    canvasWidth: Dp,
+    leadOffsetDp: Dp,
+    pxPerSecDp: Dp,
+    pxPerSecPx: Float,
+    isSelected: Boolean,
+    hapticsEnabled: Boolean,
+    onSelect: () -> Unit,
+    onUpdateDepthTypography: (DepthTypographySpec) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val safeMaxUs = totalDurationUs.coerceAtLeast(MIN_DEPTH_DURATION_US)
+    val startUs = depthTypography.startUs.coerceIn(0L, safeMaxUs - MIN_DEPTH_DURATION_US)
+    val endUs = depthTypography.endUs.coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + MIN_DEPTH_DURATION_US))
+    val durationUs = (endUs - startUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
+
+    var moveDragPx by remember(startUs, endUs) { mutableFloatStateOf(0f) }
+    var trimStartDragPx by remember(startUs, endUs) { mutableFloatStateOf(0f) }
+    var trimEndDragPx by remember(startUs, endUs) { mutableFloatStateOf(0f) }
+
+    val latestSpec by rememberUpdatedState(depthTypography)
+    val latestOnUpdate by rememberUpdatedState(onUpdateDepthTypography)
+    val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
+
+    val effectiveStartUs = (startUs + ((moveDragPx + trimStartDragPx) / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
+        .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+    val effectiveEndUs = (endUs + ((moveDragPx + trimEndDragPx) / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
+        .coerceIn(effectiveStartUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs))
+    val effectiveDurUs = (effectiveEndUs - effectiveStartUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
+
+    val leftDp = leadOffsetDp + pxPerSecDp * (effectiveStartUs / 1_000_000f)
+    val rawWidthDp = pxPerSecDp * (effectiveDurUs / 1_000_000f)
+    val widthDp = rawWidthDp.coerceAtLeast(56.dp)
+    val leftPx = with(density) { leftDp.roundToPx() }
+
+    Box(
+        modifier = modifier
+            .width(canvasWidth)
+            .height(OVERLAY_LAYER_TRACK_HEIGHT)
+            .background(Color.White.copy(alpha = 0.02f))
+    ) {
+        Surface(
+            shape = RoundedCornerShape(9.dp),
+            color = if (isSelected) Color(0xFF4338CA) else Color(0xFF312E81),
+            border = BorderStroke(
+                width = if (isSelected) 1.8.dp else 0.9.dp,
+                color = if (isSelected) Color(0xFFC7D2FE) else Color(0xFF818CF8).copy(alpha = 0.55f)
+            ),
+            modifier = Modifier
+                .offset { IntOffset(leftPx, 0) }
+                .width(widthDp)
+                .fillMaxHeight()
+                .padding(vertical = 2.dp)
+                .testTag("timeline_depth_text_clip")
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Draggable & tappable body
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp)
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelect()
+                        }
+                        .pointerInput(depthTypography.startUs, depthTypography.endUs, safeMaxUs) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    val deltaUs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                    val cur = latestSpec
+                                    val dur = (cur.endUs - cur.startUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
+                                    val maxStart = (safeMaxUs - dur).coerceAtLeast(0L)
+                                    val nextStart = (cur.startUs + deltaUs).coerceIn(0L, maxStart)
+                                    moveDragPx = 0f
+                                    if (nextStart != cur.startUs) {
+                                        latestOnUpdate(cur.copy(startUs = nextStart, endUs = nextStart + dur))
+                                    }
+                                },
+                                onDragCancel = { moveDragPx = 0f },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    moveDragPx += dragAmount
+                                }
+                            )
+                        }
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Sparkle,
+                        contentDescription = null,
+                        tint = Color(0xFFE0E7FF),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = depthTypography.headline.ifBlank { "Depth Text" },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Left trim edge handle
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(12.dp)
+                        .fillMaxHeight()
+                        .pointerInput(depthTypography.startUs, depthTypography.endUs, safeMaxUs) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    val deltaUs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                    val cur = latestSpec
+                                    val nextStart = (cur.startUs + deltaUs)
+                                        .coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+                                    trimStartDragPx = 0f
+                                    if (nextStart != cur.startUs) {
+                                        latestOnUpdate(cur.copy(startUs = nextStart))
+                                    }
+                                },
+                                onDragCancel = { trimStartDragPx = 0f },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    trimStartDragPx += dragAmount
+                                }
+                            )
+                        }
+                        .testTag("timeline_depth_text_trim_start"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(2.5.dp)
+                            .height(14.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
+                    )
+                }
+
+                // Right trim edge handle
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(12.dp)
+                        .fillMaxHeight()
+                        .pointerInput(depthTypography.startUs, depthTypography.endUs, safeMaxUs) {
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    val deltaUs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                    val cur = latestSpec
+                                    val nextEnd = (cur.endUs + deltaUs)
+                                        .coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
+                                    trimEndDragPx = 0f
+                                    if (nextEnd != cur.endUs) {
+                                        latestOnUpdate(cur.copy(endUs = nextEnd))
+                                    }
+                                },
+                                onDragCancel = { trimEndDragPx = 0f },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    trimEndDragPx += dragAmount
+                                }
+                            )
+                        }
+                        .testTag("timeline_depth_text_trim_end"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(2.5.dp)
+                            .height(14.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun VisualElementTimelineLayerRow(
+    laneElements: List<VisualElement>,
+    allElements: List<VisualElement>,
+    selectedElementId: String?,
+    totalDurationUs: Long,
+    canvasWidth: Dp,
+    leadOffsetDp: Dp,
+    pxPerSecDp: Dp,
+    pxPerSecPx: Float,
+    hapticsEnabled: Boolean,
+    onSelectElement: (VisualElement) -> Unit,
+    onUpdateElements: (List<VisualElement>, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val safeMaxMs = (totalDurationUs / 1_000L).coerceAtLeast(MIN_PROP_DURATION_MS)
+    val latestAll by rememberUpdatedState(allElements)
+    val latestOnUpdate by rememberUpdatedState(onUpdateElements)
+    val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
+
+    Box(
+        modifier = modifier
+            .width(canvasWidth)
+            .height(OVERLAY_LAYER_TRACK_HEIGHT)
+            .background(Color.White.copy(alpha = 0.02f))
+    ) {
+        laneElements.forEach { el ->
+            val isSelected = el.id == selectedElementId
+            val startMs = el.startTimeMs.coerceIn(0L, maxOf(0L, safeMaxMs - MIN_PROP_DURATION_MS))
+            val durMs = el.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+            val endMs = startMs + durMs
+
+            var moveDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
+            var trimStartDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
+            var trimEndDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
+
+            val effStartMs = (startMs + ((moveDragPx + trimStartDragPx) / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
+                .coerceIn(0L, (endMs - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
+            val effEndMs = (endMs + ((moveDragPx + trimEndDragPx) / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
+                .coerceIn(effStartMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, endMs))
+            val effDurMs = (effEndMs - effStartMs).coerceAtLeast(MIN_PROP_DURATION_MS)
+
+            val leftDp = leadOffsetDp + pxPerSecDp * (effStartMs / 1000f)
+            val widthDp = (pxPerSecDp * (effDurMs / 1000f)).coerceAtLeast(56.dp)
+            val leftPx = with(density) { leftDp.roundToPx() }
+            val accentColor = Color(el.accentColor)
+            val bgColor = if (isSelected) Color(0xFF0369A1) else Color(0xFF1E293B)
+
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = if (el.visible) bgColor else bgColor.copy(alpha = 0.50f),
+                border = BorderStroke(
+                    width = if (isSelected) 1.8.dp else 0.9.dp,
+                    color = if (isSelected) Color(0xFFBAE6FD) else accentColor.copy(alpha = 0.65f)
+                ),
+                modifier = Modifier
+                    .offset { IntOffset(leftPx, 0) }
+                    .width(widthDp)
+                    .fillMaxHeight()
+                    .padding(vertical = 2.dp)
+                    .testTag("timeline_prop_clip_${el.id}")
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp)
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onSelectElement(el)
+                            }
+                            .pointerInput(el.id, startMs, durMs, safeMaxMs) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        val deltaMs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
+                                        val cur = latestAll.firstOrNull { it.id == el.id }
+                                        moveDragPx = 0f
+                                        if (cur != null) {
+                                            val maxStart = (safeMaxMs - cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)).coerceAtLeast(0L)
+                                            val nextStart = (cur.startTimeMs + deltaMs).coerceIn(0L, maxStart)
+                                            if (nextStart != cur.startTimeMs) {
+                                                val updated = latestAll.map { item ->
+                                                    if (item.id == el.id) item.copy(startTimeMs = nextStart) else item
+                                                }
+                                                latestOnUpdate(updated, "Move Prop")
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = { moveDragPx = 0f },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        moveDragPx += dragAmount
+                                    }
+                                )
+                            }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                        Text(
+                            text = el.text.ifBlank { el.type.label },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (el.visible) Color.White else Color.White.copy(alpha = 0.6f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Left trim edge handle
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(12.dp)
+                            .fillMaxHeight()
+                            .pointerInput(el.id, startMs, durMs, safeMaxMs) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        val deltaMs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
+                                        val cur = latestAll.firstOrNull { it.id == el.id }
+                                        trimStartDragPx = 0f
+                                        if (cur != null) {
+                                            val curEnd = cur.startTimeMs + cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+                                            val nextStart = (cur.startTimeMs + deltaMs)
+                                                .coerceIn(0L, (curEnd - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
+                                            val nextDur = (curEnd - nextStart).coerceAtLeast(MIN_PROP_DURATION_MS)
+                                            if (nextStart != cur.startTimeMs) {
+                                                val updated = latestAll.map { item ->
+                                                    if (item.id == el.id) {
+                                                        item.copy(startTimeMs = nextStart, durationMs = nextDur)
+                                                    } else item
+                                                }
+                                                latestOnUpdate(updated, "Trim Prop")
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = { trimStartDragPx = 0f },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        trimStartDragPx += dragAmount
+                                    }
+                                )
+                            }
+                            .testTag("timeline_prop_trim_start_${el.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .height(14.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
+                        )
+                    }
+
+                    // Right trim edge handle
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(12.dp)
+                            .fillMaxHeight()
+                            .pointerInput(el.id, startMs, durMs, safeMaxMs) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        val deltaMs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
+                                        val cur = latestAll.firstOrNull { it.id == el.id }
+                                        trimEndDragPx = 0f
+                                        if (cur != null) {
+                                            val curEnd = cur.startTimeMs + cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+                                            val nextEnd = (curEnd + deltaMs)
+                                                .coerceIn(cur.startTimeMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, curEnd))
+                                            val nextDur = (nextEnd - cur.startTimeMs).coerceAtLeast(MIN_PROP_DURATION_MS)
+                                            if (nextDur != cur.durationMs) {
+                                                val updated = latestAll.map { item ->
+                                                    if (item.id == el.id) item.copy(durationMs = nextDur) else item
+                                                }
+                                                latestOnUpdate(updated, "Trim Prop")
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = { trimEndDragPx = 0f },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        trimEndDragPx += dragAmount
+                                    }
+                                )
+                            }
+                            .testTag("timeline_prop_trim_end_${el.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .height(14.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

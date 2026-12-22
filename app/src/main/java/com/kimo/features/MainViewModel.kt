@@ -5380,6 +5380,18 @@ class MainViewModel(
         persistProjectImmediately(updated)
     }
 
+    fun updateProjectVisualElements(
+        elements: List<com.kimo.core.visualelements.VisualElement>,
+        label: String = "Updated props"
+    ) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        commandStack.pushBeforeEdit(current)
+        syncUndoRedoFlags()
+        val updated = current.copy(visualElements = elements, updatedAt = System.currentTimeMillis())
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+    }
+
     private val _lastAutonomousAiReport = MutableStateFlow<com.kimo.core.ai.AutonomousAiEditReport?>(null)
     val lastAutonomousAiReport: StateFlow<com.kimo.core.ai.AutonomousAiEditReport?> = _lastAutonomousAiReport.asStateFlow()
 

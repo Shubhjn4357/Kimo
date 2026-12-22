@@ -713,6 +713,9 @@ internal fun StudioMainWorkspacePane(
     aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
     onCancelAiOverlay: () -> Unit = {},
     onUpdateProjectDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
+    selectedVisualElementId: String? = null,
+    onSelectVisualElement: ((String?) -> Unit)? = null,
+    onUpdateProjectVisualElements: ((List<com.kimo.core.visualelements.VisualElement>, String) -> Unit)? = null,
     onUpdateSubtitleStyle: ((com.kimo.core.model.SubtitleStyleSpec) -> Unit)? = null,
     beatSnapEnabled: Boolean = true,
     onToggleBeatSnap: ((Boolean) -> Unit)? = null,
@@ -874,6 +877,10 @@ internal fun StudioMainWorkspacePane(
                 onCancelAiOverlay = onCancelAiOverlay,
                 isDepthTitleEditMode = activeTool == StudioToolOption.DEPTH_TEXT && project.depthTypography.enabled,
                 onUpdateDepthTypography = onUpdateProjectDepthTypography,
+                isVisualPropsEditMode = activeTool == StudioToolOption.PROPS,
+                selectedVisualElementId = selectedVisualElementId,
+                onSelectVisualElement = onSelectVisualElement,
+                onUpdateVisualElements = onUpdateProjectVisualElements,
                 onUpdateSubtitleStyle = onUpdateSubtitleStyle,
                 isScreenDemoFocusPickMode = isScreenDemoFocusPickMode && activeTool == StudioToolOption.SCREEN_DEMO,
                 onScreenDemoCanvasTap = onScreenDemoCanvasTap,
@@ -1200,6 +1207,32 @@ internal fun StudioMainWorkspacePane(
                 externalLockedFramePrecision = isLockedFramePrecision,
                 onToggleExternalLockedFramePrecision = { isLockedFramePrecision = !isLockedFramePrecision },
                 showInlineModesButton = false,
+                isDepthTextSelected = activeTool == StudioToolOption.DEPTH_TEXT && project.depthTypography.enabled,
+                selectedVisualElementId = selectedVisualElementId,
+                onSelectDepthTextLayer = {
+                    onPausePlayback()
+                    val dt = project.depthTypography
+                    if (playheadUs !in dt.startUs..dt.endUs) {
+                        onSeekToUs(dt.startUs, true)
+                    }
+                    onActiveToolChange(StudioToolOption.DEPTH_TEXT)
+                },
+                onUpdateDepthTypography = onUpdateProjectDepthTypography,
+                onSelectVisualElementLayer = { el ->
+                    onPausePlayback()
+                    onSelectVisualElement?.invoke(el.id)
+                    val startUs = el.startTimeMs * 1_000L
+                    val endUs = (el.startTimeMs + el.durationMs) * 1_000L
+                    if (playheadUs !in startUs..endUs) {
+                        onSeekToUs(startUs, true)
+                    }
+                    onActiveToolChange(StudioToolOption.PROPS)
+                },
+                onOpenPropsLayerDrawer = {
+                    onPausePlayback()
+                    onActiveToolChange(StudioToolOption.PROPS)
+                },
+                onUpdateVisualElements = onUpdateProjectVisualElements,
                 modifier = timelineModifier
             )
         }
@@ -1379,6 +1412,7 @@ internal fun BoxScope.StudioBottomDockAndOverlays(
                     add(StudioToolOption.LOOKS)
                 }
                 if (project.depthTypography.enabled) add(StudioToolOption.DEPTH_TEXT)
+                if (project.visualElements.isNotEmpty()) add(StudioToolOption.PROPS)
                 if (effectiveVisualClip?.cutout?.enabled == true) add(StudioToolOption.CUTOUTS)
                 if (effectiveVisualClip != null && (
                         effectiveVisualClip.blendMode != com.kimo.core.model.ClipBlendMode.NORMAL ||

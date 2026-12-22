@@ -384,12 +384,15 @@ fun StudioMotionPanel(
                         if (cat == null) MotionRecipeCatalog.allRecipes
                         else MotionRecipeCatalog.allRecipes.filter { it.category == cat }
                     }
-                    LazyRow(
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 210.dp, max = 300.dp)
                             .testTag("motion_recipes_grid"),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
                     ) {
                         items(filteredRecipes, key = { it.id }) { recipe ->
                             val isSelected = selectedClip.motionRecipeId == recipe.id
@@ -406,7 +409,7 @@ fun StudioMotionPanel(
                                         onPreviewMotionClip?.invoke(selectedClip.timelineStartUs)
                                     }
                                 },
-                                modifier = Modifier.width(128.dp)
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }
@@ -441,12 +444,15 @@ fun StudioMotionPanel(
                             )
                         }
 
-                        LazyRow(
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(3),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 220.dp, max = 320.dp)
                                 .testTag("motion_transitions_strip"),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(horizontal = 2.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
                         ) {
                             items(TimelineTransitionType.entries, key = { it.id }) { trType ->
                                 TimelineTransitionPreviewTile(
@@ -961,12 +967,15 @@ fun StudioMotionPanel(
                 }
             }
 
-            LazyRow(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 220.dp, max = 340.dp)
                     .testTag("effects_horizontal_strip"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 2.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
             ) {
                 items(filteredLooks, key = { it.effectType }) { preset ->
                     val isActive = selectedClip.effects.any { it.effectType == preset.effectType && it.enabled }
@@ -978,7 +987,7 @@ fun StudioMotionPanel(
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             onToggleEffect(preset)
                         },
-                        modifier = Modifier.width(88.dp)
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }

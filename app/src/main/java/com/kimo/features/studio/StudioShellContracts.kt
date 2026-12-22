@@ -243,6 +243,7 @@ data class StudioTimelineActions(
     val onPlayheadChanged: (Long) -> Unit = {},
     val onUpdateClipCutout: (ClipCutoutSpec) -> Unit = {},
     val onUpdateProjectDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> Unit = {},
+    val onUpdateProjectVisualElements: (List<com.kimo.core.visualelements.VisualElement>, String) -> Unit = { _, _ -> },
     val onUpdateClipRestyle: (String?, Float) -> Unit = { _, _ -> },
     val onSlipSelectedClipSourceWindow: (Long) -> Unit = {},
     val onToggleSelectedClipMirror: (Boolean) -> Unit = {},
@@ -461,6 +462,7 @@ internal class StudioShellUiState {
     var autoReframePacing by mutableStateOf(com.kimo.core.model.AutoReframePacing.SMOOTH_CINEMA)
     var isPrivacyBlurEditMode by mutableStateOf(false)
     var selectedPrivacyBlurRegionId by mutableStateOf<String?>(null)
+    var selectedVisualElementId by mutableStateOf<String?>(null)
     var showStudioCoachmarkOverride by mutableStateOf(false)
     var isScreenDemoFocusPickMode by mutableStateOf(false)
     var showScreenRecorderDialog by mutableStateOf(false)

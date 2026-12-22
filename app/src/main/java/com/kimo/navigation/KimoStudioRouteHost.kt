@@ -248,6 +248,7 @@ private fun buildStudioTimelineActions(viewModel: MainViewModel): StudioTimeline
         onPlayheadChanged = viewModel::updateStudioPlayheadUs,
         onUpdateClipCutout = viewModel::updateSelectedClipCutout,
         onUpdateProjectDepthTypography = viewModel::updateProjectDepthTypography,
+        onUpdateProjectVisualElements = viewModel::updateProjectVisualElements,
         onUpdateClipRestyle = viewModel::updateSelectedClipRestyle,
         onSlipSelectedClipSourceWindow = viewModel::slipSelectedClipSourceWindow,
         onToggleSelectedClipMirror = viewModel::toggleSelectedClipMirror,

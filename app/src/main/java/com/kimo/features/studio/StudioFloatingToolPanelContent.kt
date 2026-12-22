@@ -106,6 +106,7 @@ import com.kimo.design.components.EditsCustomActionPill
 import com.kimo.design.components.EditsCustomPrimaryCta
 import com.kimo.design.components.EditsCustomSectionContainer
 import com.kimo.design.components.EditsCustomSlider
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioTactileRotaryDial
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -372,6 +373,9 @@ internal fun StudioFloatingToolPanelBody(
     onUpdatePrivacyRegion: (com.kimo.core.model.PrivacyBlurRegion, Boolean) -> Unit = { _, _ -> },
     onRemovePrivacyRegion: (String) -> Unit = {},
     onUpdateProjectDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> Unit = {},
+    selectedVisualElementId: String? = null,
+    onSelectVisualElement: (String?) -> Unit = {},
+    onUpdateProjectVisualElements: (List<com.kimo.core.visualelements.VisualElement>, String) -> Unit = { _, _ -> },
     onAiStyleDepthTypography: () -> Unit = {},
     onSaveAsCustomTemplate: (String) -> Unit = {},
     isScreenDemoFocusPickMode: Boolean = false,
@@ -388,256 +392,26 @@ internal fun StudioFloatingToolPanelBody(
     val view = LocalView.current
     when (activeFloatingTool) {
         StudioToolOption.TRANSFORM -> {
-            val clip = selectedClip
-            if (clip == null) {
-                Text(
-                    text = "Tap any video, layer, or text asset on the canvas to transform it.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                val localUs = (playheadUs - clip.timelineStartUs).coerceAtLeast(0L)
-                val t = MotionCurveEvaluator.evaluateTransformAt(clip, localUs)
-                var latestT by remember(clip.id) { mutableStateOf(t) }
-                LaunchedEffect(t) { latestT = t }
-                var sliderUndoPushed by remember(clip.id) { mutableStateOf(false) }
-                fun commitSliderEdit(next: TransformSpec, finished: Boolean) {
-                    latestT = next
-                    if (!sliderUndoPushed) {
-                        onBeginTransformEdit()
-                        sliderUndoPushed = true
-                    }
-                    onUpdateSelectedTransform(next, finished)
-                    if (finished) {
-                        sliderUndoPushed = false
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Scale (${(latestT.scaleX * 100).roundToInt()}%)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (abs(latestT.scaleX - 1f) > 0.01f) {
-                        Text(
-                            text = "Reset",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clickable { onResetTransformProperty("scale") }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                EditsCustomSlider(
-                    label = "",
-                    valueText = "",
-                    value = latestT.scaleX.coerceIn(0.25f, 3.0f),
-                    onValueChange = { s ->
-                        commitSliderEdit(latestT.copy(scaleX = s, scaleY = s), false)
-                    },
-                    onValueChangeFinished = {
-                        commitSliderEdit(latestT, true)
-                    },
-                    onReset = { onResetTransformProperty("scale") },
-                    valueRange = 0.25f..3.0f,
-                    compact = true,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "transform_scale_slider"
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Rotation (${latestT.rotationDegrees.roundToInt()}°)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (abs(latestT.rotationDegrees) > 0.5f) {
-                        Text(
-                            text = "Reset",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clickable { onResetTransformProperty("rotation") }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                StudioTactileRotaryDial(
-                    value = latestT.rotationDegrees.coerceIn(-180f, 180f),
-                    valueRange = -180f..180f,
-                    step = 1f,
-                    majorEverySteps = 15,
-                    valueFormatter = { "${it.roundToInt()}°" },
-                    accentColor = MaterialTheme.colorScheme.secondary,
-                    hapticsEnabled = hapticsEnabled,
-                    onValueChange = { deg ->
-                        commitSliderEdit(latestT.copy(rotationDegrees = deg), false)
-                    },
-                    onValueChangeFinished = {
-                        commitSliderEdit(latestT, true)
-                    },
-                    testTag = "transform_rotation_slider"
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Opacity (${(latestT.opacity * 100).roundToInt()}%)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (latestT.opacity < 0.99f) {
-                        Text(
-                            text = "Reset",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clickable { onResetTransformProperty("opacity") }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                EditsCustomSlider(
-                    label = "",
-                    valueText = "",
-                    value = latestT.opacity.coerceIn(0f, 1f),
-                    onValueChange = { op ->
-                        commitSliderEdit(latestT.copy(opacity = op), false)
-                    },
-                    onValueChangeFinished = {
-                        commitSliderEdit(latestT, true)
-                    },
-                    onReset = { onResetTransformProperty("opacity") },
-                    valueRange = 0f..1.0f,
-                    compact = true,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "transform_opacity_slider"
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Crop Inset (${(((latestT.cropLeft + latestT.cropTop) / 2f) * 100f).roundToInt()}%)",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (latestT.cropLeft > 0.005f || latestT.cropTop > 0.005f || latestT.cropRight > 0.005f || latestT.cropBottom > 0.005f) {
-                        Text(
-                            text = "Reset",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clickable { onResetTransformProperty("crop") }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                EditsCustomSlider(
-                    label = "",
-                    valueText = "",
-                    value = latestT.cropLeft.coerceIn(0f, 0.4f),
-                    onValueChange = { c ->
-                        commitSliderEdit(
-                            latestT.copy(cropLeft = c, cropRight = c, cropTop = c, cropBottom = c),
-                            false
-                        )
-                    },
-                    onValueChangeFinished = {
-                        commitSliderEdit(latestT, true)
-                    },
-                    onReset = { onResetTransformProperty("crop") },
-                    valueRange = 0f..0.4f,
-                    compact = true,
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "transform_crop_slider"
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    EditsCustomActionPill(
-                        text = "Flip H",
-                        leadingIcon = EditorIcons.Flip,
-                        selected = latestT.flipHorizontal,
-                        onClick = {
-                            onBeginTransformEdit()
-                            onUpdateSelectedTransform(latestT.copy(flipHorizontal = !latestT.flipHorizontal), true)
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "transform_flip_h"
-                    )
-                    EditsCustomActionPill(
-                        text = "Reset Position",
-                        leadingIcon = EditorIcons.FocusCenter,
-                        onClick = { onResetTransformProperty("position") },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "transform_reset_position"
-                    )
-                    EditsCustomActionPill(
-                        text = "Reset All",
-                        leadingIcon = AppIcons.Reset,
-                        onClick = onResetSelectedTransform,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "studio_action_reset_transform"
-                    )
-                    if (clip.effects.any { it.enabled }) {
-                        EditsCustomActionPill(
-                            text = "Clear Filters",
-                            leadingIcon = EditorIcons.EffectsOff,
-                            onClick = onResetClipEffects,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "transform_clear_filters"
-                        )
-                    }
-                    EditsCustomActionPill(
-                        text = stringResource(R.string.studio_delete),
-                        leadingIcon = AppIcons.Delete,
-                        destructive = true,
-                        onClick = onRequestDeleteClip,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "transform_delete_clip"
-                    )
-                }
-                val isImageAsset = assetMap[clip.assetId]?.mediaType == MediaType.IMAGE ||
-                    selectedTrackType == TrackType.IMAGE ||
-                    selectedTrackType == TrackType.STICKER ||
-                    selectedTrackType == TrackType.GRAPHIC
-                if (isImageAsset) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    StudioImageAssetPanel(
-                        clip = clip,
-                        hapticsEnabled = hapticsEnabled,
-                        onUpdateDurationUs = onUpdateSelectedImageDurationUs,
-                        onUpdateImageStyle = onUpdateSelectedImageStyle,
-                        onApplyKenBurns = onApplyKenBurnsPreset,
-                        onAddStickerGraphic = { specId -> onAddStickerGraphic(specId, playheadUs) },
-                        onOpenAssetsPicker = {
-                            onPausePlayback()
-                            onDismissTool()
-                            onOpenAssetsPicker()
-                        }
-                    )
-                }
-            }
+            StudioTransformPanelSection(
+                clip = selectedClip,
+                assetMap = assetMap,
+                selectedTrackType = selectedTrackType,
+                playheadUs = playheadUs,
+                hapticsEnabled = hapticsEnabled,
+                onBeginTransformEdit = onBeginTransformEdit,
+                onUpdateSelectedTransform = onUpdateSelectedTransform,
+                onResetTransformProperty = onResetTransformProperty,
+                onResetSelectedTransform = onResetSelectedTransform,
+                onResetClipEffects = onResetClipEffects,
+                onRequestDeleteClip = onRequestDeleteClip,
+                onUpdateSelectedImageDurationUs = onUpdateSelectedImageDurationUs,
+                onUpdateSelectedImageStyle = onUpdateSelectedImageStyle,
+                onApplyKenBurnsPreset = onApplyKenBurnsPreset,
+                onAddStickerGraphic = onAddStickerGraphic,
+                onPausePlayback = onPausePlayback,
+                onDismissTool = onDismissTool,
+                onOpenAssetsPicker = onOpenAssetsPicker
+            )
         }
 
         StudioToolOption.EDIT_TEXT -> {
@@ -1463,112 +1237,19 @@ internal fun StudioFloatingToolPanelBody(
         }
 
         StudioToolOption.SUBTITLES -> {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Caption Style",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!shrutiModelInstalled) {
-                        EditsCustomActionPill(
-                            text = "Models",
-                            leadingIcon = MediaIcons.Download,
-                            selected = true,
-                            onClick = onOpenAsrModelDownload,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "quick_subtitles_download_model"
-                        )
-                    }
-                    EditsCustomActionPill(
-                        text = "Captions",
-                        leadingIcon = EditorIcons.Subtitles,
-                        onClick = {
-                            onPausePlayback()
-                            onDismissTool()
-                            onOpenSubtitlesDrawer()
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "quick_subtitles_open_drawer"
-                    )
-                }
-            }
-            if (project.subtitles.isNotEmpty()) {
-                val editableCue = activeSubtitleCue ?: project.subtitles.first()
-                var cueDraft by remember(editableCue.id, editableCue.originalText) {
-                    mutableStateOf(editableCue.originalText)
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    project.subtitles.take(8).forEachIndexed { idx, cue ->
-                        EditsCustomActionPill(
-                            text = "${idx + 1}. ${cue.originalText.take(14)}",
-                            selected = cue.id == editableCue.id,
-                            onClick = {
-                                onPausePlayback()
-                                onSeekToUs(cue.startUs)
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "quick_subtitle_cue_chip_$idx"
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = cueDraft,
-                    onValueChange = { nextText ->
-                        cueDraft = nextText
-                        if (nextText.isNotBlank()) {
-                            onUpdateSubtitleCue(
-                                editableCue.id,
-                                nextText,
-                                editableCue.startUs,
-                                editableCue.endUs
-                            )
-                        }
-                    },
-                    label = { Text("Edit Caption Text") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("quick_subtitle_text_input")
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            AnimatedSubtitleTemplateCarousel(
-                selectedTemplateId = project.subtitleStyle.templateId,
-                brandKit = project.brandKit,
-                sampleText = activeSubtitleCue?.originalText
-                    ?: project.subtitles.firstOrNull()?.originalText
-                    ?: "Clean cuts flow fast",
-                onSelectPreset = onApplySubtitlePreset,
-                onEditPresetClick = { preset ->
-                    onApplySubtitlePreset(preset)
-                    onPausePlayback()
-                    onDismissTool()
-                    onOpenSubtitlesDrawer()
-                }
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            StudioCaptionQuickStylePanel(
-                style = project.subtitleStyle,
+            StudioSubtitlesPanelSection(
+                project = project,
+                activeSubtitleCue = activeSubtitleCue,
+                shrutiModelInstalled = shrutiModelInstalled,
                 hapticsEnabled = hapticsEnabled,
-                onUpdateStyle = onUpdateSubtitleStyle,
-                onOpenFullCaptionsDrawer = {
-                    onPausePlayback()
-                    onDismissTool()
-                    onOpenSubtitlesDrawer()
-                }
+                onOpenAsrModelDownload = onOpenAsrModelDownload,
+                onPausePlayback = onPausePlayback,
+                onDismissTool = onDismissTool,
+                onOpenSubtitlesDrawer = onOpenSubtitlesDrawer,
+                onSeekToUs = onSeekToUs,
+                onUpdateSubtitleCue = onUpdateSubtitleCue,
+                onApplySubtitlePreset = onApplySubtitlePreset,
+                onUpdateSubtitleStyle = onUpdateSubtitleStyle
             )
         }
 
@@ -1699,6 +1380,18 @@ internal fun StudioFloatingToolPanelBody(
             )
         }
 
+        StudioToolOption.PROPS -> {
+            StudioVisualElementsPanel(
+                visualElements = project.visualElements,
+                selectedElementId = selectedVisualElementId,
+                playheadUs = playheadUs,
+                projectDurationUs = project.durationUs,
+                hapticsEnabled = hapticsEnabled,
+                onSelectElement = onSelectVisualElement,
+                onUpdateVisualElements = onUpdateProjectVisualElements
+            )
+        }
+
         StudioToolOption.CUTOUTS -> {
             StudioCutoutsPanel(
                 clip = effectiveVisualClip,
@@ -1788,3 +1481,437 @@ internal fun StudioFloatingToolPanelBody(
         else -> Unit
     }
 }
+
+@Composable
+private fun StudioTransformPanelSection(
+    clip: EditorClip?,
+    assetMap: Map<String, MediaAsset>,
+    selectedTrackType: TrackType?,
+    playheadUs: Long,
+    hapticsEnabled: Boolean,
+    onBeginTransformEdit: () -> Unit,
+    onUpdateSelectedTransform: (TransformSpec, Boolean) -> Unit,
+    onResetTransformProperty: (String) -> Unit,
+    onResetSelectedTransform: () -> Unit,
+    onResetClipEffects: () -> Unit,
+    onRequestDeleteClip: () -> Unit,
+    onUpdateSelectedImageDurationUs: (Long) -> Unit,
+    onUpdateSelectedImageStyle: (ImageMaskShape, Float, Long, Long?, Long?) -> Unit,
+    onApplyKenBurnsPreset: (KenBurnsPreset) -> Unit,
+    onAddStickerGraphic: (String, Long) -> Unit,
+    onPausePlayback: () -> Unit,
+    onDismissTool: () -> Unit,
+    onOpenAssetsPicker: () -> Unit
+) {
+    if (clip == null) {
+        Text(
+            text = "Tap any video, layer, or text asset on the canvas to transform it.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        return
+    }
+    val localUs = (playheadUs - clip.timelineStartUs).coerceAtLeast(0L)
+    val t = MotionCurveEvaluator.evaluateTransformAt(clip, localUs)
+    var latestT by remember(clip.id) { mutableStateOf(t) }
+    LaunchedEffect(t) { latestT = t }
+    var sliderUndoPushed by remember(clip.id) { mutableStateOf(false) }
+    fun commitSliderEdit(next: TransformSpec, finished: Boolean) {
+        latestT = next
+        if (!sliderUndoPushed) {
+            onBeginTransformEdit()
+            sliderUndoPushed = true
+        }
+        onUpdateSelectedTransform(next, finished)
+        if (finished) {
+            sliderUndoPushed = false
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Scale (${(latestT.scaleX * 100).roundToInt()}%)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        if (abs(latestT.scaleX - 1f) > 0.01f) {
+            Text(
+                text = "Reset",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clickable { onResetTransformProperty("scale") }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+    EditsCustomSlider(
+        label = "",
+        valueText = "",
+        value = latestT.scaleX.coerceIn(0.25f, 3.0f),
+        onValueChange = { s ->
+            commitSliderEdit(latestT.copy(scaleX = s, scaleY = s), false)
+        },
+        onValueChangeFinished = {
+            commitSliderEdit(latestT, true)
+        },
+        onReset = { onResetTransformProperty("scale") },
+        valueRange = 0.25f..3.0f,
+        compact = true,
+        hapticsEnabled = hapticsEnabled,
+        testTag = "transform_scale_slider"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Rotation (${latestT.rotationDegrees.roundToInt()}°)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        if (abs(latestT.rotationDegrees) > 0.5f) {
+            Text(
+                text = "Reset",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clickable { onResetTransformProperty("rotation") }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+    StudioTactileRotaryDial(
+        value = latestT.rotationDegrees.coerceIn(-180f, 180f),
+        valueRange = -180f..180f,
+        step = 1f,
+        majorEverySteps = 15,
+        valueFormatter = { "${it.roundToInt()}°" },
+        accentColor = MaterialTheme.colorScheme.secondary,
+        hapticsEnabled = hapticsEnabled,
+        onValueChange = { deg ->
+            commitSliderEdit(latestT.copy(rotationDegrees = deg), false)
+        },
+        onValueChangeFinished = {
+            commitSliderEdit(latestT, true)
+        },
+        testTag = "transform_rotation_slider"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Opacity (${(latestT.opacity * 100).roundToInt()}%)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        if (latestT.opacity < 0.99f) {
+            Text(
+                text = "Reset",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clickable { onResetTransformProperty("opacity") }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+    EditsCustomSlider(
+        label = "",
+        valueText = "",
+        value = latestT.opacity.coerceIn(0f, 1f),
+        onValueChange = { op ->
+            commitSliderEdit(latestT.copy(opacity = op), false)
+        },
+        onValueChangeFinished = {
+            commitSliderEdit(latestT, true)
+        },
+        onReset = { onResetTransformProperty("opacity") },
+        valueRange = 0f..1.0f,
+        compact = true,
+        hapticsEnabled = hapticsEnabled,
+        testTag = "transform_opacity_slider"
+    )
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Crop Inset (${(((latestT.cropLeft + latestT.cropTop) / 2f) * 100f).roundToInt()}%)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        if (latestT.cropLeft > 0.005f || latestT.cropTop > 0.005f || latestT.cropRight > 0.005f || latestT.cropBottom > 0.005f) {
+            Text(
+                text = "Reset",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clickable { onResetTransformProperty("crop") }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+    }
+    EditsCustomSlider(
+        label = "",
+        valueText = "",
+        value = latestT.cropLeft.coerceIn(0f, 0.4f),
+        onValueChange = { c ->
+            commitSliderEdit(
+                latestT.copy(cropLeft = c, cropRight = c, cropTop = c, cropBottom = c),
+                false
+            )
+        },
+        onValueChangeFinished = {
+            commitSliderEdit(latestT, true)
+        },
+        onReset = { onResetTransformProperty("crop") },
+        valueRange = 0f..0.4f,
+        compact = true,
+        hapticsEnabled = hapticsEnabled,
+        testTag = "transform_crop_slider"
+    )
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        EditsCustomActionPill(
+            text = "Flip H",
+            leadingIcon = EditorIcons.Flip,
+            selected = latestT.flipHorizontal,
+            onClick = {
+                onBeginTransformEdit()
+                onUpdateSelectedTransform(latestT.copy(flipHorizontal = !latestT.flipHorizontal), true)
+            },
+            hapticsEnabled = hapticsEnabled,
+            testTag = "transform_flip_h"
+        )
+        EditsCustomActionPill(
+            text = "Reset Position",
+            leadingIcon = EditorIcons.FocusCenter,
+            onClick = { onResetTransformProperty("position") },
+            hapticsEnabled = hapticsEnabled,
+            testTag = "transform_reset_position"
+        )
+        EditsCustomActionPill(
+            text = "Reset All",
+            leadingIcon = AppIcons.Reset,
+            onClick = onResetSelectedTransform,
+            hapticsEnabled = hapticsEnabled,
+            testTag = "studio_action_reset_transform"
+        )
+        if (clip.effects.any { it.enabled }) {
+            EditsCustomActionPill(
+                text = "Clear Filters",
+                leadingIcon = EditorIcons.EffectsOff,
+                onClick = onResetClipEffects,
+                hapticsEnabled = hapticsEnabled,
+                testTag = "transform_clear_filters"
+            )
+        }
+        EditsCustomActionPill(
+            text = stringResource(R.string.studio_delete),
+            leadingIcon = AppIcons.Delete,
+            destructive = true,
+            onClick = onRequestDeleteClip,
+            hapticsEnabled = hapticsEnabled,
+            testTag = "transform_delete_clip"
+        )
+    }
+    val isImageAsset = assetMap[clip.assetId]?.mediaType == MediaType.IMAGE ||
+        selectedTrackType == TrackType.IMAGE ||
+        selectedTrackType == TrackType.STICKER ||
+        selectedTrackType == TrackType.GRAPHIC
+    if (isImageAsset) {
+        Spacer(modifier = Modifier.height(10.dp))
+        StudioImageAssetPanel(
+            clip = clip,
+            hapticsEnabled = hapticsEnabled,
+            onUpdateDurationUs = onUpdateSelectedImageDurationUs,
+            onUpdateImageStyle = onUpdateSelectedImageStyle,
+            onApplyKenBurns = onApplyKenBurnsPreset,
+            onAddStickerGraphic = { specId -> onAddStickerGraphic(specId, playheadUs) },
+            onOpenAssetsPicker = {
+                onPausePlayback()
+                onDismissTool()
+                onOpenAssetsPicker()
+            }
+        )
+    }
+}
+
+private enum class CaptionsDrawerTab(val label: String) {
+    TEMPLATES("Templates"),
+    TEXT("Text"),
+    STYLE("Style")
+}
+
+@Composable
+private fun StudioSubtitlesPanelSection(
+    project: EditorProject,
+    activeSubtitleCue: SubtitleCue?,
+    shrutiModelInstalled: Boolean,
+    hapticsEnabled: Boolean,
+    onOpenAsrModelDownload: () -> Unit,
+    onPausePlayback: () -> Unit,
+    onDismissTool: () -> Unit,
+    onOpenSubtitlesDrawer: () -> Unit,
+    onSeekToUs: (Long) -> Unit,
+    onUpdateSubtitleCue: (String, String, Long, Long) -> Unit,
+    onApplySubtitlePreset: (SubtitleTemplatePreset) -> Unit,
+    onUpdateSubtitleStyle: (SubtitleStyleSpec) -> Unit
+) {
+    var activeTab by rememberSaveable { mutableStateOf(CaptionsDrawerTab.TEMPLATES) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Caption Style",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!shrutiModelInstalled) {
+                    EditsCustomActionPill(
+                        text = "Models",
+                        leadingIcon = MediaIcons.Download,
+                        selected = true,
+                        onClick = onOpenAsrModelDownload,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "quick_subtitles_download_model"
+                    )
+                }
+                EditsCustomActionPill(
+                    text = "Captions",
+                    leadingIcon = EditorIcons.Subtitles,
+                    onClick = {
+                        onPausePlayback()
+                        onDismissTool()
+                        onOpenSubtitlesDrawer()
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "quick_subtitles_open_drawer"
+                )
+            }
+        }
+
+        EditsUnderlineTabRow(
+            items = CaptionsDrawerTab.entries,
+            selectedItem = activeTab,
+            labelProvider = { it.label },
+            onSelect = { activeTab = it },
+            darkChrome = true,
+            hapticsEnabled = hapticsEnabled,
+            testTagPrefix = "quick_subtitles_tab"
+        )
+
+        when (activeTab) {
+            CaptionsDrawerTab.TEMPLATES -> {
+                AnimatedSubtitleTemplateCarousel(
+                    selectedTemplateId = project.subtitleStyle.templateId,
+                    brandKit = project.brandKit,
+                    sampleText = activeSubtitleCue?.originalText
+                        ?: project.subtitles.firstOrNull()?.originalText
+                        ?: "Clean cuts flow fast",
+                    onSelectPreset = onApplySubtitlePreset,
+                    onEditPresetClick = { preset ->
+                        onApplySubtitlePreset(preset)
+                        onPausePlayback()
+                        onDismissTool()
+                        onOpenSubtitlesDrawer()
+                    }
+                )
+            }
+
+            CaptionsDrawerTab.TEXT -> {
+                if (project.subtitles.isEmpty()) {
+                    Text(
+                        text = "No captions yet. Tap Captions above to generate or add cues.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    val editableCue = activeSubtitleCue ?: project.subtitles.first()
+                    var cueDraft by remember(editableCue.id, editableCue.originalText) {
+                        mutableStateOf(editableCue.originalText)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        project.subtitles.take(12).forEachIndexed { idx, cue ->
+                            EditsCustomActionPill(
+                                text = "${idx + 1}. ${cue.originalText.take(14)}",
+                                selected = cue.id == editableCue.id,
+                                onClick = {
+                                    onPausePlayback()
+                                    onSeekToUs(cue.startUs)
+                                },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "quick_subtitle_cue_chip_$idx"
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = cueDraft,
+                        onValueChange = { nextText ->
+                            cueDraft = nextText
+                            if (nextText.isNotBlank()) {
+                                onUpdateSubtitleCue(
+                                    editableCue.id,
+                                    nextText,
+                                    editableCue.startUs,
+                                    editableCue.endUs
+                                )
+                            }
+                        },
+                        label = { Text("Edit Caption Text") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quick_subtitle_text_input")
+                    )
+                }
+            }
+
+            CaptionsDrawerTab.STYLE -> {
+                StudioCaptionQuickStylePanel(
+                    style = project.subtitleStyle,
+                    hapticsEnabled = hapticsEnabled,
+                    onUpdateStyle = onUpdateSubtitleStyle,
+                    onOpenFullCaptionsDrawer = {
+                        onPausePlayback()
+                        onDismissTool()
+                        onOpenSubtitlesDrawer()
+                    }
+                )
+            }
+        }
+    }
+}
+

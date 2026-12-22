@@ -805,6 +805,45 @@ enum class DepthRevealAnimation(val label: String) {
 }
 
 @Serializable
+enum class DepthPlacement(val label: String) {
+    BEHIND_SUBJECT("Behind Subject"),
+    IN_FRONT("In Front"),
+    SPLIT_SANDWICH("Split Sandwich"),
+    BACKGROUND("Background")
+}
+
+@Serializable
+enum class DepthEffectType(val label: String) {
+    BASIC("Basic"),
+    EXTRUDED_3D("3D Extruded"),
+    CHROME("Chrome"),
+    GLASS("Liquid Glass"),
+    BUBBLE("Bubble"),
+    BEVELED_GOLD("Beveled Gold"),
+    NEON("Neon"),
+    CYBERPUNK("Cyberpunk"),
+    VOLUMETRIC("Volumetric"),
+    ELECTRIC_PULSE("Electric Pulse"),
+    PERSPECTIVE_FLOOR("Floor 3D"),
+    PERSPECTIVE_WALL("Wall 3D"),
+    ATMOSPHERIC("Atmospheric"),
+    PARALLAX("Parallax"),
+    KINETIC_STRETCH("Kinetic Stretch"),
+    MOTION_ECHO("Motion Echo"),
+    GLITCH("Glitch"),
+    LIQUID_MELT("Liquid Melt"),
+    HOLOGRAPHIC("Holographic")
+}
+
+@Serializable
+enum class MaskMode(val label: String) {
+    NONE("None"),
+    SUBJECT("Subject"),
+    SUBJECT_SHADOW("Subject Shadow"),
+    SUBJECT_EDGE("Subject Rim")
+}
+
+@Serializable
 data class DepthTypographySpec(
     val enabled: Boolean = false,
     val headline: String = "",
@@ -827,7 +866,23 @@ data class DepthTypographySpec(
     val startUs: Long = 0L,
     val endUs: Long = 4_500_000L,
     val revealSpeed: Float = 1.0f,
-    val uppercase: Boolean = true
+    val uppercase: Boolean = true,
+    // Parameter-driven 25-template engine fields (all defaulted for full backwards compatibility)
+    val templateId: String = "01_behind_classic",
+    val placement: DepthPlacement = DepthPlacement.BEHIND_SUBJECT,
+    val effectType: DepthEffectType = DepthEffectType.BASIC,
+    val maskMode: MaskMode = MaskMode.SUBJECT,
+    val extrusionDepth: Float = 0f,
+    val extrusionColorHex: Long = 0xFF1F2937L,
+    val bevelSize: Float = 0f,
+    val blurRadius: Float = 0f,
+    val shadowOpacity: Float = 0f,
+    val perspectiveX: Float = 0f,
+    val perspectiveY: Float = 0f,
+    val perspectiveZ: Float = 0f,
+    val parallaxStrength: Float = 0f,
+    val distortionAmount: Float = 0f,
+    val echoCount: Int = 0
 )
 
 @Serializable
@@ -1117,6 +1172,7 @@ data class EditorProject(
     val canvasBackground: CanvasBackgroundSpec = CanvasBackgroundSpec(),
     val screenDemo: ScreenDemoSpec = ScreenDemoSpec(),
     val depthTypography: DepthTypographySpec = DepthTypographySpec(),
+    val visualElements: List<com.kimo.core.visualelements.VisualElement> = emptyList(),
     val markers: List<TimelineMarker> = emptyList(),
     val compoundClips: List<CompoundClipSpec> = emptyList(),
     val durationUs: Long = 0L,

@@ -14,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +22,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +77,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private enum class TextCustomTab(val label: String) {
+    STYLES("Styles"),
     TEXT("Text"),
     COLOR("Color"),
     EFFECTS("FX"),
@@ -118,7 +123,7 @@ fun StudioTextStylePanel(
     modifier: Modifier = Modifier
 ) {
     val style = clip.textStyle
-    var activeTab by rememberSaveable { mutableStateOf(TextCustomTab.TEXT) }
+    var activeTab by rememberSaveable { mutableStateOf(TextCustomTab.STYLES) }
     var textDraft by remember(clip.id, clip.label) { mutableStateOf(clip.label) }
 
     Column(
@@ -137,43 +142,7 @@ fun StudioTextStylePanel(
         )
 
         when (activeTab) {
-            TextCustomTab.TEXT -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = textDraft,
-                        onValueChange = {
-                            textDraft = it
-                            if (it.isNotBlank()) onUpdateLabel(it)
-                        },
-                        label = { Text("Text") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("floating_text_edit_input")
-                    )
-                    StudioBorderlessButton(
-                        text = "+ New",
-                        leadingIcon = EditorIcons.Text,
-                        onClick = onAddNewText,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "floating_text_add_new"
-                    )
-                }
-
-                FontSelectorButtonRow(
-                    selectedFontKey = style.fontKey,
-                    hapticsEnabled = hapticsEnabled,
-                    label = "Typeface",
-                    sampleText = textDraft.ifBlank { "Creator" },
-                    onSelectFontKey = { nextKey -> onUpdateStyle(style.copy(fontKey = nextKey)) },
-                    testTagPrefix = "text_font_selector"
-                )
-
-                // Clean Edits-style 2-column visual typography preset preview cards
+            TextCustomTab.STYLES -> {
                 val editorialPresets = remember {
                     listOf(
                         "Editorial" to TextOverlayStyleSpec(
@@ -274,85 +243,243 @@ fun StudioTextStylePanel(
                             shadowEnabled = false,
                             letterSpacingSp = 0.3f,
                             motion = TextOverlayMotion.BOUNCE
+                        ),
+                        "Bold Pop" to TextOverlayStyleSpec(
+                            fontKey = "anton",
+                            fontSizeSp = 30f,
+                            bold = true,
+                            uppercase = true,
+                            textColorHex = 0xFFFFFFFFL,
+                            accentColorHex = 0xFFFB7185L,
+                            activeColorHex = 0xFFFFD54FL,
+                            backgroundColorHex = 0xFFEF4444L,
+                            backgroundAlpha = 0.92f,
+                            cornerRadiusDp = 10f,
+                            outlineEnabled = false,
+                            shadowEnabled = true,
+                            shadowColorHex = 0x99000000L,
+                            shadowBlurRadius = 8f,
+                            letterSpacingSp = 0.6f,
+                            motion = TextOverlayMotion.POP_IN
+                        ),
+                        "Highlight" to TextOverlayStyleSpec(
+                            fontKey = "oswald",
+                            fontSizeSp = 25f,
+                            bold = true,
+                            uppercase = true,
+                            textColorHex = 0xFF0F172AL,
+                            accentColorHex = 0xFFFDE047L,
+                            activeColorHex = 0xFF0F172AL,
+                            backgroundColorHex = 0xFFFDE047L,
+                            backgroundAlpha = 0.95f,
+                            cornerRadiusDp = 8f,
+                            outlineEnabled = false,
+                            shadowEnabled = false,
+                            letterSpacingSp = 0.8f,
+                            motion = TextOverlayMotion.SLIDE_LEFT
+                        ),
+                        "Street Caps" to TextOverlayStyleSpec(
+                            fontKey = "anton",
+                            fontSizeSp = 30f,
+                            bold = true,
+                            uppercase = true,
+                            textColorHex = 0xFFF8FAFCL,
+                            accentColorHex = 0xFF38BDF8L,
+                            activeColorHex = 0xFF38BDF8L,
+                            backgroundAlpha = 0f,
+                            outlineEnabled = true,
+                            outlineColorHex = 0xFF020617L,
+                            outlineWidthDp = 2.6f,
+                            shadowEnabled = true,
+                            shadowColorHex = 0xCC000000L,
+                            shadowBlurRadius = 10f,
+                            letterSpacingSp = 1.2f,
+                            motion = TextOverlayMotion.ZOOM_BURST
+                        ),
+                        "Retro Serif" to TextOverlayStyleSpec(
+                            fontKey = "playfair_display",
+                            fontSizeSp = 26f,
+                            bold = true,
+                            italic = true,
+                            uppercase = false,
+                            textColorHex = 0xFFFDE68AL,
+                            accentColorHex = 0xFFF59E0BL,
+                            activeColorHex = 0xFFFFFFFFL,
+                            backgroundColorHex = 0xFF1E1B18L,
+                            backgroundAlpha = 0.72f,
+                            cornerRadiusDp = 12f,
+                            outlineEnabled = false,
+                            shadowEnabled = true,
+                            shadowColorHex = 0xAA000000L,
+                            shadowBlurRadius = 8f,
+                            letterSpacingSp = 0.4f,
+                            motion = TextOverlayMotion.SLIDE_UP
+                        ),
+                        "Clean Lower" to TextOverlayStyleSpec(
+                            fontKey = "space_grotesk",
+                            fontSizeSp = 21f,
+                            bold = true,
+                            uppercase = false,
+                            textColorHex = 0xFFFFFFFFL,
+                            accentColorHex = 0xFF34D399L,
+                            activeColorHex = 0xFF34D399L,
+                            backgroundColorHex = 0xFF0F172AL,
+                            backgroundAlpha = 0.80f,
+                            cornerRadiusDp = 12f,
+                            outlineEnabled = false,
+                            shadowEnabled = false,
+                            letterSpacingSp = 0.2f,
+                            motion = TextOverlayMotion.SLIDE_UP
+                        ),
+                        "Gold Luxe" to TextOverlayStyleSpec(
+                            fontKey = "instrument_serif",
+                            fontSizeSp = 27f,
+                            bold = true,
+                            uppercase = true,
+                            textColorHex = 0xFFFFD166L,
+                            accentColorHex = 0xFFFFFFFFL,
+                            activeColorHex = 0xFFFFD166L,
+                            backgroundAlpha = 0f,
+                            outlineEnabled = true,
+                            outlineColorHex = 0xFF451A03L,
+                            outlineWidthDp = 1.2f,
+                            shadowEnabled = true,
+                            shadowColorHex = 0xD9000000L,
+                            shadowBlurRadius = 14f,
+                            letterSpacingSp = 2.0f,
+                            motion = TextOverlayMotion.TRACKING_EXPAND
                         )
                     )
                 }
-                Column(
+
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    editorialPresets.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Text(
+                        text = "${editorialPresets.size} Text Styles",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    StudioBorderlessButton(
+                        text = "+ New Text",
+                        leadingIcon = EditorIcons.Text,
+                        onClick = onAddNewText,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "floating_text_add_new_styles"
+                    )
+                }
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(276.dp)
+                        .testTag("text_styles_vertical_grid")
+                ) {
+                    items(editorialPresets, key = { it.first }) { (presetLabel, presetSpec) ->
+                        val isMatch = style.textColorHex == presetSpec.textColorHex &&
+                            style.uppercase == presetSpec.uppercase &&
+                            style.italic == presetSpec.italic &&
+                            (style.backgroundAlpha > 0.2f) == (presetSpec.backgroundAlpha > 0.2f) &&
+                            style.motion == presetSpec.motion
+                        EditsPreviewTileCard(
+                            selected = isMatch,
+                            onClick = { onUpdateStyle(presetSpec.copy(alignment = style.alignment)) },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "text_preset_${presetLabel.lowercase().replace(' ', '_')}",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(68.dp)
                         ) {
-                            pair.forEach { (presetLabel, presetSpec) ->
-                                val isMatch = style.textColorHex == presetSpec.textColorHex &&
-                                    style.uppercase == presetSpec.uppercase &&
-                                    style.italic == presetSpec.italic &&
-                                    (style.backgroundAlpha > 0.2f) == (presetSpec.backgroundAlpha > 0.2f) &&
-                                    style.motion == presetSpec.motion
-                                EditsPreviewTileCard(
-                                    selected = isMatch,
-                                    onClick = { onUpdateStyle(presetSpec.copy(alignment = style.alignment)) },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "text_preset_${presetLabel.lowercase().replace(' ', '_')}",
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(62.dp)
-                                ) {
-                                    val previewDisplay = if (presetSpec.uppercase) presetLabel.uppercase() else presetLabel
-                                    Box(
-                                        modifier = Modifier
-                                            .then(
-                                                if (presetSpec.backgroundAlpha > 0.1f) {
-                                                    Modifier
-                                                        .clip(RoundedCornerShape(8.dp))
-                                                        .background(
-                                                            Color(presetSpec.backgroundColorHex).copy(
-                                                                alpha = presetSpec.backgroundAlpha
-                                                            )
-                                                        )
-                                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                                } else {
-                                                    Modifier.padding(horizontal = 8.dp)
-                                                }
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        val tileFontFamily = com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
-                                            androidx.compose.ui.platform.LocalContext.current,
-                                            presetSpec.fontKey
-                                        )
-                                        Text(
-                                            text = previewDisplay,
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontFamily = tileFontFamily,
-                                                fontSize = 16.sp,
-                                                fontWeight = if (presetSpec.bold) FontWeight.Bold else FontWeight.Medium,
-                                                fontStyle = if (presetSpec.italic) FontStyle.Italic else FontStyle.Normal,
-                                                letterSpacing = (presetSpec.letterSpacingSp * 0.7f).sp,
-                                                shadow = if (presetSpec.shadowEnabled) {
-                                                    Shadow(
-                                                        color = Color(presetSpec.shadowColorHex),
-                                                        offset = Offset(0f, 1.5f),
-                                                        blurRadius = presetSpec.shadowBlurRadius.coerceAtMost(14f)
+                            val previewDisplay = if (presetSpec.uppercase) presetLabel.uppercase() else presetLabel
+                            Box(
+                                modifier = Modifier
+                                    .then(
+                                        if (presetSpec.backgroundAlpha > 0.1f) {
+                                            Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(
+                                                    Color(presetSpec.backgroundColorHex).copy(
+                                                        alpha = presetSpec.backgroundAlpha
                                                     )
-                                                } else null
-                                            ),
-                                            color = Color(presetSpec.textColorHex),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                            if (pair.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        } else {
+                                            Modifier.padding(horizontal = 8.dp)
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val tileFontFamily = com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
+                                    androidx.compose.ui.platform.LocalContext.current,
+                                    presetSpec.fontKey
+                                )
+                                Text(
+                                    text = previewDisplay,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = tileFontFamily,
+                                        fontSize = 16.sp,
+                                        fontWeight = if (presetSpec.bold) FontWeight.Bold else FontWeight.Medium,
+                                        fontStyle = if (presetSpec.italic) FontStyle.Italic else FontStyle.Normal,
+                                        letterSpacing = (presetSpec.letterSpacingSp * 0.7f).sp,
+                                        shadow = if (presetSpec.shadowEnabled) {
+                                            Shadow(
+                                                color = Color(presetSpec.shadowColorHex),
+                                                offset = Offset(0f, 1.5f),
+                                                blurRadius = presetSpec.shadowBlurRadius.coerceAtMost(14f)
+                                            )
+                                        } else null
+                                    ),
+                                    color = Color(presetSpec.textColorHex),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
+            }
+
+            TextCustomTab.TEXT -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = textDraft,
+                        onValueChange = {
+                            textDraft = it
+                            if (it.isNotBlank()) onUpdateLabel(it)
+                        },
+                        label = { Text("Text") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("floating_text_edit_input")
+                    )
+                    StudioBorderlessButton(
+                        text = "+ New",
+                        leadingIcon = EditorIcons.Text,
+                        onClick = onAddNewText,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "floating_text_add_new"
+                    )
+                }
+
+                FontSelectorButtonRow(
+                    selectedFontKey = style.fontKey,
+                    hapticsEnabled = hapticsEnabled,
+                    label = "Typeface",
+                    sampleText = textDraft.ifBlank { "Creator" },
+                    onSelectFontKey = { nextKey -> onUpdateStyle(style.copy(fontKey = nextKey)) },
+                    testTagPrefix = "text_font_selector"
+                )
 
                 // Quick format toggles: Bold, Italic, CAPS, Align
                 Row(
