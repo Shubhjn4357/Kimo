@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -99,6 +100,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -453,16 +455,27 @@ fun StudioInteractiveCanvas(
     var liveSubtitleStyle by remember { mutableStateOf(project.subtitleStyle) }
     var liveDepthSpec by remember { mutableStateOf(project.depthTypography) }
     var liveVisualElementOverride by remember { mutableStateOf<com.kimo.core.visualelements.VisualElement?>(null) }
+    var pendingClipTransformOverride by remember { mutableStateOf<Pair<String, TransformSpec>?>(null) }
     var isTransformingSpecial by remember { mutableStateOf(false) }
 
-    LaunchedEffect(project.subtitleStyle, isTransformingSpecial) {
+    // Plain mutable map of exact rendered pixel sizes (updated in onSizeChanged, read only on pointer down)
+    // so hit-testing matches real component bounds with ZERO extra recompositions during drag.
+    val measuredNodeSizesPx = remember { mutableMapOf<String, IntSize>() }
+
+    // Sync only when parent project actually emits new values so gesture release never flashes back 1 frame.
+    LaunchedEffect(project.subtitleStyle) {
         if (!isTransformingSpecial) {
             liveSubtitleStyle = project.subtitleStyle
         }
     }
-    LaunchedEffect(project.depthTypography, isTransformingSpecial) {
+    LaunchedEffect(project.depthTypography) {
         if (!isTransformingSpecial) {
             liveDepthSpec = project.depthTypography
+        }
+    }
+    LaunchedEffect(project.visualElements) {
+        if (!isTransformingSpecial) {
+            liveVisualElementOverride = null
         }
     }
 
@@ -477,8 +490,7 @@ fun StudioInteractiveCanvas(
         selectedLayer?.clip?.id,
         selectedLayer?.clip?.transform,
         selectedLayer?.clip?.keyframes,
-        transformEvalPlayheadUs,
-        isTransforming
+        transformEvalPlayheadUs
     ) {
         if (!isTransforming) {
             if (selectedLayer != null) {
@@ -487,8 +499,10 @@ fun StudioInteractiveCanvas(
                 rawTransform = evaluated
                 liveTransform = evaluated
                 activeTransformClipId = selectedLayer.clip.id
+                pendingClipTransformOverride = null
             } else {
                 activeTransformClipId = null
+                pendingClipTransformOverride = null
             }
         }
     }
@@ -526,6 +540,10 @@ fun StudioInteractiveCanvas(
         if (isTransforming && (layer.clip.id == activeTransformClipId || layer.clip.id == selectedClipId)) {
             return liveTransform
         }
+        val pending = pendingClipTransformOverride
+        if (pending != null && pending.first == layer.clip.id) {
+            return pending.second
+        }
         if (isTransforming && selectedLayer?.clip?.compoundSpecId != null &&
             layer.clip.id.startsWith("${selectedLayer.clip.id}::")
         ) {
@@ -538,8 +556,8 @@ fun StudioInteractiveCanvas(
             val syRatio = if (abs(baseT.scaleY) > 0.01f) liveTransform.scaleY / baseT.scaleY else 1f
             val dRot = liveTransform.rotationDegrees - baseT.rotationDegrees
             return evaluated.copy(
-                translateX = (evaluated.translateX + dx).coerceIn(-0.95f, 0.95f),
-                translateY = (evaluated.translateY + dy).coerceIn(-0.95f, 0.95f),
+                translateX = (evaluated.translateX + dx).coerceIn(-1.0f, 1.0f),
+                translateY = (evaluated.translateY + dy).coerceIn(-1.0f, 1.0f),
                 scaleX = (evaluated.scaleX * sxRatio).coerceIn(0.15f, 4.0f),
                 scaleY = (evaluated.scaleY * syRatio).coerceIn(0.15f, 4.0f),
                 rotationDegrees = evaluated.rotationDegrees + dRot
@@ -590,9 +608,7 @@ fun StudioInteractiveCanvas(
         activeOverlayLayersTopToBottom,
         baseVideoLayer,
         playheadUs,
-        isTransforming,
-        activeTransformClipId,
-        liveTransform
+        pendingClipTransformOverride
     ) {
         buildList {
             activeTextLayers.asReversed().forEach { layer ->
@@ -641,33 +657,30 @@ fun StudioInteractiveCanvas(
 
     fun applyGestureTransform(nextRaw: TransformSpec, saveNow: Boolean): TransformSpec {
         val normalizedDeg = normalizeAngleDegrees(nextRaw.rotationDegrees)
-        val normalizedRaw = nextRaw.copy(rotationDegrees = normalizedDeg)
+        val clampedX = nextRaw.translateX.coerceIn(-1.0f, 1.0f)
+        val clampedY = nextRaw.translateY.coerceIn(-1.0f, 1.0f)
+        val clampedSx = nextRaw.scaleX.coerceIn(0.20f, 3.5f)
+        val clampedSy = nextRaw.scaleY.coerceIn(0.20f, 3.5f)
+        val normalizedRaw = nextRaw.copy(
+            translateX = clampedX,
+            translateY = clampedY,
+            scaleX = clampedSx,
+            scaleY = clampedSy,
+            rotationDegrees = normalizedDeg
+        )
         rawTransform = normalizedRaw
-        val snapResult = TimelineEngine.snapTransformToCanvasGuides(normalizedRaw)
-        val cardinalSnap = snapAngleToCardinal(snapResult.transform.rotationDegrees, thresholdDeg = 3.5f)
 
-        val magneticAnchors = floatArrayOf(0f, -0.1667f, 0.1667f, -0.35f, 0.35f)
-        val snapThreshold = 0.022f
-        var resolvedX = snapResult.transform.translateX
-        var nextGuideX: Float? = if (snapResult.snappedHorizontalCenter) 0f else null
-        if (nextGuideX == null) {
-            val hitX = magneticAnchors.firstOrNull { abs(resolvedX - it) <= snapThreshold }
-            if (hitX != null) {
-                resolvedX = hitX
-                nextGuideX = hitX
-            }
-        }
-        var resolvedY = snapResult.transform.translateY
-        var nextGuideY: Float? = if (snapResult.snappedVerticalCenter) 0f else null
-        if (nextGuideY == null) {
-            val hitY = magneticAnchors.firstOrNull { abs(resolvedY - it) <= snapThreshold }
-            if (hitY != null) {
-                resolvedY = hitY
-                nextGuideY = hitY
-            }
-        }
+        // Crisp center-only magnetic snap (prevents sticky third/edge deadzones trapping drags)
+        val centerSnapThreshold = 0.015f
+        val snapX = abs(clampedX) <= centerSnapThreshold
+        val snapY = abs(clampedY) <= centerSnapThreshold
+        val resolvedX = if (snapX) 0f else clampedX
+        val resolvedY = if (snapY) 0f else clampedY
+        val nextGuideX: Float? = if (snapX) 0f else null
+        val nextGuideY: Float? = if (snapY) 0f else null
+        val cardinalSnap = snapAngleToCardinal(normalizedDeg, thresholdDeg = 2.5f)
 
-        val finalTransform = snapResult.transform.copy(
+        val finalTransform = normalizedRaw.copy(
             translateX = resolvedX,
             translateY = resolvedY,
             rotationDegrees = cardinalSnap.first
@@ -794,7 +807,7 @@ fun StudioInteractiveCanvas(
                             val hPx = size.height.toFloat().coerceAtLeast(1f)
                             val touchSlop = viewConfiguration.touchSlop
 
-                            val hitTargetOnDown = hitTestCanvasTarget(
+                            val hitsAtDown = hitTestAllCanvasTargets(
                                 pointPx = down.position,
                                 canvasWidthPx = wPx,
                                 canvasHeightPx = hPx,
@@ -805,16 +818,40 @@ fun StudioInteractiveCanvas(
                                 subtitleClipId = latestMatchingSubClip?.id,
                                 hasActiveDepthTitle = latestIsDepthTitleActive && latestOnUpdateDepthTypography != null,
                                 depthSpec = latestLiveDepthSpec,
-                                visualElementsTopToBottom = latestVisualElementsTopToBottom
+                                visualElementsTopToBottom = latestVisualElementsTopToBottom,
+                                measuredSizesPx = measuredNodeSizesPx
                             )
+                            val hitTargetOnDown = hitsAtDown.firstOrNull()
                             val currentSelectedTarget = resolveCurrentlySelectedTarget()
-                            // Strict hierarchy: touching ANY foreground element immediately targets it.
-                            // If a foreground element (Caption / Text / Doodle / Overlay / Prop / Depth) is already explicitly selected,
-                            // keep targeting it on gestures until the user taps another layer or empty space.
+                            val selectedHitPaddingPx = with(density) { 14.dp.toPx() }
+                            val selectedIsTouched = if (currentSelectedTarget != null && currentSelectedTarget.isForeground) {
+                                hitTestAllCanvasTargets(
+                                    pointPx = down.position,
+                                    canvasWidthPx = wPx,
+                                    canvasHeightPx = hPx,
+                                    layersTopToBottom = latestHitTestLayers,
+                                    hasActiveSubtitle = latestActiveSubtitleCue != null,
+                                    subtitleStyle = latestLiveSubtitleStyle,
+                                    subtitleTrackId = latestSubtitleTrack?.id,
+                                    subtitleClipId = latestMatchingSubClip?.id,
+                                    hasActiveDepthTitle = latestIsDepthTitleActive && latestOnUpdateDepthTypography != null,
+                                    depthSpec = latestLiveDepthSpec,
+                                    visualElementsTopToBottom = latestVisualElementsTopToBottom,
+                                    measuredSizesPx = measuredNodeSizesPx,
+                                    extraHitPadPx = selectedHitPaddingPx
+                                ).any { isSameCanvasTarget(it, currentSelectedTarget) }
+                            } else {
+                                false
+                            }
+
+                            // Component-based select & drag hierarchy:
+                            // 1. If touching the currently selected foreground component (even tucked behind another edge), drag it.
+                            // 2. Otherwise select & drag the topmost visible foreground component under your finger.
+                            // 3. Otherwise touch is on open background -> drag Base Video (2-finger pinch keeps selected foreground).
                             var gestureTarget: CanvasInteractiveTarget? = when {
+                                selectedIsTouched -> currentSelectedTarget
                                 hitTargetOnDown != null && hitTargetOnDown.isForeground -> hitTargetOnDown
-                                currentSelectedTarget != null && currentSelectedTarget.isForeground -> currentSelectedTarget
-                                else -> hitTargetOnDown ?: currentSelectedTarget ?: latestBaseVideoLayer?.let { CanvasInteractiveTarget.BaseVideoTarget(it) }
+                                else -> hitTargetOnDown ?: latestBaseVideoLayer?.let { CanvasInteractiveTarget.BaseVideoTarget(it) }
                             }
 
                             var pastTouchSlop = false
@@ -823,11 +860,29 @@ fun StudioInteractiveCanvas(
                             var totalRotation = 0f
                             var hadMultiTouch = false
                             var transformed = false
+
+                            // Separate UNSNAPPED raw accumulators per target so magnetic snapping NEVER glues a slow drag to center!
                             var workingClipTransform: TransformSpec? = null
                             var latestCommittedClipTransform: TransformSpec? = null
-                            var workingSubtitleStyle: com.kimo.core.model.SubtitleStyleSpec? = null
-                            var workingDepthSpec: com.kimo.core.model.DepthTypographySpec? = null
-                            var workingVisualElement: com.kimo.core.visualelements.VisualElement? = null
+
+                            var rawSubX = 0.5f
+                            var rawSubY = 0.5f
+                            var rawSubRot = 0f
+                            var rawSubFontSize = 16f
+                            var committedSubtitleStyle: com.kimo.core.model.SubtitleStyleSpec? = null
+
+                            var rawDepthX = 0.5f
+                            var rawDepthY = 0.28f
+                            var rawDepthRot = 0f
+                            var rawDepthScale = 1f
+                            var committedDepthSpec: com.kimo.core.model.DepthTypographySpec? = null
+
+                            var rawElX = 0.5f
+                            var rawElY = 0.5f
+                            var rawElRot = 0f
+                            var rawElScale = 1f
+                            var baseElForDrag: com.kimo.core.visualelements.VisualElement? = null
+                            var committedVisualElement: com.kimo.core.visualelements.VisualElement? = null
 
                             fun selectAndBeginTarget(target: CanvasInteractiveTarget) {
                                 activeGestureTargetBadge = target.badgeText
@@ -839,13 +894,23 @@ fun StudioInteractiveCanvas(
                                             latestOnSelectClip(target.trackId, target.clipId)
                                         }
                                         isTransformingSpecial = true
-                                        workingSubtitleStyle = latestLiveSubtitleStyle
+                                        val s = latestLiveSubtitleStyle
+                                        rawSubX = s.horizontalPosition.coerceIn(0.05f, 0.95f)
+                                        rawSubY = s.verticalPosition.coerceIn(0.05f, 0.95f)
+                                        rawSubRot = s.rotationDegrees.coerceIn(-45f, 45f)
+                                        rawSubFontSize = s.fontSizeSp.coerceIn(10f, 36f)
+                                        committedSubtitleStyle = s
                                     }
                                     is CanvasInteractiveTarget.DepthTitleTarget -> {
                                         latestOnSelectVisualElement?.invoke(null)
                                         specialCanvasSelection = "DEPTH_TITLE"
                                         isTransformingSpecial = true
-                                        workingDepthSpec = latestLiveDepthSpec
+                                        val d = latestLiveDepthSpec
+                                        rawDepthX = d.horizontalBias.coerceIn(0.05f, 0.95f)
+                                        rawDepthY = d.verticalBias.coerceIn(0.05f, 0.95f)
+                                        rawDepthRot = d.rotationDegrees.coerceIn(-45f, 45f)
+                                        rawDepthScale = d.scaleFactor.coerceIn(0.55f, 1.85f)
+                                        committedDepthSpec = d
                                     }
                                     is CanvasInteractiveTarget.VisualElementTarget -> {
                                         specialCanvasSelection = null
@@ -854,7 +919,12 @@ fun StudioInteractiveCanvas(
                                         isTransformingSpecial = true
                                         val latestMatch = latestProjectVisualElements.firstOrNull { it.id == target.element.id }
                                             ?: target.element
-                                        workingVisualElement = latestMatch
+                                        baseElForDrag = latestMatch
+                                        rawElX = latestMatch.x.coerceIn(0.05f, 0.95f)
+                                        rawElY = latestMatch.y.coerceIn(0.05f, 0.95f)
+                                        rawElRot = latestMatch.rotation
+                                        rawElScale = latestMatch.scale.coerceIn(0.35f, 2.8f)
+                                        committedVisualElement = latestMatch
                                         liveVisualElementOverride = latestMatch
                                     }
                                     is CanvasInteractiveTarget.TextTarget -> {
@@ -891,24 +961,29 @@ fun StudioInteractiveCanvas(
                                 if (pressedCount >= 2 && !hadMultiTouch) {
                                     hadMultiTouch = true
                                     // On 2-finger pinch start, prefer an already-selected foreground layer,
-                                    // or hit-test the 2-finger centroid so pinching around Caption/Text/Prop/Depth never grabs Video!
+                                    // or hit-test the 2-finger centroid so pinching around small foreground text never grabs Video.
                                     if (!pastTouchSlop && (gestureTarget == null || !gestureTarget.isForeground)) {
-                                        val centroid = event.calculateCentroid(useCurrent = false)
-                                        val centroidHit = hitTestCanvasTarget(
-                                            pointPx = centroid,
-                                            canvasWidthPx = wPx,
-                                            canvasHeightPx = hPx,
-                                            layersTopToBottom = latestHitTestLayers,
-                                            hasActiveSubtitle = latestActiveSubtitleCue != null,
-                                            subtitleStyle = latestLiveSubtitleStyle,
-                                            subtitleTrackId = latestSubtitleTrack?.id,
-                                            subtitleClipId = latestMatchingSubClip?.id,
-                                            hasActiveDepthTitle = latestIsDepthTitleActive && latestOnUpdateDepthTypography != null,
-                                            depthSpec = latestLiveDepthSpec,
-                                            visualElementsTopToBottom = latestVisualElementsTopToBottom
-                                        )
-                                        if (centroidHit != null && centroidHit.isForeground) {
-                                            gestureTarget = centroidHit
+                                        if (currentSelectedTarget != null && currentSelectedTarget.isForeground) {
+                                            gestureTarget = currentSelectedTarget
+                                        } else {
+                                            val centroid = event.calculateCentroid(useCurrent = false)
+                                            val centroidHit = hitTestCanvasTarget(
+                                                pointPx = centroid,
+                                                canvasWidthPx = wPx,
+                                                canvasHeightPx = hPx,
+                                                layersTopToBottom = latestHitTestLayers,
+                                                hasActiveSubtitle = latestActiveSubtitleCue != null,
+                                                subtitleStyle = latestLiveSubtitleStyle,
+                                                subtitleTrackId = latestSubtitleTrack?.id,
+                                                subtitleClipId = latestMatchingSubClip?.id,
+                                                hasActiveDepthTitle = latestIsDepthTitleActive && latestOnUpdateDepthTypography != null,
+                                                depthSpec = latestLiveDepthSpec,
+                                                visualElementsTopToBottom = latestVisualElementsTopToBottom,
+                                                measuredSizesPx = measuredNodeSizesPx
+                                            )
+                                            if (centroidHit != null && centroidHit.isForeground) {
+                                                gestureTarget = centroidHit
+                                            }
                                         }
                                     }
                                 }
@@ -936,66 +1011,91 @@ fun StudioInteractiveCanvas(
                                         transformed = true
                                         when (target) {
                                             is CanvasInteractiveTarget.SubtitleTarget -> {
-                                                val cur = workingSubtitleStyle ?: latestLiveSubtitleStyle
-                                                val rawX = (cur.horizontalPosition + panChange.x / wPx).coerceIn(0.12f, 0.88f)
-                                                val rawY = (cur.verticalPosition + panChange.y / hPx).coerceIn(0.10f, 0.92f)
-                                                val snappedX = if (abs(rawX - 0.5f) < 0.022f) 0.5f else rawX
-                                                val rawRot = (cur.rotationDegrees + rotationChange).coerceIn(-45f, 45f)
-                                                val snappedRot = if (abs(rawRot) < 2.8f) 0f else rawRot
-                                                val nextFontSize = (cur.fontSizeSp * zoomChange).coerceIn(10f, 36f)
-                                                val nextStyle = cur.copy(
-                                                    horizontalPosition = snappedX,
-                                                    verticalPosition = rawY,
-                                                    fontSizeSp = nextFontSize,
-                                                    rotationDegrees = snappedRot
+                                                rawSubX = (rawSubX + panChange.x / wPx).coerceIn(0.05f, 0.95f)
+                                                rawSubY = (rawSubY + panChange.y / hPx).coerceIn(0.05f, 0.95f)
+                                                rawSubRot = (rawSubRot + rotationChange).coerceIn(-45f, 45f)
+                                                rawSubFontSize = (rawSubFontSize * zoomChange).coerceIn(10f, 36f)
+                                                val snapX = abs(rawSubX - 0.5f) < 0.015f
+                                                val snapY = abs(rawSubY - 0.5f) < 0.015f
+                                                val snapRot = abs(rawSubRot) < 2.5f
+                                                val nextGuideX = if (snapX) 0f else null
+                                                val nextGuideY = if (snapY) 0f else null
+                                                val nextSnapRot = if (snapRot) 0 else null
+                                                if ((nextGuideX != null && nextGuideX != snappedGuideX) ||
+                                                    (nextGuideY != null && nextGuideY != snappedGuideY) ||
+                                                    (nextSnapRot != null && nextSnapRot != snappedRotationAngle)
+                                                ) {
+                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                }
+                                                val nextStyle = latestLiveSubtitleStyle.copy(
+                                                    horizontalPosition = if (snapX) 0.5f else rawSubX,
+                                                    verticalPosition = if (snapY) 0.5f else rawSubY,
+                                                    fontSizeSp = rawSubFontSize,
+                                                    rotationDegrees = if (snapRot) 0f else rawSubRot
                                                 )
-                                                workingSubtitleStyle = nextStyle
+                                                committedSubtitleStyle = nextStyle
                                                 liveSubtitleStyle = nextStyle
-                                                snappedGuideX = if (snappedX == 0.5f) 0f else null
-                                                snappedGuideY = if (abs(rawY - 0.5f) < 0.022f) 0f else null
+                                                snappedGuideX = nextGuideX
+                                                snappedGuideY = nextGuideY
+                                                showHorizontalGuide = nextGuideX == 0f
+                                                showVerticalGuide = nextGuideY == 0f
+                                                snappedRotationAngle = nextSnapRot
                                             }
                                             is CanvasInteractiveTarget.DepthTitleTarget -> {
-                                                val cur = workingDepthSpec ?: latestLiveDepthSpec
-                                                val rawX = (cur.horizontalBias + panChange.x / wPx).coerceIn(0.14f, 0.86f)
-                                                val rawY = (cur.verticalBias + panChange.y / hPx).coerceIn(0.10f, 0.84f)
-                                                val snappedX = if (abs(rawX - 0.5f) < 0.022f) 0.5f else rawX
-                                                val rawRot = (cur.rotationDegrees + rotationChange).coerceIn(-45f, 45f)
-                                                val snappedRot = if (abs(rawRot) < 2.8f) 0f else rawRot
-                                                val nextScale = (cur.scaleFactor * zoomChange).coerceIn(0.55f, 1.85f)
-                                                val nextDepth = cur.copy(
-                                                    horizontalBias = snappedX,
-                                                    verticalBias = rawY,
-                                                    scaleFactor = nextScale,
-                                                    rotationDegrees = snappedRot
+                                                rawDepthX = (rawDepthX + panChange.x / wPx).coerceIn(0.05f, 0.95f)
+                                                rawDepthY = (rawDepthY + panChange.y / hPx).coerceIn(0.05f, 0.95f)
+                                                rawDepthRot = (rawDepthRot + rotationChange).coerceIn(-45f, 45f)
+                                                rawDepthScale = (rawDepthScale * zoomChange).coerceIn(0.55f, 1.85f)
+                                                val snapX = abs(rawDepthX - 0.5f) < 0.015f
+                                                val snapY = abs(rawDepthY - 0.5f) < 0.015f
+                                                val snapRot = abs(rawDepthRot) < 2.5f
+                                                val nextGuideX = if (snapX) 0f else null
+                                                val nextGuideY = if (snapY) 0f else null
+                                                val nextSnapRot = if (snapRot) 0 else null
+                                                if ((nextGuideX != null && nextGuideX != snappedGuideX) ||
+                                                    (nextGuideY != null && nextGuideY != snappedGuideY) ||
+                                                    (nextSnapRot != null && nextSnapRot != snappedRotationAngle)
+                                                ) {
+                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                }
+                                                val nextDepth = latestLiveDepthSpec.copy(
+                                                    horizontalBias = if (snapX) 0.5f else rawDepthX,
+                                                    verticalBias = if (snapY) 0.5f else rawDepthY,
+                                                    scaleFactor = rawDepthScale,
+                                                    rotationDegrees = if (snapRot) 0f else rawDepthRot
                                                 )
-                                                workingDepthSpec = nextDepth
+                                                committedDepthSpec = nextDepth
                                                 liveDepthSpec = nextDepth
-                                                snappedGuideX = if (snappedX == 0.5f) 0f else null
-                                                snappedGuideY = if (abs(rawY - 0.5f) < 0.022f) 0f else null
+                                                snappedGuideX = nextGuideX
+                                                snappedGuideY = nextGuideY
+                                                showHorizontalGuide = nextGuideX == 0f
+                                                showVerticalGuide = nextGuideY == 0f
+                                                snappedRotationAngle = nextSnapRot
                                             }
                                             is CanvasInteractiveTarget.VisualElementTarget -> {
-                                                val cur = workingVisualElement ?: target.element
-                                                val rawX = (cur.x + panChange.x / wPx).coerceIn(0.06f, 0.94f)
-                                                val rawY = (cur.y + panChange.y / hPx).coerceIn(0.06f, 0.94f)
-                                                val snappedX = if (abs(rawX - 0.5f) < 0.022f) 0.5f else rawX
-                                                val snappedY = if (abs(rawY - 0.5f) < 0.022f) 0.5f else rawY
-                                                val rawRot = normalizeAngleDegrees(cur.rotation + rotationChange)
-                                                val cardinalSnap = snapAngleToCardinal(rawRot, thresholdDeg = 3.5f)
-                                                val nextGuideX = if (snappedX == 0.5f) 0f else null
-                                                val nextGuideY = if (snappedY == 0.5f) 0f else null
+                                                val base = baseElForDrag ?: target.element
+                                                rawElX = (rawElX + panChange.x / wPx).coerceIn(0.05f, 0.95f)
+                                                rawElY = (rawElY + panChange.y / hPx).coerceIn(0.05f, 0.95f)
+                                                rawElRot = normalizeAngleDegrees(rawElRot + rotationChange)
+                                                rawElScale = (rawElScale * zoomChange).coerceIn(0.35f, 2.8f)
+                                                val snapX = abs(rawElX - 0.5f) < 0.015f
+                                                val snapY = abs(rawElY - 0.5f) < 0.015f
+                                                val cardinalSnap = snapAngleToCardinal(rawElRot, thresholdDeg = 2.5f)
+                                                val nextGuideX = if (snapX) 0f else null
+                                                val nextGuideY = if (snapY) 0f else null
                                                 if ((nextGuideX != null && nextGuideX != snappedGuideX) ||
                                                     (nextGuideY != null && nextGuideY != snappedGuideY) ||
                                                     (cardinalSnap.second != null && cardinalSnap.second != snappedRotationAngle)
                                                 ) {
                                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                                 }
-                                                val nextEl = cur.copy(
-                                                    x = snappedX,
-                                                    y = snappedY,
-                                                    scale = (cur.scale * zoomChange).coerceIn(0.35f, 2.8f),
+                                                val nextEl = base.copy(
+                                                    x = if (snapX) 0.5f else rawElX,
+                                                    y = if (snapY) 0.5f else rawElY,
+                                                    scale = rawElScale,
                                                     rotation = cardinalSnap.first
                                                 )
-                                                workingVisualElement = nextEl
+                                                committedVisualElement = nextEl
                                                 liveVisualElementOverride = nextEl
                                                 snappedGuideX = nextGuideX
                                                 snappedGuideY = nextGuideY
@@ -1006,20 +1106,11 @@ fun StudioInteractiveCanvas(
                                             is CanvasInteractiveTarget.TextTarget,
                                             is CanvasInteractiveTarget.OverlayTarget,
                                             is CanvasInteractiveTarget.BaseVideoTarget -> {
-                                                val layer = when (target) {
-                                                    is CanvasInteractiveTarget.TextTarget -> target.layer
-                                                    is CanvasInteractiveTarget.OverlayTarget -> target.layer
-                                                    is CanvasInteractiveTarget.BaseVideoTarget -> target.layer
-                                                    else -> null
-                                                }
                                                 val cur = workingClipTransform
-                                                if (layer != null && cur != null) {
-                                                    if (latestSelectedLayer?.clip?.id != layer.clip.id) {
-                                                        latestOnSelectClip(layer.trackId, layer.clip.id)
-                                                    }
+                                                if (cur != null) {
                                                     val nextRaw = cur.copy(
-                                                        translateX = (cur.translateX + panChange.x / wPx).coerceIn(-0.95f, 0.95f),
-                                                        translateY = (cur.translateY + panChange.y / hPx).coerceIn(-0.95f, 0.95f),
+                                                        translateX = (cur.translateX + panChange.x / wPx).coerceIn(-1.0f, 1.0f),
+                                                        translateY = (cur.translateY + panChange.y / hPx).coerceIn(-1.0f, 1.0f),
                                                         scaleX = (cur.scaleX * zoomChange).coerceIn(0.20f, 3.5f),
                                                         scaleY = (cur.scaleY * zoomChange).coerceIn(0.20f, 3.5f),
                                                         rotationDegrees = normalizeAngleDegrees(cur.rotationDegrees + rotationChange)
@@ -1039,30 +1130,42 @@ fun StudioInteractiveCanvas(
                             if (transformed || isTransforming || isTransformingSpecial || snapshotPushed) {
                                 when (gestureTarget) {
                                     is CanvasInteractiveTarget.SubtitleTarget -> {
-                                        workingSubtitleStyle?.let { latestOnUpdateSubtitleStyle?.invoke(it) }
+                                        committedSubtitleStyle?.let { finalSub ->
+                                            liveSubtitleStyle = finalSub
+                                            latestOnUpdateSubtitleStyle?.invoke(finalSub)
+                                        }
                                     }
                                     is CanvasInteractiveTarget.DepthTitleTarget -> {
-                                        workingDepthSpec?.let { latestOnUpdateDepthTypography?.invoke(it) }
+                                        committedDepthSpec?.let { finalDepth ->
+                                            liveDepthSpec = finalDepth
+                                            latestOnUpdateDepthTypography?.invoke(finalDepth)
+                                        }
                                     }
                                     is CanvasInteractiveTarget.VisualElementTarget -> {
-                                        val finalEl = workingVisualElement
+                                        val finalEl = committedVisualElement
                                         if (finalEl != null && transformed) {
+                                            liveVisualElementOverride = finalEl
                                             val nextList = latestProjectVisualElements.map {
                                                 if (it.id == finalEl.id) finalEl else it
                                             }
                                             latestOnUpdateVisualElements?.invoke(nextList, "Moved prop")
+                                        } else {
+                                            liveVisualElementOverride = null
                                         }
                                     }
                                     else -> {
                                         val finalToCommit = latestCommittedClipTransform ?: latestLiveTransform
+                                        val committedClipId = activeTransformClipId
                                         if (isTransforming) {
+                                            if (committedClipId != null) {
+                                                pendingClipTransformOverride = committedClipId to finalToCommit
+                                            }
                                             latestOnUpdateTransform(finalToCommit, true)
                                         }
                                     }
                                 }
                                 isTransforming = false
                                 isTransformingSpecial = false
-                                liveVisualElementOverride = null
                                 activeGestureTargetBadge = null
                                 snapshotPushed = false
                                 showHorizontalGuide = false
@@ -2135,6 +2238,7 @@ fun StudioInteractiveCanvas(
                                 onUpdateSpec = null,
                                 renderCutoutLayer = false,
                                 renderGestureLayer = false,
+                                onMeasuredBoundsPx = { measuredNodeSizesPx["__DEPTH_TITLE__"] = it },
                                 modifier = Modifier.fillMaxSize()
                             )
 
@@ -2681,6 +2785,7 @@ fun StudioInteractiveCanvas(
                             .zIndex(overlayZ)
                             .width(overlayBoxW)
                             .height(overlayBoxH)
+                            .onSizeChanged { measuredNodeSizesPx[overlayLayer.clip.id] = it }
                             .then(overlayBlendModifier)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
@@ -3156,6 +3261,7 @@ fun StudioInteractiveCanvas(
                             .align(Alignment.Center)
                             .zIndex(100f + idx)
                             .widthIn(max = with(density) { (canvasWidthPx * 0.90f).toDp() })
+                            .onSizeChanged { measuredNodeSizesPx[textLayer.clip.id] = it }
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(t.anchorX, t.anchorY)
                                 translationX = (t.translateX + textTr.translateXFraction + textRecipe.translateXFraction) * canvasWidthPx + motionOffsetX
@@ -3225,10 +3331,8 @@ fun StudioInteractiveCanvas(
                         style = style,
                         displayMode = subtitleDisplayMode
                     )
-                    val horizontalBias = (style.horizontalPosition.coerceIn(0.12f, 0.88f) * 2f - 1f)
-                        .coerceIn(-0.76f, 0.76f)
-                    val verticalBias = (style.verticalPosition.coerceIn(0.10f, 0.92f) * 2f - 1f)
-                        .coerceIn(-0.82f, 0.86f)
+                    val subNormX = style.horizontalPosition.coerceIn(0.05f, 0.95f)
+                    val subNormY = style.verticalPosition.coerceIn(0.05f, 0.95f)
                     val isCaptionSelected = !isFullscreen &&
                         (specialCanvasSelection == "SUBTITLE" || selectedLayer?.trackType == TrackType.SUBTITLE)
 
@@ -3239,10 +3343,13 @@ fun StudioInteractiveCanvas(
                         frameHeightPx = canvasHeightPx,
                         onClick = null,
                         modifier = Modifier
-                            .align(BiasAlignment(horizontalBias, verticalBias))
+                            .align(Alignment.Center)
                             .zIndex(160f)
+                            .onSizeChanged { measuredNodeSizesPx["__SUBTITLE__"] = it }
                             .graphicsLayer {
-                                translationY = frame.translateYFraction * canvasHeightPx
+                                translationX = (subNormX - 0.5f) * canvasWidthPx
+                                translationY = (subNormY - 0.5f) * canvasHeightPx +
+                                    frame.translateYFraction * canvasHeightPx
                                 rotationZ = style.rotationDegrees.coerceIn(-45f, 45f)
                             }
                             .then(
@@ -4026,7 +4133,24 @@ internal fun computeFittedVideoBoxModifier(
     }
 }
 
-internal fun hitTestCanvasTarget(
+internal fun isSameCanvasTarget(
+    a: CanvasInteractiveTarget,
+    b: CanvasInteractiveTarget
+): Boolean = when {
+    a is CanvasInteractiveTarget.SubtitleTarget && b is CanvasInteractiveTarget.SubtitleTarget -> true
+    a is CanvasInteractiveTarget.DepthTitleTarget && b is CanvasInteractiveTarget.DepthTitleTarget -> true
+    a is CanvasInteractiveTarget.VisualElementTarget && b is CanvasInteractiveTarget.VisualElementTarget ->
+        a.element.id == b.element.id
+    a is CanvasInteractiveTarget.TextTarget && b is CanvasInteractiveTarget.TextTarget ->
+        a.layer.clip.id == b.layer.clip.id
+    a is CanvasInteractiveTarget.OverlayTarget && b is CanvasInteractiveTarget.OverlayTarget ->
+        a.layer.clip.id == b.layer.clip.id
+    a is CanvasInteractiveTarget.BaseVideoTarget && b is CanvasInteractiveTarget.BaseVideoTarget ->
+        a.layer.clip.id == b.layer.clip.id
+    else -> false
+}
+
+internal fun hitTestAllCanvasTargets(
     pointPx: Offset,
     canvasWidthPx: Float,
     canvasHeightPx: Float,
@@ -4037,14 +4161,17 @@ internal fun hitTestCanvasTarget(
     subtitleClipId: String?,
     hasActiveDepthTitle: Boolean,
     depthSpec: com.kimo.core.model.DepthTypographySpec,
-    visualElementsTopToBottom: List<Pair<com.kimo.core.visualelements.VisualElement, com.kimo.core.visualelements.AnimatedVisualTransform>> = emptyList()
-): CanvasInteractiveTarget? {
-    if (canvasWidthPx <= 1f || canvasHeightPx <= 1f) return null
+    visualElementsTopToBottom: List<Pair<com.kimo.core.visualelements.VisualElement, com.kimo.core.visualelements.AnimatedVisualTransform>> = emptyList(),
+    measuredSizesPx: Map<String, IntSize> = emptyMap(),
+    extraHitPadPx: Float = 0f
+): List<CanvasInteractiveTarget> {
+    if (canvasWidthPx <= 1f || canvasHeightPx <= 1f) return emptyList()
+    val hits = mutableListOf<CanvasInteractiveTarget>()
 
     // 1. Topmost: Caption / Subtitle overlay (zIndex 160)
     if (hasActiveSubtitle) {
-        val subCx = subtitleStyle.horizontalPosition.coerceIn(0.12f, 0.88f) * canvasWidthPx
-        val subCy = subtitleStyle.verticalPosition.coerceIn(0.10f, 0.92f) * canvasHeightPx
+        val subCx = subtitleStyle.horizontalPosition.coerceIn(0.05f, 0.95f) * canvasWidthPx
+        val subCy = subtitleStyle.verticalPosition.coerceIn(0.05f, 0.95f) * canvasHeightPx
         val dx = pointPx.x - subCx
         val dy = pointPx.y - subCy
         val rad = Math.toRadians(-subtitleStyle.rotationDegrees.toDouble())
@@ -4052,26 +4179,38 @@ internal fun hitTestCanvasTarget(
         val sinR = sin(rad).toFloat()
         val localX = dx * cosR - dy * sinR
         val localY = dx * sinR + dy * cosR
-        val fontScale = (subtitleStyle.fontSizeSp / 16f).coerceIn(0.75f, 2.0f)
-        val halfW = (canvasWidthPx * 0.44f).coerceAtLeast(72f)
-        val halfH = (canvasHeightPx * 0.085f * fontScale).coerceAtLeast(48f)
+        val measured = measuredSizesPx["__SUBTITLE__"]
+        val halfW: Float
+        val halfH: Float
+        if (measured != null && measured.width > 0 && measured.height > 0) {
+            halfW = (measured.width * 0.5f).coerceAtLeast(36f) + extraHitPadPx
+            halfH = (measured.height * 0.5f).coerceAtLeast(28f) + extraHitPadPx
+        } else {
+            val fontScale = (subtitleStyle.fontSizeSp / 16f).coerceIn(0.75f, 2.0f)
+            halfW = (canvasWidthPx * 0.44f).coerceAtLeast(72f) + extraHitPadPx
+            halfH = (canvasHeightPx * 0.085f * fontScale).coerceAtLeast(48f) + extraHitPadPx
+        }
         if (abs(localX) <= halfW && abs(localY) <= halfH) {
-            return CanvasInteractiveTarget.SubtitleTarget(subtitleTrackId, subtitleClipId)
+            hits.add(CanvasInteractiveTarget.SubtitleTarget(subtitleTrackId, subtitleClipId))
         }
     }
 
     // 2, 3 & 4. Text overlays (z=100+), Doodle layers (z=92+), Stickers/Graphics (z=50+), Overlays/Photos (z=10+)
-    val foregroundClipHit = hitTestVisualLayer(
+    val foregroundClips = layersTopToBottom.filter { it.first.trackType != TrackType.VIDEO }
+    for (hitClip in hitTestAllVisualLayers(
         pointPx = pointPx,
         canvasWidthPx = canvasWidthPx,
         canvasHeightPx = canvasHeightPx,
-        layersTopToBottom = layersTopToBottom.filter { it.first.trackType != TrackType.VIDEO }
-    )
-    if (foregroundClipHit != null) {
-        return when (foregroundClipHit.trackType) {
-            TrackType.TEXT -> CanvasInteractiveTarget.TextTarget(foregroundClipHit)
-            else -> CanvasInteractiveTarget.OverlayTarget(foregroundClipHit)
-        }
+        layersTopToBottom = foregroundClips,
+        measuredSizesPx = measuredSizesPx,
+        extraHitPadPx = extraHitPadPx
+    )) {
+        hits.add(
+            when (hitClip.trackType) {
+                TrackType.TEXT -> CanvasInteractiveTarget.TextTarget(hitClip)
+                else -> CanvasInteractiveTarget.OverlayTarget(hitClip)
+            }
+        )
     }
 
     // 5. Visual Elements: B-Roll, Props, Cards & Stickers (zIndex 5)
@@ -4091,17 +4230,17 @@ internal fun hitTestCanvasTarget(
         val localX = dx * cosR - dy * sinR
         val localY = dx * sinR + dy * cosR
         val scale = abs(anim.scale).coerceAtLeast(0.25f)
-        val halfW = (element.width.coerceIn(0.08f, 1.0f) * canvasWidthPx * 0.5f * scale).coerceAtLeast(36f)
-        val halfH = (element.height.coerceIn(0.04f, 1.0f) * canvasHeightPx * 0.5f * scale).coerceAtLeast(36f)
+        val halfW = (element.width.coerceIn(0.08f, 1.0f) * canvasWidthPx * 0.5f * scale).coerceAtLeast(36f) + extraHitPadPx
+        val halfH = (element.height.coerceIn(0.04f, 1.0f) * canvasHeightPx * 0.5f * scale).coerceAtLeast(36f) + extraHitPadPx
         if (abs(localX) <= halfW && abs(localY) <= halfH) {
-            return CanvasInteractiveTarget.VisualElementTarget(element)
+            hits.add(CanvasInteractiveTarget.VisualElementTarget(element))
         }
     }
 
     // 6. Behind-Subject Depth Title (zIndex 2, sits above background video, below foreground layers)
     if (hasActiveDepthTitle && depthSpec.enabled && depthSpec.headline.isNotBlank()) {
-        val depthCx = depthSpec.horizontalBias.coerceIn(0.14f, 0.86f) * canvasWidthPx
-        val depthCy = depthSpec.verticalBias.coerceIn(0.10f, 0.84f) * canvasHeightPx
+        val depthCx = depthSpec.horizontalBias.coerceIn(0.05f, 0.95f) * canvasWidthPx
+        val depthCy = depthSpec.verticalBias.coerceIn(0.05f, 0.95f) * canvasHeightPx
         val dx = pointPx.x - depthCx
         val dy = pointPx.y - depthCy
         val rad = Math.toRadians(-depthSpec.rotationDegrees.toDouble())
@@ -4109,32 +4248,75 @@ internal fun hitTestCanvasTarget(
         val sinR = sin(rad).toFloat()
         val localX = dx * cosR - dy * sinR
         val localY = dx * sinR + dy * cosR
-        val scale = depthSpec.scaleFactor.coerceIn(0.55f, 1.85f)
-        val halfW = (canvasWidthPx * 0.44f * scale).coerceIn(72f, (canvasWidthPx * 0.48f).coerceAtLeast(72f))
-        val halfH = (canvasHeightPx * 0.13f * scale).coerceAtLeast(52f)
+        val measured = measuredSizesPx["__DEPTH_TITLE__"]
+        val halfW: Float
+        val halfH: Float
+        if (measured != null && measured.width > 0 && measured.height > 0) {
+            halfW = (measured.width * 0.5f).coerceAtLeast(48f) + extraHitPadPx
+            halfH = (measured.height * 0.5f).coerceAtLeast(36f) + extraHitPadPx
+        } else {
+            val scale = depthSpec.scaleFactor.coerceIn(0.55f, 1.85f)
+            halfW = (canvasWidthPx * 0.44f * scale).coerceIn(72f, (canvasWidthPx * 0.48f).coerceAtLeast(72f)) + extraHitPadPx
+            halfH = (canvasHeightPx * 0.13f * scale).coerceAtLeast(52f) + extraHitPadPx
+        }
         if (abs(localX) <= halfW && abs(localY) <= halfH) {
-            return CanvasInteractiveTarget.DepthTitleTarget
+            hits.add(CanvasInteractiveTarget.DepthTitleTarget)
         }
     }
 
     // 7. Bottommost: Background Video layer (zIndex 1)
     val baseVideo = layersTopToBottom.firstOrNull { it.first.trackType == TrackType.VIDEO }?.first
-    return baseVideo?.let { CanvasInteractiveTarget.BaseVideoTarget(it) }
+    baseVideo?.let { hits.add(CanvasInteractiveTarget.BaseVideoTarget(it)) }
+    return hits
 }
 
-internal fun hitTestVisualLayer(
+internal fun hitTestCanvasTarget(
     pointPx: Offset,
     canvasWidthPx: Float,
     canvasHeightPx: Float,
-    layersTopToBottom: List<Pair<CanvasLayerClip, TransformSpec>>
-): CanvasLayerClip? {
-    if (canvasWidthPx <= 1f || canvasHeightPx <= 1f) return null
+    layersTopToBottom: List<Pair<CanvasLayerClip, TransformSpec>>,
+    hasActiveSubtitle: Boolean,
+    subtitleStyle: com.kimo.core.model.SubtitleStyleSpec,
+    subtitleTrackId: String?,
+    subtitleClipId: String?,
+    hasActiveDepthTitle: Boolean,
+    depthSpec: com.kimo.core.model.DepthTypographySpec,
+    visualElementsTopToBottom: List<Pair<com.kimo.core.visualelements.VisualElement, com.kimo.core.visualelements.AnimatedVisualTransform>> = emptyList(),
+    measuredSizesPx: Map<String, IntSize> = emptyMap(),
+    extraHitPadPx: Float = 0f
+): CanvasInteractiveTarget? = hitTestAllCanvasTargets(
+    pointPx = pointPx,
+    canvasWidthPx = canvasWidthPx,
+    canvasHeightPx = canvasHeightPx,
+    layersTopToBottom = layersTopToBottom,
+    hasActiveSubtitle = hasActiveSubtitle,
+    subtitleStyle = subtitleStyle,
+    subtitleTrackId = subtitleTrackId,
+    subtitleClipId = subtitleClipId,
+    hasActiveDepthTitle = hasActiveDepthTitle,
+    depthSpec = depthSpec,
+    visualElementsTopToBottom = visualElementsTopToBottom,
+    measuredSizesPx = measuredSizesPx,
+    extraHitPadPx = extraHitPadPx
+).firstOrNull()
+
+internal fun hitTestAllVisualLayers(
+    pointPx: Offset,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float,
+    layersTopToBottom: List<Pair<CanvasLayerClip, TransformSpec>>,
+    measuredSizesPx: Map<String, IntSize> = emptyMap(),
+    extraHitPadPx: Float = 0f
+): List<CanvasLayerClip> {
+    if (canvasWidthPx <= 1f || canvasHeightPx <= 1f) return emptyList()
     val cx = canvasWidthPx * 0.5f
     val cy = canvasHeightPx * 0.5f
+    val hits = mutableListOf<CanvasLayerClip>()
 
     for ((layer, transform) in layersTopToBottom) {
         if (layer.trackType == TrackType.VIDEO) {
-            return layer
+            hits.add(layer)
+            continue
         }
         val doodleSpec = layer.clip.doodleSpec
         if (doodleSpec != null && doodleSpec.strokes.isNotEmpty()) {
@@ -4151,28 +4333,31 @@ internal fun hitTestVisualLayer(
                 }
             }
             if (minX.isFinite() && maxX.isFinite() && minY.isFinite() && maxY.isFinite()) {
-                val boxCx = ((minX + maxX) * 0.5f + transform.translateX) * canvasWidthPx
-                val boxCy = ((minY + maxY) * 0.5f + transform.translateY) * canvasHeightPx
-                val dx = pointPx.x - boxCx
-                val dy = pointPx.y - boxCy
+                // Invert Doodle graphicsLayer transform around canvas anchor (matches Compose rendering 1:1)
+                val anchorPxX = canvasWidthPx * transform.anchorX
+                val anchorPxY = canvasHeightPx * transform.anchorY
+                val unshiftedX = pointPx.x - transform.translateX * canvasWidthPx - anchorPxX
+                val unshiftedY = pointPx.y - transform.translateY * canvasHeightPx - anchorPxY
                 val rad = Math.toRadians(-transform.rotationDegrees.toDouble())
                 val cosR = cos(rad).toFloat()
                 val sinR = sin(rad).toFloat()
-                val localX = dx * cosR - dy * sinR
-                val localY = dx * sinR + dy * cosR
-                val halfW = ((maxX - minX) * 0.5f + 0.055f) * canvasWidthPx * abs(transform.scaleX).coerceAtLeast(0.25f)
-                val halfH = ((maxY - minY) * 0.5f + 0.055f) * canvasHeightPx * abs(transform.scaleY).coerceAtLeast(0.25f)
-                if (abs(localX) <= halfW.coerceAtLeast(40f) && abs(localY) <= halfH.coerceAtLeast(40f)) {
-                    return layer
+                val unrotX = unshiftedX * cosR - unshiftedY * sinR
+                val unrotY = unshiftedX * sinR + unshiftedY * cosR
+                val sx = (transform.scaleX * if (transform.flipHorizontal) -1f else 1f)
+                    .let { if (abs(it) < 0.1f) if (it < 0f) -0.1f else 0.1f else it }
+                val sy = (transform.scaleY * if (transform.flipVertical) -1f else 1f)
+                    .let { if (abs(it) < 0.1f) if (it < 0f) -0.1f else 0.1f else it }
+                val localNormX = (unrotX / sx + anchorPxX) / canvasWidthPx
+                val localNormY = (unrotY / sy + anchorPxY) / canvasHeightPx
+                val padX = (0.045f + extraHitPadPx / canvasWidthPx)
+                val padY = (0.045f + extraHitPadPx / canvasHeightPx)
+                if (localNormX in (minX - padX)..(maxX + padX) &&
+                    localNormY in (minY - padY)..(maxY + padY)
+                ) {
+                    hits.add(layer)
                 }
                 continue
             }
-        }
-        val (baseFracW, baseFracH) = when (layer.trackType) {
-            TrackType.TEXT -> 0.80f to 0.20f
-            TrackType.STICKER -> 0.48f to 0.36f
-            TrackType.GRAPHIC, TrackType.OVERLAY, TrackType.IMAGE -> 0.74f to 0.54f
-            else -> 0.68f to 0.48f
         }
         val layerCenterX = cx + transform.translateX * canvasWidthPx
         val layerCenterY = cy + transform.translateY * canvasHeightPx
@@ -4186,19 +4371,51 @@ internal fun hitTestVisualLayer(
         val localX = dx * cosR - dy * sinR
         val localY = dx * sinR + dy * cosR
 
-        val minHalfW = if (layer.trackType == TrackType.TEXT) 64f else 40f
-        val minHalfH = if (layer.trackType == TrackType.TEXT) 44f else 32f
-        val halfW = (canvasWidthPx * baseFracW * 0.5f * abs(transform.scaleX).coerceAtLeast(0.25f))
-            .coerceAtLeast(minHalfW)
-        val halfH = (canvasHeightPx * baseFracH * 0.5f * abs(transform.scaleY).coerceAtLeast(0.25f))
-            .coerceAtLeast(minHalfH)
+        val measured = measuredSizesPx[layer.clip.id]
+        val halfW: Float
+        val halfH: Float
+        val minHalfW = if (layer.trackType == TrackType.TEXT) 48f else 36f
+        val minHalfH = if (layer.trackType == TrackType.TEXT) 36f else 32f
+        if (measured != null && measured.width > 0 && measured.height > 0) {
+            halfW = (measured.width * 0.5f * abs(transform.scaleX).coerceAtLeast(0.20f))
+                .coerceAtLeast(minHalfW) + extraHitPadPx
+            halfH = (measured.height * 0.5f * abs(transform.scaleY).coerceAtLeast(0.20f))
+                .coerceAtLeast(minHalfH) + extraHitPadPx
+        } else {
+            val (baseFracW, baseFracH) = when (layer.trackType) {
+                TrackType.TEXT -> 0.80f to 0.20f
+                TrackType.STICKER -> 0.48f to 0.36f
+                TrackType.GRAPHIC, TrackType.OVERLAY, TrackType.IMAGE -> 0.74f to 0.54f
+                else -> 0.68f to 0.48f
+            }
+            halfW = (canvasWidthPx * baseFracW * 0.5f * abs(transform.scaleX).coerceAtLeast(0.25f))
+                .coerceAtLeast(minHalfW) + extraHitPadPx
+            halfH = (canvasHeightPx * baseFracH * 0.5f * abs(transform.scaleY).coerceAtLeast(0.25f))
+                .coerceAtLeast(minHalfH) + extraHitPadPx
+        }
 
         if (abs(localX) <= halfW && abs(localY) <= halfH) {
-            return layer
+            hits.add(layer)
         }
     }
-    return null
+    return hits
 }
+
+internal fun hitTestVisualLayer(
+    pointPx: Offset,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float,
+    layersTopToBottom: List<Pair<CanvasLayerClip, TransformSpec>>,
+    measuredSizesPx: Map<String, IntSize> = emptyMap(),
+    extraHitPadPx: Float = 0f
+): CanvasLayerClip? = hitTestAllVisualLayers(
+    pointPx = pointPx,
+    canvasWidthPx = canvasWidthPx,
+    canvasHeightPx = canvasHeightPx,
+    layersTopToBottom = layersTopToBottom,
+    measuredSizesPx = measuredSizesPx,
+    extraHitPadPx = extraHitPadPx
+).firstOrNull()
 
 internal fun normalizeAngleDegrees(degrees: Float): Float {
     var d = degrees % 360f

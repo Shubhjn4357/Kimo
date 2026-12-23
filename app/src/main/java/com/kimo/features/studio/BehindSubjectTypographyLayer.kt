@@ -4,14 +4,19 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,9 +38,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -106,7 +113,8 @@ fun BehindSubjectTypographyOverlay(
     renderCutoutLayer: Boolean = true,
     renderGestureLayer: Boolean = true,
     cutoutContentScale: ContentScale = ContentScale.Fit,
-    cutoutColorFilter: ColorFilter? = null
+    cutoutColorFilter: ColorFilter? = null,
+    onMeasuredBoundsPx: ((IntSize) -> Unit)? = null
 ) {
     if (!spec.enabled || spec.headline.isBlank()) return
 
@@ -117,8 +125,8 @@ fun BehindSubjectTypographyOverlay(
     val fontFamily = remember(spec.fontId) { resolveEditorialDisplayFont(spec.fontId) }
     val accentColor = Color(spec.accentColorHex)
 
-    val horizontalBias = ((spec.horizontalBias.coerceIn(0.14f, 0.86f) - 0.5f) * 2f)
-    val verticalBias = ((spec.verticalBias.coerceIn(0.10f, 0.84f) - 0.5f) * 2f)
+    val normX = spec.horizontalBias.coerceIn(0.05f, 0.95f)
+    val normY = spec.verticalBias.coerceIn(0.05f, 0.95f)
 
     val displayHeadline = remember(spec.headline, spec.uppercase) {
         if (spec.uppercase) spec.headline.uppercase() else spec.headline
@@ -154,22 +162,34 @@ fun BehindSubjectTypographyOverlay(
         }
 
         // LAYER 2: Animated Parameter-Driven Typography (sits behind foreground subject)
+        // Direct 1:1 center-based pixel translation so dragging moves smoothly across the entire canvas
+        // and matches MP4 burn-in coordinates 1:1.
+        val density = LocalDensity.current
+        val overlayMaxWidth = maxWidth
+        val boxWidthPx = with(density) { overlayMaxWidth.toPx().coerceAtLeast(1f) }
+        val boxHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+        val posTxPx = (normX - 0.5f) * boxWidthPx
+        val posTyPx = (normY - 0.5f) * boxHeightPx
+
         Box(
-            contentAlignment = BiasAlignment(horizontalBias, verticalBias),
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp)
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .wrapContentSize(unbounded = true)
+                    .widthIn(max = overlayMaxWidth * 0.92f)
+                    .onSizeChanged { onMeasuredBoundsPx?.invoke(it) }
                     .graphicsLayer {
+                        translationX = posTxPx
+                        translationY = posTyPx
                         rotationZ = spec.rotationDegrees
                         when (spec.revealAnimation) {
                             DepthRevealAnimation.RISE_BEHIND -> {
-                                translationY = (1f - eased) * 84f
+                                translationY = posTyPx + (1f - eased) * 84f
                                 alpha = (eased * 1.15f).coerceIn(0f, 1f)
                                 scaleX = 0.94f + 0.06f * eased
                                 scaleY = 0.94f + 0.06f * eased
@@ -181,7 +201,7 @@ fun BehindSubjectTypographyOverlay(
                                 alpha = (eased * 1.25f).coerceIn(0f, 1f)
                             }
                             DepthRevealAnimation.MASKED_SLIDE -> {
-                                translationX = (1f - eased) * -96f
+                                translationX = posTxPx + (1f - eased) * -96f
                                 alpha = (eased * 1.2f).coerceIn(0f, 1f)
                             }
                             DepthRevealAnimation.SPLIT_HORIZON -> {
@@ -277,11 +297,11 @@ fun BehindSubjectTypographyOverlay(
 
         // LAYER 4: SPLIT_SANDWICH front subtitle/kicker floating in front of the subject
         if (plan.splitSandwich && spec.kicker.isNotBlank()) {
+            val frontNormY = (normY + 0.30f).coerceIn(0.05f, 0.95f)
             Box(
-                contentAlignment = BiasAlignment(horizontalBias, (verticalBias + 0.42f).coerceIn(-0.85f, 0.85f)),
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp)
             ) {
                 Text(
                     text = displayKicker,
@@ -300,7 +320,13 @@ fun BehindSubjectTypographyOverlay(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.graphicsLayer { alpha = (eased * 1.15f).coerceIn(0f, 1f) }
+                    modifier = Modifier
+                        .widthIn(max = overlayMaxWidth * 0.90f)
+                        .graphicsLayer {
+                            translationX = posTxPx
+                            translationY = (frontNormY - 0.5f) * boxHeightPx
+                            alpha = (eased * 1.15f).coerceIn(0f, 1f)
+                        }
                 )
             }
         }
@@ -345,39 +371,59 @@ fun BehindSubjectTypographyGestureOverlay(
                 .fillMaxSize()
                 .testTag("behind_subject_typography_gesture_layer")
                 .pointerInput(widthPx, heightPx) {
-                    detectTransformGestures { _, pan, zoom, rotation ->
-                        val current = latestSpec
-                        var nextX = (current.horizontalBias + pan.x / widthPx).coerceIn(0.14f, 0.86f)
-                        var nextY = (current.verticalBias + pan.y / heightPx).coerceIn(0.10f, 0.84f)
-                        val nextScale = (current.scaleFactor * zoom).coerceIn(0.55f, 1.85f)
-                        var nextRot = (current.rotationDegrees + rotation).coerceIn(-35f, 35f)
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        val startSpec = latestSpec
+                        var rawX = startSpec.horizontalBias.coerceIn(0.05f, 0.95f)
+                        var rawY = startSpec.verticalBias.coerceIn(0.05f, 0.95f)
+                        var rawScale = startSpec.scaleFactor.coerceIn(0.55f, 1.85f)
+                        var rawRot = startSpec.rotationDegrees.coerceIn(-45f, 45f)
+                        var lastSnappedX = false
+                        var lastSnappedY = false
 
-                        val snappedX = abs(nextX - 0.5f) < 0.022f
-                        if (snappedX) {
-                            if (!showCenterXGuide) KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            nextX = 0.5f
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.none { it.pressed }) break
+                            val pan = event.calculatePan()
+                            val zoom = event.calculateZoom()
+                            val rotation = event.calculateRotation()
+                            if (pan != Offset.Zero || zoom != 1f || rotation != 0f) {
+                                rawX = (rawX + pan.x / widthPx).coerceIn(0.05f, 0.95f)
+                                rawY = (rawY + pan.y / heightPx).coerceIn(0.05f, 0.95f)
+                                rawScale = (rawScale * zoom).coerceIn(0.55f, 1.85f)
+                                rawRot = (rawRot + rotation).coerceIn(-45f, 45f)
+
+                                val snappedX = abs(rawX - 0.5f) < 0.015f
+                                if (snappedX && !lastSnappedX) {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                }
+                                lastSnappedX = snappedX
+                                showCenterXGuide = snappedX
+
+                                val snappedY = abs(rawY - 0.5f) < 0.015f
+                                if (snappedY && !lastSnappedY) {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                }
+                                lastSnappedY = snappedY
+                                showCenterYGuide = snappedY
+
+                                val displayX = if (snappedX) 0.5f else rawX
+                                val displayY = if (snappedY) 0.5f else rawY
+                                val displayRot = if (abs(rawRot) < 2.5f) 0f else rawRot
+
+                                latestOnUpdate.invoke(
+                                    latestSpec.copy(
+                                        horizontalBias = displayX,
+                                        verticalBias = displayY,
+                                        scaleFactor = rawScale,
+                                        rotationDegrees = displayRot
+                                    )
+                                )
+                                event.changes.forEach { if (it.pressed) it.consume() }
+                            }
                         }
-                        showCenterXGuide = snappedX
-
-                        val snappedY = abs(nextY - 0.5f) < 0.022f || abs(nextY - 0.28f) < 0.022f
-                        if (snappedY) {
-                            if (!showCenterYGuide) KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            nextY = if (abs(nextY - 0.28f) < 0.022f) 0.28f else 0.5f
-                        }
-                        showCenterYGuide = snappedY
-
-                        if (abs(nextRot) < 2.2f) {
-                            nextRot = 0f
-                        }
-
-                        latestOnUpdate.invoke(
-                            current.copy(
-                                horizontalBias = nextX,
-                                verticalBias = nextY,
-                                scaleFactor = nextScale,
-                                rotationDegrees = nextRot
-                            )
-                        )
+                        showCenterXGuide = false
+                        showCenterYGuide = false
                     }
                 }
         ) {

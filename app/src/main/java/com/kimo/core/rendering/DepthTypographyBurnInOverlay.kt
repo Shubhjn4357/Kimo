@@ -232,8 +232,8 @@ class DepthTypographyBurnInOverlay(
         val h = targetHeight.toFloat()
         val baseTextPx = (w * 0.21f * spec.scaleFactor.coerceIn(0.65f, 1.65f)).coerceIn(w * 0.09f, w * 0.34f)
         val kickerPx = (baseTextPx * 0.28f).coerceIn(22f, baseTextPx * 0.34f)
-        val centerX = w * spec.horizontalBias.coerceIn(0.14f, 0.86f)
-        val frontY = h * (spec.verticalBias + 0.30f).coerceIn(0.20f, 0.90f)
+        val centerX = w * spec.horizontalBias.coerceIn(0.05f, 0.95f)
+        val frontY = h * (spec.verticalBias + 0.30f).coerceIn(0.05f, 0.95f)
         kickerPaint.textSize = kickerPx
         kickerPaint.letterSpacing = 0.24f
         kickerPaint.color = spec.accentColorHex.toInt()
@@ -252,8 +252,8 @@ class DepthTypographyBurnInOverlay(
             .coerceIn(w * 0.09f, w * 0.42f)
         val kickerPx = (baseTextPx * 0.24f).coerceIn(18f, baseTextPx * 0.30f)
 
-        val centerX = w * spec.horizontalBias.coerceIn(0.14f, 0.86f)
-        val centerY = h * spec.verticalBias.coerceIn(0.10f, 0.84f)
+        val centerX = w * spec.horizontalBias.coerceIn(0.05f, 0.95f)
+        val centerY = h * spec.verticalBias.coerceIn(0.05f, 0.95f)
 
         var animTx = 0f
         var animTy = 0f

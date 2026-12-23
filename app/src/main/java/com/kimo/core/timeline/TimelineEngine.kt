@@ -1127,10 +1127,10 @@ object TimelineEngine {
         val snapX = abs(raw.translateX) <= CANVAS_CENTER_SNAP_THRESHOLD
         val snapY = abs(raw.translateY) <= CANVAS_CENTER_SNAP_THRESHOLD
         val snapped = raw.copy(
-            translateX = if (snapX) 0f else raw.translateX.coerceIn(-0.9f, 0.9f),
-            translateY = if (snapY) 0f else raw.translateY.coerceIn(-0.9f, 0.9f),
-            scaleX = raw.scaleX.coerceIn(0.25f, 3.0f),
-            scaleY = raw.scaleY.coerceIn(0.25f, 3.0f)
+            translateX = if (snapX) 0f else raw.translateX.coerceIn(-1.0f, 1.0f),
+            translateY = if (snapY) 0f else raw.translateY.coerceIn(-1.0f, 1.0f),
+            scaleX = raw.scaleX.coerceIn(0.20f, 3.5f),
+            scaleY = raw.scaleY.coerceIn(0.20f, 3.5f)
         )
         return CanvasSnapResult(
             transform = snapped,
