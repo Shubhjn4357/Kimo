@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -466,6 +467,7 @@ internal fun VisualElementTimelineLayerRow(
             .background(Color.White.copy(alpha = 0.02f))
     ) {
         laneElements.forEach { el ->
+            key(el.id) {
             val isSelected = el.id == selectedElementId
             val startMs = el.startTimeMs.coerceIn(0L, maxOf(0L, safeMaxMs - MIN_PROP_DURATION_MS))
             val durMs = el.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
@@ -742,6 +744,7 @@ internal fun VisualElementTimelineLayerRow(
                         )
                     }
                 }
+            }
             }
         }
     }

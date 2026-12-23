@@ -39,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -503,6 +504,7 @@ private fun StudioGlobalHubDock(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     StudioGlobalHub.entries.forEach { hub ->
+                        key(hub) {
                         val isHubActive = activeHub == hub || (activeTool != null && activeTool in hub.tools)
                         val isModified = hub.tools.any { it in modifiedTools }
                         val bgColor by animateColorAsState(
@@ -582,6 +584,7 @@ private fun StudioGlobalHubDock(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -727,6 +730,7 @@ private fun StudioStreamlinedContextualDock(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     primaryTools.forEach { tool ->
+                        key(tool) {
                         val selected = tool == activeTool
                         val bgColor by animateColorAsState(
                             targetValue = if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent,
@@ -818,6 +822,7 @@ private fun StudioStreamlinedContextualDock(
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }

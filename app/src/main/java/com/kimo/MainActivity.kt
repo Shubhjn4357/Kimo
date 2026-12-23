@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.kimo.application.KimoApplication
+import com.kimo.application.LastCrashReportDialogHost
 import com.kimo.core.ai.configureAppCheck
 import com.kimo.design.tokens.KimoTheme
 import com.kimo.feature.camera.data.camera.CameraWarmupHolder
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
                 reducedMotion = settings.reducedMotion
             ) {
                 KimoApp(viewModel = viewModel)
+                LastCrashReportDialogHost()
             }
         }
     }

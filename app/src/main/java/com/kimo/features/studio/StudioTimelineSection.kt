@@ -838,6 +838,10 @@ fun StudioTimelineSection(
                 }
             }
 
+            if (selectionActionBar != null && activeDrag == null) {
+                selectionActionBar()
+            }
+
             // Full-bleed Multi-Track Grid (Vertically & Horizontally Centered like Instagram Edits Ref 2)
             BoxWithConstraints(
                 modifier = Modifier
@@ -849,18 +853,20 @@ fun StudioTimelineSection(
                 val viewportHeightDp = maxHeight.coerceAtLeast(156.dp)
                 // Smooth per-track animated heights: ONLY active (selected) track expands unless pinned
                 val animatedTrackHeights: List<Dp> = dynamicTracks.mapIndexed { rowIdx, track ->
-                    val shouldExpand = track.id == selectedTrackId ||
-                        track.id in pinnedTrackIds ||
-                        activeDrag?.targetRowIndex == rowIdx
-                    val targetHeight = if (shouldExpand) EXPANDED_TRACK_HEIGHT else COMPACT_TRACK_HEIGHT
-                    animateDpAsState(
-                        targetValue = targetHeight,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        ),
-                        label = "track_height_${track.id}"
-                    ).value
+                    key(track.id) {
+                        val shouldExpand = track.id == selectedTrackId ||
+                            track.id in pinnedTrackIds ||
+                            activeDrag?.targetRowIndex == rowIdx
+                        val targetHeight = if (shouldExpand) EXPANDED_TRACK_HEIGHT else COMPACT_TRACK_HEIGHT
+                        animateDpAsState(
+                            targetValue = targetHeight,
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow
+                            ),
+                            label = "track_height_${track.id}"
+                        ).value
+                    }
                 }
                 val rowSpacingPx = with(density) { TRACK_ROW_SPACING.toPx() }
                 val animatedRowHeightsPx: List<Float> = with(density) {
@@ -962,7 +968,7 @@ fun StudioTimelineSection(
                     Box(
                         modifier = Modifier
                             .width(0.8.dp)
-                            .fillMaxHeight()
+                            .height(fullViewportTrackHeightDp)
                             .background(Color.White.copy(alpha = 0.08f))
                     )
 
