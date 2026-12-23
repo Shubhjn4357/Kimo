@@ -1,6 +1,7 @@
 package com.kimo.features.studio
 
 import androidx.compose.foundation.BorderStroke
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -183,7 +184,7 @@ internal fun StudioSlimTimelineControlStrip(
                         },
                         shape = CircleShape,
                         color = ChromeCompoundTeal.copy(alpha = 0.2f),
-                        border = BorderStroke(1.dp, ChromeCompoundTeal),
+                        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeCompoundTeal),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 28.dp)
                             .testTag("timeline_multiselect_cancel_pill")
@@ -206,7 +207,7 @@ internal fun StudioSlimTimelineControlStrip(
                         },
                         shape = CircleShape,
                         color = ChromeCompoundTeal.copy(alpha = 0.22f),
-                        border = BorderStroke(1.dp, ChromeCompoundTeal),
+                        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeCompoundTeal),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 28.dp)
                             .testTag("timeline_enter_compound_pill")
@@ -228,7 +229,7 @@ internal fun StudioSlimTimelineControlStrip(
                         },
                         shape = CircleShape,
                         color = Color(0xFF171A21),
-                        border = BorderStroke(1.dp, ChromeCompoundTeal.copy(alpha = 0.55f)),
+                        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeCompoundTeal.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 28.dp)
                             .testTag("timeline_ungroup_compound_pill")
@@ -283,7 +284,7 @@ internal fun StudioSlimTimelineControlStrip(
                     },
                     shape = CircleShape,
                     color = ChromeMarkerGold.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, ChromeMarkerGold.copy(alpha = 0.58f)),
+                    border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeMarkerGold.copy(alpha = 0.58f)),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 26.dp)
                         .testTag("timeline_marker_count_chip")
@@ -379,14 +380,18 @@ internal fun StudioSlimTimelineControlStrip(
                     } else {
                         Color(0xFF161922)
                     },
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (showModesPopover || hasNonDefaultProMode) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
-                        } else {
-                            Color.White.copy(alpha = 0.14f)
-                        }
-                    ),
+                    border = if (LocalStudioBorderless.current) {
+                        null
+                    } else {
+                        BorderStroke(
+                            width = 1.dp,
+                            color = if (showModesPopover || hasNonDefaultProMode) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                            } else {
+                                Color.White.copy(alpha = 0.14f)
+                            }
+                        )
+                    },
                     modifier = Modifier
                         .defaultMinSize(minHeight = 28.dp)
                         .testTag("studio_timeline_modes_button")
@@ -479,7 +484,7 @@ private fun ActiveTimelineModePill(
         },
         shape = CircleShape,
         color = accentColor.copy(alpha = 0.18f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.72f)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, accentColor.copy(alpha = 0.72f)),
         modifier = Modifier
             .defaultMinSize(minHeight = 26.dp)
             .testTag(testTag)
@@ -534,7 +539,7 @@ internal fun StudioTimelineModesPopover(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF131720),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color(0xFF2D3546)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, Color(0xFF2D3546)),
         modifier = Modifier
             .widthIn(min = 268.dp, max = 310.dp)
             .testTag("studio_timeline_modes_popover")
@@ -858,10 +863,14 @@ private fun TimelinePopoverTogglePill(
         },
         shape = RoundedCornerShape(10.dp),
         color = if (checked) accentColor.copy(alpha = 0.16f) else Color(0xFF1B202C),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (checked) accentColor.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.12f)
-        ),
+        border = if (LocalStudioBorderless.current) {
+            null
+        } else {
+            BorderStroke(
+                width = 1.dp,
+                color = if (checked) accentColor.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.12f)
+            )
+        },
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
             .testTag(testTag)
@@ -907,7 +916,7 @@ private fun TimelinePopoverActionChip(
         },
         shape = RoundedCornerShape(10.dp),
         color = Color(0xFF1B202C),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.28f)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, accentColor.copy(alpha = 0.28f)),
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)
             .testTag(testTag)

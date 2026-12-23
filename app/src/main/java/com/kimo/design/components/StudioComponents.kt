@@ -24,6 +24,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -107,7 +109,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** When true, Studio surfaces/cards/chips/buttons omit outer BorderStroke outlines for flat tonal styling. */
-val LocalStudioBorderless = compositionLocalOf { false }
+val LocalStudioBorderless = compositionLocalOf { true }
 
 /**
  * Tactile spring scale micro-interaction shared across buttons, chips, icon pills, and cards.
@@ -494,7 +496,7 @@ fun StudioIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    containerColor: Color = Color.Transparent,
     tint: Color = MaterialTheme.colorScheme.onSurface,
     iconRotation: Float = 0f,
     hapticsEnabled: Boolean = true,
@@ -508,7 +510,16 @@ fun StudioIconButton(
         animationSpec = spring(dampingRatio = 0.66f, stiffness = Spring.StiffnessHigh),
         label = "studio_icon_corner"
     )
-    val effectiveContainer = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
+    val effectiveContainer by animateColorAsState(
+        targetValue = when {
+            !enabled && containerColor == Color.Transparent -> Color.Transparent
+            !enabled -> containerColor.copy(alpha = 0.40f)
+            pressed && containerColor == Color.Transparent -> tint.copy(alpha = 0.12f)
+            else -> containerColor
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "studio_icon_bg"
+    )
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -972,7 +983,7 @@ fun StudioNotificationBanner(
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
+            border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, accent.copy(alpha = 0.5f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -1100,6 +1111,7 @@ fun StudioExpressiveSwitch(
         label = "studio_switch_thumb"
     )
 
+    val isBorderless = LocalStudioBorderless.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
@@ -1123,7 +1135,7 @@ fun StudioExpressiveSwitch(
                 color = trackColor,
                 cornerRadius = CornerRadius(radius, radius)
             )
-            if (!checked) {
+            if (!checked && !isBorderless) {
                 drawRoundRect(
                     color = outline.copy(alpha = if (enabled) 0.55f else 0.25f),
                     cornerRadius = CornerRadius(radius, radius),
@@ -1383,88 +1395,87 @@ fun StudioSlider(
             }
         }
 
-        val trackTouchHeight = if (compact) 34.dp else 44.dp
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(trackTouchHeight)
-                .semantics { stateDescription = valueText }
-                .pointerInput(valueRange, enabled) {
-                    if (!latestEnabled) return@pointerInput
-                    val horizontalPad = 14.dp.toPx()
-                    fun fractionFromX(rawX: Float): Float {
-                        val usable = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
-                        return ((rawX - horizontalPad) / usable).coerceIn(0f, 1f)
+    val latestFraction by rememberUpdatedState(fraction)
+    val trackTouchHeight = if (compact) 34.dp else 44.dp
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(trackTouchHeight)
+            .semantics { stateDescription = valueText }
+            .pointerInput(valueRange, enabled) {
+                if (!latestEnabled) return@pointerInput
+                val horizontalPad = 16.dp.toPx()
+                val thumbHitHalfWidth = 28.dp.toPx()
+                var lastThumbTapMs = 0L
+                fun dispatchX(rawX: Float) {
+                    val usable = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
+                    val f = ((rawX - horizontalPad) / usable).coerceIn(0f, 1f)
+                    val rawVal = valueRange.start + f * span
+                    val nextVal = applyBipolarZeroDetent(rawVal, valueRange)
+                    val nowZero = isBipolar && nextVal == 0f
+                    val bucket = (f * 20f).roundToInt()
+                    if (nowZero && !wasZeroLocked) {
+                        if (latestHapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        }
+                        lastHapticBucket = bucket
+                    } else if (bucket != lastHapticBucket) {
+                        lastHapticBucket = bucket
+                        if (latestHapticsEnabled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
                     }
-                    detectTapGestures(
-                        onDoubleTap = if (latestOnReset != null) {
-                            {
-                                latestOnReset?.invoke()
-                                if (latestHapticsEnabled) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    wasZeroLocked = nowZero
+                    latestOnValueChange(nextVal)
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val usable = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
+                    val thumbX = horizontalPad + usable * latestFraction
+                    if (abs(down.position.x - thumbX) > thumbHitHalfWidth) {
+                        return@awaitEachGesture
+                    }
+                    val grabOffsetX = down.position.x - thumbX
+                    val downTimeMs = down.uptimeMillis
+                    var dragged = false
+                    down.consume()
+                    isInteracting = true
+                    if (latestHapticsEnabled) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            isInteracting = false
+                            if (!dragged && latestOnReset != null) {
+                                if (downTimeMs - lastThumbTapMs in 1L..320L) {
+                                    latestOnReset?.invoke()
+                                    if (latestHapticsEnabled) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    }
+                                    lastThumbTapMs = 0L
+                                } else {
+                                    lastThumbTapMs = downTimeMs
                                 }
+                            } else {
+                                latestOnFinished?.invoke()
                             }
-                        } else null,
-                        onPress = { pos ->
-                            isInteracting = true
-                            val f = fractionFromX(pos.x)
-                            val rawVal = valueRange.start + f * span
-                            val nextVal = applyBipolarZeroDetent(rawVal, valueRange)
-                            latestOnValueChange(nextVal)
-                            if (latestHapticsEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
-                            tryAwaitRelease()
-                            isInteracting = false
-                            latestOnFinished?.invoke()
+                            break
                         }
-                    )
-                }
-                .pointerInput(valueRange, enabled) {
-                    if (!latestEnabled) return@pointerInput
-                    val horizontalPad = 14.dp.toPx()
-                    fun dispatchX(rawX: Float) {
-                        val usable = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
-                        val f = ((rawX - horizontalPad) / usable).coerceIn(0f, 1f)
-                        val rawVal = valueRange.start + f * span
-                        val nextVal = applyBipolarZeroDetent(rawVal, valueRange)
-                        val nowZero = isBipolar && nextVal == 0f
-                        val bucket = (f * 20f).roundToInt()
-                        if (nowZero && !wasZeroLocked) {
-                            if (latestHapticsEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
-                            lastHapticBucket = bucket
-                        } else if (bucket != lastHapticBucket) {
-                            lastHapticBucket = bucket
-                            if (latestHapticsEnabled) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            }
+                        if (abs(change.position.x - down.position.x) > viewConfiguration.touchSlop * 0.25f) {
+                            dragged = true
                         }
-                        wasZeroLocked = nowZero
-                        latestOnValueChange(nextVal)
-                    }
-                    detectHorizontalDragGestures(
-                        onDragStart = { startOffset ->
-                            isInteracting = true
-                            dispatchX(startOffset.x)
-                        },
-                        onDragEnd = {
-                            isInteracting = false
-                            latestOnFinished?.invoke()
-                        },
-                        onDragCancel = {
-                            isInteracting = false
-                            latestOnFinished?.invoke()
-                        },
-                        onHorizontalDrag = { change, _ ->
+                        if (dragged) {
                             change.consume()
-                            dispatchX(change.position.x)
+                            dispatchX(change.position.x - grabOffsetX)
                         }
-                    )
+                    }
+                    isInteracting = false
                 }
-                .testTag(testTag)
-        ) {
+            }
+            .testTag(testTag)
+    ) {
             val t = expandFraction.coerceIn(0f, 1f)
             val horizontalPad = 16.dp.toPx()
             val usableWidth = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
@@ -1884,7 +1895,7 @@ fun <T> StudioSegmentedCapsule(
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.26f)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.26f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -2009,10 +2020,14 @@ fun <T> StudioDropdownPill(
             },
             shape = RoundedCornerShape(14.dp),
             color = scheme.surfaceContainerHigh,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (expanded) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.45f)
-            ),
+            border = if (LocalStudioBorderless.current) {
+                null
+            } else {
+                BorderStroke(
+                    width = 1.dp,
+                    color = if (expanded) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.45f)
+                )
+            },
             modifier = Modifier
                 .defaultMinSize(minHeight = 40.dp)
                 .testTag(testTag)
@@ -2244,7 +2259,7 @@ fun <T> StudioExpressiveIconDock(
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(

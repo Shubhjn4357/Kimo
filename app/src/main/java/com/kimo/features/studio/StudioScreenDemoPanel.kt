@@ -22,7 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import com.kimo.design.components.StudioExpressiveSwitch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -114,13 +114,13 @@ internal fun StudioScreenDemoPanel(
                             )
                         }
                     }
-                    Switch(
+                    StudioExpressiveSwitch(
                         checked = spec.enabled,
+                        hapticsEnabled = hapticsEnabled,
                         onCheckedChange = { checked ->
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
                             onUpdateSpec(spec.copy(enabled = checked), true)
                         },
-                        modifier = Modifier.testTag("screen_demo_enable_switch")
+                        testTag = "screen_demo_enable_switch"
                     )
                 }
 
@@ -304,12 +304,13 @@ internal fun StudioScreenDemoPanel(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Switch(
+                    StudioExpressiveSwitch(
                         checked = spec.showDeviceBezel,
+                        hapticsEnabled = hapticsEnabled,
                         onCheckedChange = { checked ->
                             onUpdateSpec(spec.copy(enabled = true, showDeviceBezel = checked), true)
                         },
-                        modifier = Modifier.testTag("screen_demo_bezel_switch")
+                        testTag = "screen_demo_bezel_switch"
                     )
                 }
             }
@@ -453,12 +454,13 @@ internal fun StudioScreenDemoPanel(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Switch(
+                    StudioExpressiveSwitch(
                         checked = spec.cursorEnabled,
+                        hapticsEnabled = hapticsEnabled,
                         onCheckedChange = { checked ->
                             onUpdateSpec(spec.copy(enabled = true, cursorEnabled = checked), true)
                         },
-                        modifier = Modifier.testTag("screen_demo_cursor_switch")
+                        testTag = "screen_demo_cursor_switch"
                     )
                 }
 

@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -324,10 +325,13 @@ fun StudioDoodlePanel(
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = if (hasFilter) Color.White.copy(alpha = 0.22f) else Color(0xFF1F2430),
-                            border = BorderStroke(
-                                1.dp,
-                                if (hasFilter) Color.White else Color.White.copy(alpha = 0.16f)
-                            ),
+                            border = if (hasFilter) {
+                                BorderStroke(1.dp, Color.White)
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
                                 .testTag("doodle_brush_filter_button")
@@ -452,10 +456,13 @@ fun StudioDoodlePanel(
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (selected) Color(0xFF23262E) else Color(0xFF1C1F26),
-                                border = BorderStroke(
-                                    width = if (selected) 2.dp else 0.8.dp,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
-                                ),
+                                border = if (selected) {
+                                    BorderStroke(2.dp, Color.White)
+                                } else if (!LocalStudioBorderless.current) {
+                                    BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f))
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(74.dp)
@@ -549,7 +556,7 @@ fun StudioDoodlePanel(
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = Color(0xFF181C24),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                            border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)) else null,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("doodle_stamp_${stamp.name.lowercase()}")
@@ -699,10 +706,13 @@ fun StudioDoodlePanel(
                             },
                             shape = RoundedCornerShape(10.dp),
                             color = if (hasFilter) Color.White.copy(alpha = 0.22f) else Color(0xFF1F2430),
-                            border = BorderStroke(
-                                1.dp,
-                                if (hasFilter) Color.White else Color.White.copy(alpha = 0.16f)
-                            ),
+                            border = if (hasFilter) {
+                                BorderStroke(1.dp, Color.White)
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
                                 .testTag("doodle_motion_filter_button")
@@ -773,10 +783,14 @@ fun StudioDoodlePanel(
                             },
                             shape = CircleShape,
                             color = if (active) Color.White else Color(0xFF1F2430),
-                            border = BorderStroke(
-                                1.dp,
-                                if (active) Color.White else Color.White.copy(alpha = 0.14f)
-                            ),
+                            border = if (!LocalStudioBorderless.current) {
+                                BorderStroke(
+                                    1.dp,
+                                    if (active) Color.White else Color.White.copy(alpha = 0.14f)
+                                )
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 36.dp)
                                 .testTag("doodle_motion_cat_${cat?.name?.lowercase() ?: "all"}")
@@ -873,10 +887,13 @@ fun StudioDoodlePanel(
                                 },
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (selected) Color(0xFF23262E) else Color(0xFF1C1F26),
-                                border = BorderStroke(
-                                    width = if (selected) 2.dp else 0.8.dp,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.12f)
-                                ),
+                                border = if (selected) {
+                                    BorderStroke(2.dp, Color.White)
+                                } else if (!LocalStudioBorderless.current) {
+                                    BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f))
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(74.dp)

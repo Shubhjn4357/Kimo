@@ -1,6 +1,7 @@
 package com.kimo.features.studio
 
 import androidx.compose.foundation.BorderStroke
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -249,7 +250,7 @@ fun StudioDepthTypographyPanel(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)) else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
@@ -927,14 +928,13 @@ private fun DepthTemplateCard(
         onClick = onApply,
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = if (isSelected) 2.dp else 1.dp,
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            }
-        ),
+        border = if (isSelected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else if (!LocalStudioBorderless.current) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        } else {
+            null
+        },
         modifier = modifier.testTag("depth_template_card_${template.id}")
     ) {
         Column {
@@ -1064,14 +1064,18 @@ private fun DepthTextLivePreviewCard(
                 } else {
                     Color.White.copy(alpha = 0.16f)
                 },
-                border = BorderStroke(
-                    width = 0.8.dp,
-                    color = if (spec.cutoutOcclusionEnabled) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
-                    } else {
-                        Color.White.copy(alpha = 0.32f)
-                    }
-                )
+                border = if (!LocalStudioBorderless.current) {
+                    BorderStroke(
+                        width = 0.8.dp,
+                        color = if (spec.cutoutOcclusionEnabled) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                        } else {
+                            Color.White.copy(alpha = 0.32f)
+                        }
+                    )
+                } else {
+                    null
+                }
             ) {
                 Text(
                     text = badgeText,
@@ -1102,14 +1106,13 @@ private fun PlacementChoicePill(
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        border = BorderStroke(
-            width = if (selected) 1.4.dp else 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-            }
-        ),
+        border = if (selected) {
+            BorderStroke(1.4.dp, MaterialTheme.colorScheme.primary)
+        } else if (!LocalStudioBorderless.current) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        } else {
+            null
+        },
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
             .testTag(testTag)

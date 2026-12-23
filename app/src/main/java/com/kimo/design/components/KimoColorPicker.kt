@@ -348,7 +348,7 @@ fun KimoEditsColorPanel(
                 },
                 shape = RoundedCornerShape(10.dp),
                 color = pillIdleBg,
-                border = BorderStroke(1.dp, if (darkChrome) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, if (darkChrome) Color.White.copy(alpha = 0.22f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)) else null,
                 modifier = Modifier
                     .size(48.dp)
                     .semantics { contentDescription = "Add custom color" }
@@ -411,11 +411,13 @@ fun KimoEditsColorPanel(
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 color = pillIdleBg,
-                                border = BorderStroke(
-                                    width = if (noneSelected) 2.2.dp else 1.dp,
-                                    color = if (noneSelected) (if (darkChrome) Color.White else MaterialTheme.colorScheme.primary)
-                                    else labelMuted.copy(alpha = 0.35f)
-                                ),
+                                border = if (noneSelected) {
+                                    BorderStroke(2.2.dp, if (darkChrome) Color.White else MaterialTheme.colorScheme.primary)
+                                } else if (!LocalStudioBorderless.current) {
+                                    BorderStroke(1.dp, labelMuted.copy(alpha = 0.35f))
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .aspectRatio(1.12f)
@@ -571,10 +573,14 @@ fun KimoColorPaletteRow(
                 },
                 shape = tileShape,
                 color = if (darkChrome) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (darkChrome) Color.White.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.40f)
-                ),
+                border = if (!LocalStudioBorderless.current) {
+                    BorderStroke(
+                        width = 1.dp,
+                        color = if (darkChrome) Color.White.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.40f)
+                    )
+                } else {
+                    null
+                },
                 modifier = Modifier
                     .size(swatchSize)
                     .semantics { contentDescription = "Open full color picker" }

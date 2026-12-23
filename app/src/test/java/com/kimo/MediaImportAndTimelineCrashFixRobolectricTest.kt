@@ -90,34 +90,40 @@ class MediaImportAndTimelineCrashFixRobolectricTest {
             KimoTheme {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     StudioTimelineSection(
-                        project = project,
-                        playheadUs = 0L,
-                        totalDurationUs = 4_000_000L,
-                        selectedTrackId = track.id,
-                        selectedClipId = clip.id,
-                        timelineZoom = 1f,
-                        thumbnailsByAssetId = emptyMap(),
-                        hapticsEnabled = false,
-                        onZoomChange = {},
-                        onSeekToUs = {},
-                        onSelectClip = { _, _, _ -> },
-                        onClearSelection = { clearedSelection = true },
-                        onMoveClipAcrossTracks = { _, _, _, _, _ -> false },
-                        onReorderClipInTrack = { _, _, _ -> },
-                        onTrimClipStart = { _, _, _ -> },
-                        onTrimClipEnd = { _, _, _ -> },
-                        onAddKeyframeAtPlayhead = { _, _, _ -> },
-                        onRemoveKeyframesNearPlayhead = {},
-                        onToggleTrackVisibility = {},
-                        onToggleTrackMute = {},
-                        onToggleTrackLock = {},
-                        onAddInlineMediaToTrack = {},
-                        onStackMediaOnNewLayer = {},
-                        onAddTextClick = {},
-                        onOpenAudioDrawer = {},
-                        selectionActionBar = {
-                            Text("Selected Options", modifier = Modifier.testTag("timeline_selection_bar_probe"))
-                        },
+                        state = com.kimo.features.studio.StudioTimelineCoreState(
+                            project = project,
+                            playheadUs = 0L,
+                            totalDurationUs = 4_000_000L,
+                            selectedTrackId = track.id,
+                            selectedClipId = clip.id,
+                            timelineZoom = 1f,
+                            thumbnailsByAssetId = emptyMap(),
+                            hapticsEnabled = false
+                        ),
+                        clipCallbacks = com.kimo.features.studio.StudioTimelineClipCallbacks(
+                            onSelectClip = { _, _, _ -> },
+                            onClearSelection = { clearedSelection = true },
+                            onMoveClipAcrossTracks = { _, _, _, _, _ -> false },
+                            onReorderClipInTrack = { _, _, _ -> },
+                            onTrimClipStart = { _, _, _ -> },
+                            onTrimClipEnd = { _, _, _ -> },
+                            onAddKeyframeAtPlayhead = { _, _, _ -> },
+                            onRemoveKeyframesNearPlayhead = {},
+                            selectionActionBar = {
+                                Text("Selected Options", modifier = Modifier.testTag("timeline_selection_bar_probe"))
+                            }
+                        ),
+                        hostCallbacks = com.kimo.features.studio.StudioTimelineHostCallbacks(
+                            onZoomChange = {},
+                            onSeekToUs = {},
+                            onToggleTrackVisibility = {},
+                            onToggleTrackMute = {},
+                            onToggleTrackLock = {},
+                            onAddInlineMediaToTrack = {},
+                            onStackMediaOnNewLayer = {},
+                            onAddTextClick = {},
+                            onOpenAudioDrawer = {}
+                        ),
                         modifier = Modifier.heightIn(max = 320.dp)
                     )
                 }

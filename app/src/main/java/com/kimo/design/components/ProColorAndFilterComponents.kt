@@ -521,7 +521,7 @@ fun KimoToneCurveEditor(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = KimoPalette.CameraHudChip,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("color_curve_editor")
@@ -548,10 +548,14 @@ fun KimoToneCurveEditor(
                             },
                             shape = CircleShape,
                             color = if (selected) ch.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) ch.accent else Color.White.copy(alpha = 0.14f)
-                            ),
+                            border = if (LocalStudioBorderless.current) {
+                                null
+                            } else {
+                                BorderStroke(
+                                    1.dp,
+                                    if (selected) ch.accent else Color.White.copy(alpha = 0.14f)
+                                )
+                            },
                             modifier = Modifier.testTag("curve_channel_${ch.name.lowercase()}")
                         ) {
                             Text(
@@ -912,7 +916,7 @@ fun KimoDaVinciColorWheel(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = KimoPalette.CameraHudChip,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
             .width(152.dp)
             .testTag(testTag)

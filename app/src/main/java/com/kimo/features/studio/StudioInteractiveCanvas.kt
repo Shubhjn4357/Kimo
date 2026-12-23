@@ -18,6 +18,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -3395,7 +3396,7 @@ fun StudioInteractiveCanvas(
                     Surface(
                         shape = CircleShape,
                         color = KimoDesign.colors.mediaStageBackground.copy(alpha = 0.88f),
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                        border = if (!LocalStudioBorderless.current) BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)) else null,
                         shadowElevation = 0.dp,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -3444,7 +3445,7 @@ fun StudioInteractiveCanvas(
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = Color(0xEB0E1118),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)) else null,
                                 shadowElevation = 8.dp,
                                 modifier = Modifier
                                     .widthIn(min = 156.dp, max = 210.dp)
@@ -3548,10 +3549,14 @@ fun StudioInteractiveCanvas(
                         Surface(
                             shape = CircleShape,
                             color = if (showLayerHierarchyMenu) MaterialTheme.colorScheme.primary else Color(0xCC111318),
-                            border = BorderStroke(
-                                0.8.dp,
-                                if (showLayerHierarchyMenu) Color.White else Color.White.copy(alpha = 0.28f)
-                            ),
+                            border = if (!LocalStudioBorderless.current) {
+                                BorderStroke(
+                                    0.8.dp,
+                                    if (showLayerHierarchyMenu) Color.White else Color.White.copy(alpha = 0.28f)
+                                )
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable {
@@ -3912,10 +3917,14 @@ fun StudioInteractiveCanvas(
                             Surface(
                                 shape = CircleShape,
                                 color = if (wipeCompareEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
-                                border = BorderStroke(
-                                    0.8.dp,
-                                    if (wipeCompareEnabled) Color.White else Color.White.copy(alpha = 0.28f)
-                                ),
+                                border = if (!LocalStudioBorderless.current) {
+                                    BorderStroke(
+                                        0.8.dp,
+                                        if (wipeCompareEnabled) Color.White else Color.White.copy(alpha = 0.28f)
+                                    )
+                                } else {
+                                    null
+                                },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clickable {
@@ -3937,10 +3946,14 @@ fun StudioInteractiveCanvas(
                                 Surface(
                                     shape = CircleShape,
                                     color = if (colorCompareBefore) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
-                                    border = BorderStroke(
-                                        0.8.dp,
-                                        if (colorCompareBefore) Color.White else Color.White.copy(alpha = 0.28f)
-                                    ),
+                                    border = if (!LocalStudioBorderless.current) {
+                                        BorderStroke(
+                                            0.8.dp,
+                                            if (colorCompareBefore) Color.White else Color.White.copy(alpha = 0.28f)
+                                        )
+                                    } else {
+                                        null
+                                    },
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .pointerInput(onHoldCompareOriginalChanged) {
@@ -4573,7 +4586,7 @@ private fun StudioHslCanvasTouchDragOverlay(
                 Surface(
                     shape = CircleShape,
                     color = Color(0xD90E1118),
-                    border = BorderStroke(1.dp, Color(activeBand.swatchHex).copy(alpha = 0.85f))
+                    border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color(activeBand.swatchHex).copy(alpha = 0.85f)) else null
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -4603,7 +4616,7 @@ private fun StudioHslCanvasTouchDragOverlay(
                     onClick = onDismiss,
                     shape = CircleShape,
                     color = Color(0xD91E293B),
-                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.25f)),
+                    border = if (!LocalStudioBorderless.current) BorderStroke(0.8.dp, Color.White.copy(alpha = 0.25f)) else null,
                     modifier = Modifier.testTag("hsl_canvas_touch_done_btn")
                 ) {
                     Text(
@@ -4619,7 +4632,7 @@ private fun StudioHslCanvasTouchDragOverlay(
             Surface(
                 shape = CircleShape,
                 color = Color(0xD90E1118),
-                border = BorderStroke(1.dp, Color(activeBand.swatchHex).copy(alpha = 0.85f)),
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color(activeBand.swatchHex).copy(alpha = 0.85f)) else null,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 10.dp)

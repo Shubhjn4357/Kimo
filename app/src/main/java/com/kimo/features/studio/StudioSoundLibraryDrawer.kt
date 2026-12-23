@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.CircularProgressIndicator
+import com.kimo.design.components.StudioLoadingSpinner
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -313,7 +313,7 @@ fun StudioSoundLibraryDrawer(
                         .height(170.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CircularProgressIndicator(strokeWidth = 2.4.dp, modifier = Modifier.size(26.dp))
+                    StudioLoadingSpinner(size = 26.dp, strokeWidth = 2.4.dp)
                 }
             } else if (filteredItems.isEmpty()) {
                 Box(

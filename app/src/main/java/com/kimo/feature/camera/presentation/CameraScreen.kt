@@ -42,8 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import com.kimo.design.components.StudioSlider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -1217,7 +1216,9 @@ fun CameraScreen(
                                         color = KimoPalette.FocusGold,
                                         maxLines = 1
                                     )
-                                    Slider(
+                                    StudioSlider(
+                                        label = "",
+                                        valueText = "",
                                         value = lookIntensity.coerceIn(0f, 1f),
                                         onValueChange = { nextVal ->
                                             if (isLutLook) {
@@ -1234,14 +1235,13 @@ fun CameraScreen(
                                                 viewModel.setFilterIntensity(nextVal)
                                             }
                                         },
-                                        colors = SliderDefaults.colors(
-                                            thumbColor = KimoPalette.FocusGold,
-                                            activeTrackColor = KimoPalette.FocusGold,
-                                            inactiveTrackColor = Color.White.copy(alpha = 0.28f)
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(32.dp)
+                                        compact = true,
+                                        hapticsEnabled = hapticsEnabled,
+                                        activeColor = KimoPalette.FocusGold,
+                                        inactiveColor = Color.White.copy(alpha = 0.28f),
+                                        thumbIdleColor = KimoPalette.FocusGold,
+                                        testTag = "camera_quick_look_intensity_studio_slider",
+                                        modifier = Modifier.weight(1f)
                                     )
                                     Text(
                                         text = "${(lookIntensity * 100f).toInt()}%",

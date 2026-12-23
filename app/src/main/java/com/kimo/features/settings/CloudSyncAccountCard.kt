@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import com.kimo.design.components.StudioLoadingSpinner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -214,10 +214,10 @@ fun CloudSyncAccountCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (status.syncing) {
-                                CircularProgressIndicator(
+                                StudioLoadingSpinner(
+                                    size = 16.dp,
                                     strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(16.dp)
+                                    color = MaterialTheme.colorScheme.onPrimary
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
@@ -291,10 +291,10 @@ fun CloudSyncAccountCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (deleteBusy) {
-                            CircularProgressIndicator(
+                            StudioLoadingSpinner(
+                                size = 16.dp,
                                 strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
+                                color = MaterialTheme.colorScheme.error
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                         }

@@ -1071,168 +1071,178 @@ internal fun StudioMainWorkspacePane(
         @Composable
         fun TimelineBlock(timelineModifier: Modifier) {
             StudioTimelineSection(
-                project = project,
-                playheadUs = playheadUs,
-                totalDurationUs = timelineSnapshot.totalDurationUs,
-                selectedTrackId = selectedTrackId,
-                selectedClipId = selectedClipId,
-                timelineZoom = timelineZoom,
-                thumbnailsByAssetId = thumbnailsByAssetId,
-                isPlaying = isPlaying,
-                waveformsByKey = if (showTimelineWaveforms) waveformsByKey else emptyMap(),
-                coverPreviewModel = coverPreviewModel,
-                onOpenCoverOptions = {
-                    onPausePlayback()
-                    onOpenCoverOptionsSheet()
-                },
-                onOpenTransitionForClip = { trackId, clipId ->
-                    onPausePlayback()
-                    onActiveToolChange(null)
-                    onSelectClip(trackId, clipId)
-                    onOpenTransitionsDrawer(trackId, clipId)
-                },
-                hapticsEnabled = hapticsEnabled,
-                onZoomChange = onTimelineZoomChange,
-                onSeekToUs = { targetUs -> onSeekToUs(targetUs, true) },
-                onPauseForScrub = onPauseForScrub,
-                onScrubStart = onScrubStart,
-                onScrubToUs = onScrubToUs,
-                onScrubEnd = onScrubEnd,
-                onClipDragActiveChanged = onTimelineClipDragActiveChanged,
-                onSelectClip = { trackId, clipId, seekTargetUs ->
-                    onSelectClip(trackId, clipId)
-                    if (seekTargetUs != null) {
-                        onSeekToUs(seekTargetUs, true)
-                    }
-                },
-                onClearSelection = { onSelectClip(null, null) },
-                selectionActionBar = null,
-                onDuplicateSelectedClip = onDuplicateSelectedClip,
-                onReplaceSelectedClip = {
-                    val clip = selectedClip ?: return@StudioTimelineSection
-                    val trackType = selectedTrackType ?: return@StudioTimelineSection
-                    onPausePlayback()
-                    if (trackType.isAudioTrack) {
-                        onOpenSoundLibraryDrawer(clip.id)
-                    } else {
-                        onOpenMediaLibraryDrawer()
-                    }
-                },
-                onShiftClipLayerOrder = onShiftClipLayerOrder,
-                onDeleteSelectedClip = {
-                    val clip = selectedClip ?: return@StudioTimelineSection
-                    val trackType = selectedTrackType ?: return@StudioTimelineSection
-                    if (trackType.isAudioTrack) {
-                        onRequestDeleteClipConfirm()
-                    } else {
-                        selectedTrackId?.let { tid ->
-                            onActiveToolChange(null)
-                            onDeleteClipById(tid, clip.id)
+                state = StudioTimelineCoreState(
+                    project = project,
+                    playheadUs = playheadUs,
+                    totalDurationUs = timelineSnapshot.totalDurationUs,
+                    selectedTrackId = selectedTrackId,
+                    selectedClipId = selectedClipId,
+                    timelineZoom = timelineZoom,
+                    thumbnailsByAssetId = thumbnailsByAssetId,
+                    hapticsEnabled = hapticsEnabled,
+                    isPlaying = isPlaying,
+                    waveformsByKey = if (showTimelineWaveforms) waveformsByKey else emptyMap(),
+                    coverPreviewModel = coverPreviewModel,
+                    splitPulseNonce = splitPulseNonce,
+                    splitCutUs = lastSplitCutUs,
+                    snapEnabled = snapEnabled,
+                    rippleEnabled = rippleEnabled,
+                    isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                    reversingProgressByClipId = reversingProgressByClipId,
+                    trimMode = trimMode,
+                    isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                    selectedMultiClipIds = multiSelectedClipIds,
+                    compoundBreadcrumbLabels = compoundBreadcrumbLabels,
+                    beatSnapEnabled = beatSnapEnabled,
+                    simpleStudioMode = simpleStudioMode,
+                    isStoryboardMode = isStoryboardMode,
+                    externalLockedFramePrecision = isLockedFramePrecision,
+                    showInlineModesButton = false,
+                    isDepthTextSelected = activeTool == StudioToolOption.DEPTH_TEXT && project.depthTypography.enabled,
+                    selectedVisualElementId = selectedVisualElementId
+                ),
+                clipCallbacks = StudioTimelineClipCallbacks(
+                    onSelectClip = { trackId, clipId, seekTargetUs ->
+                        onSelectClip(trackId, clipId)
+                        if (seekTargetUs != null) {
+                            onSeekToUs(seekTargetUs, true)
                         }
-                    }
-                },
-                splitPulseNonce = splitPulseNonce,
-                splitCutUs = lastSplitCutUs,
-                onMoveClipAcrossTracks = { srcTrackId, clipId, dstTrackId, newStartUs, createStack ->
-                    onMoveClipAcrossTracks(srcTrackId, clipId, dstTrackId, newStartUs, createStack, playheadUs)
-                },
-                onReorderClipInTrack = onReorderClipInTrack,
-                onTrimClipStart = { trackId, clipId, deltaUs ->
-                    onPauseForScrub()
-                    onTrimClipStart(trackId, clipId, deltaUs, playheadUs)
-                },
-                onTrimClipEnd = { trackId, clipId, deltaUs ->
-                    onPauseForScrub()
-                    onTrimClipEnd(trackId, clipId, deltaUs, playheadUs)
-                },
-                onAddKeyframeAtPlayhead = { prop, value, easing ->
-                    onAddKeyframeAtPlayhead(playheadUs, prop, value, easing)
-                },
-                onRemoveKeyframesNearPlayhead = { onRemoveKeyframesNearPlayhead(playheadUs) },
-                onToggleKeyframeAtPlayhead = { onToggleKeyframeAtPlayhead(playheadUs) },
-                onToggleTrackVisibility = onToggleTrackVisibility,
-                onToggleTrackMute = onToggleTrackMute,
-                onToggleTrackLock = onToggleTrackLock,
-                onAddInlineMediaToTrack = { trackId ->
-                    onPauseForScrub()
-                    onOpenBulkUploadInline(trackId)
-                },
-                onStackMediaOnNewLayer = {
-                    onPauseForScrub()
-                    onOpenBulkUploadStack(playheadUs)
-                },
-                onAddTextClick = onOpenAddTextDialog,
-                onOpenAudioDrawer = {
-                    onPauseForScrub()
-                    onOpenAudioDrawer(AudioStudioTab.DENOISE)
-                },
-                snapEnabled = snapEnabled,
-                onToggleSnap = onToggleSnap,
-                rippleEnabled = rippleEnabled,
-                onToggleRipple = onToggleRipple,
-                isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
-                reversingProgressByClipId = reversingProgressByClipId,
-                onToggleAudioEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
-                onAddMarkerAtUs = onAddMarkerAtUs,
-                onUpdateMarker = onUpdateMarker,
-                onDeleteMarker = onDeleteMarker,
-                onUpsertVolumeEnvelopePoint = onUpsertVolumeEnvelopePoint,
-                onDeleteVolumeEnvelopePoint = onDeleteVolumeEnvelopePoint,
-                trimMode = trimMode,
-                onTrimModeChange = onTrimModeChange,
-                isCompoundMultiSelectMode = isCompoundMultiSelectMode,
-                selectedMultiClipIds = multiSelectedClipIds,
-                onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
-                onToggleMultiSelectClipId = onToggleMultiSelectClipId,
-                onCreateCompoundFromMultiSelect = onCreateCompoundFromMultiSelect,
-                onEnterCompoundClip = onEnterCompoundClip,
-                onUngroupCompoundClip = onUngroupCompoundClip,
-                compoundBreadcrumbLabels = compoundBreadcrumbLabels,
-                onJumpToCompoundBreadcrumb = onJumpToCompoundBreadcrumb,
-                onExitCompoundScope = onExitCompoundScope,
-                onUngroupActiveCompound = onUngroupActiveCompoundScope,
-                onSlipDragPreview = onSlipDragPreview,
-                onSlipDragCommit = onSlipDragCommit,
-                onSlipDragCancel = onSlipDragCancel,
-                onSlideDragPreview = onSlideDragPreview,
-                onSlideDragCommit = onSlideDragCommit,
-                onSlideDragCancel = onSlideDragCancel,
-                beatSnapEnabled = beatSnapEnabled,
-                onToggleBeatSnap = onToggleBeatSnap,
-                onToggleBeatMarkerAtPlayhead = onToggleBeatMarkerAtPlayhead,
-                onMoveBeatMarker = onMoveBeatMarker,
-                simpleStudioMode = simpleStudioMode,
-                isStoryboardMode = isStoryboardMode,
-                onToggleStoryboardMode = { isStoryboardMode = !isStoryboardMode },
-                externalLockedFramePrecision = isLockedFramePrecision,
-                onToggleExternalLockedFramePrecision = { isLockedFramePrecision = !isLockedFramePrecision },
-                showInlineModesButton = false,
-                isDepthTextSelected = activeTool == StudioToolOption.DEPTH_TEXT && project.depthTypography.enabled,
-                selectedVisualElementId = selectedVisualElementId,
-                onSelectDepthTextLayer = {
-                    onPausePlayback()
-                    val dt = project.depthTypography
-                    if (playheadUs !in dt.startUs..dt.endUs) {
-                        onSeekToUs(dt.startUs, true)
-                    }
-                    onActiveToolChange(StudioToolOption.DEPTH_TEXT)
-                },
-                onUpdateDepthTypography = onUpdateProjectDepthTypography,
-                onSelectVisualElementLayer = { el ->
-                    onPausePlayback()
-                    onSelectVisualElement?.invoke(el.id)
-                    val startUs = el.startTimeMs * 1_000L
-                    val endUs = (el.startTimeMs + el.durationMs) * 1_000L
-                    if (playheadUs !in startUs..endUs) {
-                        onSeekToUs(startUs, true)
-                    }
-                    onActiveToolChange(StudioToolOption.PROPS)
-                },
-                onOpenPropsLayerDrawer = {
-                    onPausePlayback()
-                    onActiveToolChange(StudioToolOption.PROPS)
-                },
-                onUpdateVisualElements = onUpdateProjectVisualElements,
+                    },
+                    onMoveClipAcrossTracks = { srcTrackId, clipId, dstTrackId, newStartUs, createStack ->
+                        onMoveClipAcrossTracks(srcTrackId, clipId, dstTrackId, newStartUs, createStack, playheadUs)
+                    },
+                    onReorderClipInTrack = onReorderClipInTrack,
+                    onTrimClipStart = { trackId, clipId, deltaUs ->
+                        onPauseForScrub()
+                        onTrimClipStart(trackId, clipId, deltaUs, playheadUs)
+                    },
+                    onTrimClipEnd = { trackId, clipId, deltaUs ->
+                        onPauseForScrub()
+                        onTrimClipEnd(trackId, clipId, deltaUs, playheadUs)
+                    },
+                    onAddKeyframeAtPlayhead = { prop, value, easing ->
+                        onAddKeyframeAtPlayhead(playheadUs, prop, value, easing)
+                    },
+                    onRemoveKeyframesNearPlayhead = { onRemoveKeyframesNearPlayhead(playheadUs) },
+                    onToggleKeyframeAtPlayhead = { onToggleKeyframeAtPlayhead(playheadUs) },
+                    onOpenTransitionForClip = { trackId, clipId ->
+                        onPausePlayback()
+                        onActiveToolChange(null)
+                        onSelectClip(trackId, clipId)
+                        onOpenTransitionsDrawer(trackId, clipId)
+                    },
+                    onClearSelection = { onSelectClip(null, null) },
+                    selectionActionBar = null,
+                    onDuplicateSelectedClip = onDuplicateSelectedClip,
+                    onReplaceSelectedClip = {
+                        val clip = selectedClip
+                        val trackType = selectedTrackType
+                        if (clip != null && trackType != null) {
+                            onPausePlayback()
+                            if (trackType.isAudioTrack) {
+                                onOpenSoundLibraryDrawer(clip.id)
+                            } else {
+                                onOpenMediaLibraryDrawer()
+                            }
+                        }
+                    },
+                    onShiftClipLayerOrder = onShiftClipLayerOrder,
+                    onDeleteSelectedClip = {
+                        val clip = selectedClip
+                        val trackType = selectedTrackType
+                        if (clip != null && trackType != null) {
+                            if (trackType.isAudioTrack) {
+                                onRequestDeleteClipConfirm()
+                            } else {
+                                selectedTrackId?.let { tid ->
+                                    onActiveToolChange(null)
+                                    onDeleteClipById(tid, clip.id)
+                                }
+                            }
+                        }
+                    },
+                    onSlipDragPreview = onSlipDragPreview,
+                    onSlipDragCommit = onSlipDragCommit,
+                    onSlipDragCancel = onSlipDragCancel,
+                    onSlideDragPreview = onSlideDragPreview,
+                    onSlideDragCommit = onSlideDragCommit,
+                    onSlideDragCancel = onSlideDragCancel,
+                    onUpsertVolumeEnvelopePoint = onUpsertVolumeEnvelopePoint,
+                    onDeleteVolumeEnvelopePoint = onDeleteVolumeEnvelopePoint,
+                    onToggleCompoundMultiSelectMode = onToggleCompoundMultiSelectMode,
+                    onToggleMultiSelectClipId = onToggleMultiSelectClipId,
+                    onCreateCompoundFromMultiSelect = onCreateCompoundFromMultiSelect,
+                    onEnterCompoundClip = onEnterCompoundClip,
+                    onUngroupCompoundClip = onUngroupCompoundClip,
+                    onJumpToCompoundBreadcrumb = onJumpToCompoundBreadcrumb,
+                    onExitCompoundScope = onExitCompoundScope,
+                    onUngroupActiveCompound = onUngroupActiveCompoundScope
+                ),
+                hostCallbacks = StudioTimelineHostCallbacks(
+                    onZoomChange = onTimelineZoomChange,
+                    onSeekToUs = { targetUs -> onSeekToUs(targetUs, true) },
+                    onToggleTrackVisibility = onToggleTrackVisibility,
+                    onToggleTrackMute = onToggleTrackMute,
+                    onToggleTrackLock = onToggleTrackLock,
+                    onAddInlineMediaToTrack = { trackId ->
+                        onPauseForScrub()
+                        onOpenBulkUploadInline(trackId)
+                    },
+                    onStackMediaOnNewLayer = {
+                        onPauseForScrub()
+                        onOpenBulkUploadStack(playheadUs)
+                    },
+                    onAddTextClick = onOpenAddTextDialog,
+                    onOpenAudioDrawer = {
+                        onPauseForScrub()
+                        onOpenAudioDrawer(AudioStudioTab.DENOISE)
+                    },
+                    onOpenCoverOptions = {
+                        onPausePlayback()
+                        onOpenCoverOptionsSheet()
+                    },
+                    onPauseForScrub = onPauseForScrub,
+                    onScrubStart = onScrubStart,
+                    onScrubToUs = onScrubToUs,
+                    onScrubEnd = onScrubEnd,
+                    onClipDragActiveChanged = onTimelineClipDragActiveChanged,
+                    onToggleSnap = onToggleSnap,
+                    onToggleRipple = onToggleRipple,
+                    onToggleAudioEnvelopeEditMode = onToggleAudioEnvelopeEditMode,
+                    onAddMarkerAtUs = onAddMarkerAtUs,
+                    onUpdateMarker = onUpdateMarker,
+                    onDeleteMarker = onDeleteMarker,
+                    onTrimModeChange = onTrimModeChange,
+                    onToggleBeatSnap = onToggleBeatSnap,
+                    onToggleBeatMarkerAtPlayhead = onToggleBeatMarkerAtPlayhead,
+                    onMoveBeatMarker = onMoveBeatMarker,
+                    onToggleStoryboardMode = { isStoryboardMode = !isStoryboardMode },
+                    onToggleExternalLockedFramePrecision = { isLockedFramePrecision = !isLockedFramePrecision },
+                    onSelectDepthTextLayer = {
+                        onPausePlayback()
+                        val dt = project.depthTypography
+                        if (playheadUs !in dt.startUs..dt.endUs) {
+                            onSeekToUs(dt.startUs, true)
+                        }
+                        onActiveToolChange(StudioToolOption.DEPTH_TEXT)
+                    },
+                    onUpdateDepthTypography = onUpdateProjectDepthTypography,
+                    onSelectVisualElementLayer = { el ->
+                        onPausePlayback()
+                        onSelectVisualElement?.invoke(el.id)
+                        val startUs = el.startTimeMs * 1_000L
+                        val endUs = (el.startTimeMs + el.durationMs) * 1_000L
+                        if (playheadUs !in startUs..endUs) {
+                            onSeekToUs(startUs, true)
+                        }
+                        onActiveToolChange(StudioToolOption.PROPS)
+                    },
+                    onOpenPropsLayerDrawer = {
+                        onPausePlayback()
+                        onActiveToolChange(StudioToolOption.PROPS)
+                    },
+                    onUpdateVisualElements = onUpdateProjectVisualElements
+                ),
                 modifier = timelineModifier
             )
         }

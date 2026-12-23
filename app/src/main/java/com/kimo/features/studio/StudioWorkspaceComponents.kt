@@ -11,6 +11,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -958,7 +959,7 @@ fun StudioFullscreenPreviewOverlay(
                 onClick = onExitFullscreen,
                 shape = CircleShape,
                 color = stageBg.copy(alpha = 0.72f),
-                border = BorderStroke(1.dp, stageFg.copy(alpha = 0.16f)),
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, stageFg.copy(alpha = 0.16f)) else null,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("fullscreen_exit_button")
@@ -985,7 +986,7 @@ fun StudioFullscreenPreviewOverlay(
             Surface(
                 shape = CircleShape,
                 color = stageBg.copy(alpha = 0.62f),
-                border = BorderStroke(1.dp, stageFg.copy(alpha = 0.14f))
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, stageFg.copy(alpha = 0.14f)) else null
             ) {
                 Text(
                     text = "${project.width}×${project.height} • ${project.frameRateNumerator}fps",
@@ -1009,7 +1010,7 @@ fun StudioFullscreenPreviewOverlay(
         Surface(
             color = stageBg.copy(alpha = 0.78f),
             shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, stageFg.copy(alpha = 0.16f)),
+            border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, stageFg.copy(alpha = 0.16f)) else null,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()

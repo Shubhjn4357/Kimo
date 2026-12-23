@@ -21,9 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import com.kimo.design.components.StudioSlider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -253,7 +252,9 @@ fun CameraPortraitDslrStrip(
                     color = KimoPalette.FocusGold,
                     modifier = Modifier.width(34.dp)
                 )
-                Slider(
+                StudioSlider(
+                    label = "",
+                    valueText = "",
                     value = normalizedValue,
                     onValueChange = { norm ->
                         when (selectedParam) {
@@ -277,15 +278,13 @@ fun CameraPortraitDslrStrip(
                             }
                         }
                     },
-                    colors = SliderDefaults.colors(
-                        thumbColor = KimoPalette.FocusGold,
-                        activeTrackColor = KimoPalette.FocusGold,
-                        inactiveTrackColor = Color.White.copy(alpha = 0.28f)
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp)
-                        .testTag(sliderTag)
+                    compact = true,
+                    hapticsEnabled = hapticsEnabled,
+                    activeColor = KimoPalette.FocusGold,
+                    inactiveColor = Color.White.copy(alpha = 0.28f),
+                    thumbIdleColor = KimoPalette.FocusGold,
+                    testTag = sliderTag,
+                    modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(

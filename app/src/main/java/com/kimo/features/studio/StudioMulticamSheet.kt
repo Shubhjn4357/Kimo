@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.kimo.design.components.StudioBorderlessButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -262,40 +262,32 @@ fun StudioMulticamDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
+                    StudioBorderlessButton(
+                        text = "Cut Cam A",
+                        selected = activeAngle == 0,
+                        hapticsEnabled = hapticsEnabled,
                         onClick = {
-                            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
                             activeAngle = 0
                             recordedSwitches += MulticamSwitchEvent(timeUs = playheadUs, angleIndex = 0)
                         },
-                        border = BorderStroke(
-                            if (activeAngle == 0) 1.5.dp else 1.dp,
-                            if (activeAngle == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
+                        testTag = "multicam_switch_a",
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
-                            .testTag("multicam_switch_a")
-                    ) {
-                        Text("Cut Cam A")
-                    }
-                    OutlinedButton(
+                    )
+                    StudioBorderlessButton(
+                        text = "Cut Cam B",
+                        selected = activeAngle == 1,
+                        hapticsEnabled = hapticsEnabled,
                         onClick = {
-                            KimoHaptics.performSegmentSelect(view, hapticsEnabled)
                             activeAngle = 1
                             recordedSwitches += MulticamSwitchEvent(timeUs = playheadUs, angleIndex = 1)
                         },
-                        border = BorderStroke(
-                            if (activeAngle == 1) 1.5.dp else 1.dp,
-                            if (activeAngle == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
+                        testTag = "multicam_switch_b",
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 48.dp)
-                            .testTag("multicam_switch_b")
-                    ) {
-                        Text("Cut Cam B")
-                    }
+                    )
                 }
                 if (recordedSwitches.isNotEmpty()) {
                     Text(

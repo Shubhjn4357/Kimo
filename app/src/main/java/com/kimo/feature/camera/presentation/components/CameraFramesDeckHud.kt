@@ -40,9 +40,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import com.kimo.design.components.StudioSlider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -901,54 +900,36 @@ fun CameraFramesBottomDock(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "BORDER ${(customization.borderThicknessScale * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color.White.copy(alpha = 0.80f)
-                        )
-                        Slider(
-                            value = customization.borderThicknessScale,
-                            onValueChange = onSetThickness,
-                            valueRange = 0.55f..1.65f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = FramesAccentRed,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                            ),
-                            modifier = Modifier
-                                .height(26.dp)
-                                .testTag("frames_thickness_slider")
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "CORNER ${customization.cornerRadiusDp.toInt()}dp",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = Color.White.copy(alpha = 0.80f)
-                        )
-                        Slider(
-                            value = customization.cornerRadiusDp,
-                            onValueChange = onSetCornerRadius,
-                            valueRange = 0f..36f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = FramesAccentRed,
-                                inactiveTrackColor = Color.White.copy(alpha = 0.22f)
-                            ),
-                            modifier = Modifier
-                                .height(26.dp)
-                                .testTag("frames_roundness_slider")
-                        )
-                    }
+                    StudioSlider(
+                        label = "BORDER",
+                        valueText = "${(customization.borderThicknessScale * 100).toInt()}%",
+                        value = customization.borderThicknessScale,
+                        onValueChange = onSetThickness,
+                        valueRange = 0.55f..1.65f,
+                        compact = true,
+                        activeColor = FramesAccentRed,
+                        inactiveColor = Color.White.copy(alpha = 0.22f),
+                        labelColor = Color.White.copy(alpha = 0.80f),
+                        valueTextColor = Color.White,
+                        thumbIdleColor = Color.White,
+                        testTag = "frames_thickness_slider",
+                        modifier = Modifier.weight(1f)
+                    )
+                    StudioSlider(
+                        label = "CORNER",
+                        valueText = "${customization.cornerRadiusDp.toInt()}dp",
+                        value = customization.cornerRadiusDp,
+                        onValueChange = onSetCornerRadius,
+                        valueRange = 0f..36f,
+                        compact = true,
+                        activeColor = FramesAccentRed,
+                        inactiveColor = Color.White.copy(alpha = 0.22f),
+                        labelColor = Color.White.copy(alpha = 0.80f),
+                        valueTextColor = Color.White,
+                        thumbIdleColor = Color.White,
+                        testTag = "frames_roundness_slider",
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

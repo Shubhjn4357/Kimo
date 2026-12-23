@@ -418,49 +418,65 @@ fun EditsCustomSlider(
             }
         }
 
+        val latestFraction by rememberUpdatedState(fraction)
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (compact) 28.dp else 34.dp)
+                .height(if (compact) 34.dp else 40.dp)
                 .pointerInput(enabled, valueRange) {
                     if (!enabled) return@pointerInput
+                    val padX = 9.dp.toPx()
+                    val thumbHitHalfWidth = 28.dp.toPx()
+                    var lastThumbTapMs = 0L
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        val usableW = (size.width.toFloat() - padX * 2f).coerceAtLeast(1f)
+                        val thumbX = padX + latestFraction * usableW
+                        if (abs(down.position.x - thumbX) > thumbHitHalfWidth) {
+                            return@awaitEachGesture
+                        }
+                        val grabOffsetX = down.position.x - thumbX
+                        val downTimeMs = down.uptimeMillis
+                        var dragged = false
+                        var lastBucket = (latestFraction * 20f).toInt()
+                        down.consume()
                         isDragging = true
-                        val widthPx = size.width.toFloat().coerceAtLeast(1f)
-                        val initialFrac = (down.position.x / widthPx).coerceIn(0f, 1f)
-                        latestOnValueChange.value(valueRange.start + initialFrac * span)
-                        var lastBucket = (initialFrac * 20f).toInt()
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
                                 isDragging = false
-                                latestOnValueChangeFinished.value?.invoke()
+                                if (!dragged && latestOnReset.value != null) {
+                                    if (downTimeMs - lastThumbTapMs in 1L..320L) {
+                                        KimoHaptics.performConfirm(view, hapticsEnabled)
+                                        latestOnReset.value?.invoke()
+                                        lastThumbTapMs = 0L
+                                    } else {
+                                        lastThumbTapMs = downTimeMs
+                                    }
+                                } else {
+                                    latestOnValueChangeFinished.value?.invoke()
+                                }
                                 break
                             }
-                            change.consume()
-                            val f = (change.position.x / widthPx).coerceIn(0f, 1f)
-                            val bucket = (f * 20f).toInt()
-                            if (bucket != lastBucket) {
-                                lastBucket = bucket
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            if (abs(change.position.x - down.position.x) > viewConfiguration.touchSlop * 0.25f) {
+                                dragged = true
                             }
-                            latestOnValueChange.value(valueRange.start + f * span)
+                            if (dragged) {
+                                change.consume()
+                                val f = ((change.position.x - grabOffsetX - padX) / usableW).coerceIn(0f, 1f)
+                                val bucket = (f * 20f).toInt()
+                                if (bucket != lastBucket) {
+                                    lastBucket = bucket
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                }
+                                latestOnValueChange.value(valueRange.start + f * span)
+                            }
                         }
+                        isDragging = false
                     }
-                }
-                .pointerInput(enabled) {
-                    if (!enabled) return@pointerInput
-                    detectTapGestures(
-                        onDoubleTap = {
-                            latestOnReset.value?.let { resetFn ->
-                                KimoHaptics.performConfirm(view, hapticsEnabled)
-                                resetFn()
-                            }
-                        }
-                    )
                 }
                 .let { if (testTag != null) it.testTag(testTag) else it }
         ) {

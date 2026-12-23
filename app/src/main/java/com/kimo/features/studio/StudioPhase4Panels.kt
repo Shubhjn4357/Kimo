@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.LinearProgressIndicator
+import com.kimo.design.components.StudioProgressBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -113,14 +113,12 @@ fun StudioMotionTrackingCard(
         }
 
         if (trackingProgress != null) {
-            LinearProgressIndicator(
-                progress = { trackingProgress.coerceIn(0f, 1f) },
-                color = trackAccent,
+            StudioProgressBar(
+                progress = trackingProgress.coerceIn(0f, 1f),
+                fillColor = trackAccent,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(CircleShape)
+                height = 4.dp,
+                modifier = Modifier.fillMaxWidth()
             )
         } else if (binding != null) {
             EditsCustomSlider(
@@ -334,14 +332,12 @@ fun StudioTrackingPanel(
             }
 
             if (trackingProgress != null) {
-                LinearProgressIndicator(
-                    progress = { trackingProgress.coerceIn(0f, 1f) },
-                    color = trackAccent,
+                StudioProgressBar(
+                    progress = trackingProgress.coerceIn(0f, 1f),
+                    fillColor = trackAccent,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape)
+                    height = 4.dp,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
@@ -462,14 +458,12 @@ fun StudioAutoReframeSection(
         }
 
         if (progress != null) {
-            LinearProgressIndicator(
-                progress = { progress.coerceIn(0f, 1f) },
-                color = MaterialTheme.colorScheme.primary,
+            StudioProgressBar(
+                progress = progress.coerceIn(0f, 1f),
+                fillColor = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .clip(CircleShape)
+                height = 4.dp,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }
@@ -538,14 +532,12 @@ internal fun PrivacyBlurSubPanel(
     }
 
     if (trackingProgress != null) {
-        LinearProgressIndicator(
-            progress = { trackingProgress.coerceIn(0f, 1f) },
-            color = MaterialTheme.colorScheme.primary,
+        StudioProgressBar(
+            progress = trackingProgress.coerceIn(0f, 1f),
+            fillColor = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(CircleShape)
+            height = 4.dp,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 

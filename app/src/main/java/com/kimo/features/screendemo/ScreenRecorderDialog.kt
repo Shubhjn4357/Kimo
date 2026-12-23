@@ -29,7 +29,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import com.kimo.design.components.StudioExpressiveSwitch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -229,10 +229,10 @@ fun ScreenRecorderDialog(
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
-                    Switch(
+                    StudioExpressiveSwitch(
                         checked = micEnabled,
                         onCheckedChange = { micEnabled = it },
-                        modifier = Modifier.testTag("screen_record_mic_switch")
+                        testTag = "screen_record_mic_switch"
                     )
                 }
 
@@ -264,10 +264,10 @@ fun ScreenRecorderDialog(
                             )
                         }
                     }
-                    Switch(
+                    StudioExpressiveSwitch(
                         checked = applyDemoFraming,
                         onCheckedChange = { applyDemoFraming = it },
-                        modifier = Modifier.testTag("screen_record_auto_demo_switch")
+                        testTag = "screen_record_auto_demo_switch"
                     )
                 }
             }

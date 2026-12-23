@@ -12,6 +12,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -424,47 +426,51 @@ fun KimoPrecisionRulerSlider(
             )
         }
 
+        val latestNorm by rememberUpdatedState(norm)
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp)
+                .height(38.dp)
                 .pointerInput(valueRange, bipolar) {
                     val padPx = 14.dp.toPx()
-                    detectTapGestures(
-                        onPress = { offset ->
-                            isInteracting = true
-                            latestOnBegin?.invoke()
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            latestOnChange(mapPxToValue(offset.x, size.width.toFloat(), padPx))
-                            tryAwaitRelease()
-                            isInteracting = false
+                    val thumbHitHalfWidth = 28.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val usable = (size.width.toFloat() - padPx * 2f).coerceAtLeast(1f)
+                        val thumbX = (padPx + latestNorm * usable).coerceIn(padPx, padPx + usable)
+                        if (abs(down.position.x - thumbX) > thumbHitHalfWidth) {
+                            return@awaitEachGesture
                         }
-                    )
-                }
-                .pointerInput(valueRange, bipolar) {
-                    val padPx = 14.dp.toPx()
-                    var lastTickBucket = (norm * 20f).roundToInt()
-                    detectHorizontalDragGestures(
-                        onDragStart = { start ->
-                            isInteracting = true
-                            latestOnBegin?.invoke()
-                            val next = mapPxToValue(start.x, size.width.toFloat(), padPx)
-                            lastTickBucket = (((next - valueRange.start) / span) * 20f).roundToInt()
-                            latestOnChange(next)
-                        },
-                        onDragEnd = { isInteracting = false },
-                        onDragCancel = { isInteracting = false },
-                        onHorizontalDrag = { change, _ ->
-                            change.consume()
-                            val next = mapPxToValue(change.position.x, size.width.toFloat(), padPx)
-                            val bucket = (((next - valueRange.start) / span) * 20f).roundToInt()
-                            if (bucket != lastTickBucket) {
-                                lastTickBucket = bucket
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        val grabOffsetX = down.position.x - thumbX
+                        var lastTickBucket = (latestNorm * 20f).roundToInt()
+                        var dragged = false
+                        down.consume()
+                        isInteracting = true
+                        latestOnBegin?.invoke()
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                isInteracting = false
+                                break
                             }
-                            latestOnChange(next)
+                            if (abs(change.position.x - down.position.x) > viewConfiguration.touchSlop * 0.25f) {
+                                dragged = true
+                            }
+                            if (dragged) {
+                                change.consume()
+                                val next = mapPxToValue(change.position.x - grabOffsetX, size.width.toFloat(), padPx)
+                                val bucket = (((next - valueRange.start) / span) * 20f).roundToInt()
+                                if (bucket != lastTickBucket) {
+                                    lastTickBucket = bucket
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                }
+                                latestOnChange(next)
+                            }
                         }
-                    )
+                        isInteracting = false
+                    }
                 }
         ) {
             if (size.width <= 1f || size.height <= 1f) return@Canvas
@@ -956,7 +962,7 @@ fun KimoProAdjustStrip(
                 interactionSource = interactionSource,
                 shape = RoundedCornerShape(14.dp),
                 color = PRO_TILE_FROSTED,
-                border = if (!selected && isModified) BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)) else null,
+                border = if (!LocalStudioBorderless.current && !selected && isModified) BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)) else null,
                 modifier = Modifier
                     .size(width = 58.dp, height = 74.dp)
                     .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.94f)

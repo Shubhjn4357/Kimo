@@ -2,6 +2,7 @@ package com.kimo.features.studio
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,7 +76,7 @@ fun StudioCompoundBreadcrumbBar(
     val view = LocalView.current
     Surface(
         color = Color(0xFF101D1E),
-        border = BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.48f)),
+        border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.48f)) else null,
         shape = RoundedCornerShape(10.dp),
         modifier = modifier
             .fillMaxWidth()
@@ -133,7 +134,7 @@ fun StudioCompoundBreadcrumbBar(
                     Surface(
                         shape = CircleShape,
                         color = if (isLeaf) CompoundTeal.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
-                        border = if (isLeaf) BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.7f)) else null,
+                        border = if (isLeaf && !LocalStudioBorderless.current) BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.7f)) else null,
                         modifier = Modifier
                             .clip(CircleShape)
                             .clickable(enabled = !isLeaf) {
@@ -161,7 +162,7 @@ fun StudioCompoundBreadcrumbBar(
                 },
                 shape = CircleShape,
                 color = Color(0xFF1D232A),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)) else null,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 28.dp)
                     .testTag("compound_breadcrumb_ungroup")
@@ -216,7 +217,7 @@ fun StudioTrimModeAndCompoundPills(
         Surface(
             shape = CircleShape,
             color = Color(0xFF14171E),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)) else null,
             modifier = Modifier
                 .defaultMinSize(minHeight = 28.dp)
                 .testTag("timeline_trim_mode_selector")
@@ -265,10 +266,14 @@ fun StudioTrimModeAndCompoundPills(
             },
             shape = CircleShape,
             color = if (isCompoundMultiSelectMode) CompoundTeal.copy(alpha = 0.22f) else Color(0xFF171A21),
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (isCompoundMultiSelectMode) CompoundTeal else Color.White.copy(alpha = 0.16f)
-            ),
+            border = if (!LocalStudioBorderless.current) {
+                BorderStroke(
+                    width = 1.dp,
+                    color = if (isCompoundMultiSelectMode) CompoundTeal else Color.White.copy(alpha = 0.16f)
+                )
+            } else {
+                null
+            },
             modifier = Modifier
                 .defaultMinSize(minHeight = 28.dp)
                 .testTag("timeline_multiselect_toggle")
@@ -323,7 +328,7 @@ fun StudioTrimModeAndCompoundPills(
                 },
                 shape = CircleShape,
                 color = CompoundTeal.copy(alpha = 0.22f),
-                border = BorderStroke(1.dp, CompoundTeal),
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, CompoundTeal) else null,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 28.dp)
                     .testTag("timeline_enter_compound_pill")
@@ -345,7 +350,7 @@ fun StudioTrimModeAndCompoundPills(
                 },
                 shape = CircleShape,
                 color = Color(0xFF171A21),
-                border = BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.55f)),
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.55f)) else null,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 28.dp)
                     .testTag("timeline_ungroup_compound_pill")
@@ -407,7 +412,7 @@ fun StudioSlipDualFramePreviewHud(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = Color(0xEB0B0D12),
-        border = BorderStroke(1.2.dp, SlipCyan.copy(alpha = 0.78f)),
+        border = if (!LocalStudioBorderless.current) BorderStroke(1.2.dp, SlipCyan.copy(alpha = 0.78f)) else null,
         shadowElevation = 6.dp,
         modifier = modifier.testTag("canvas_slip_dual_hud")
     ) {
@@ -429,7 +434,7 @@ fun StudioSlipDualFramePreviewHud(
                 Surface(
                     shape = CircleShape,
                     color = SlipCyan.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, SlipCyan)
+                    border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, SlipCyan) else null
                 ) {
                     Text(
                         text = String.format(
@@ -522,7 +527,7 @@ fun StudioSlideCutDeltaHud(
     Surface(
         shape = CircleShape,
         color = Color(0xEB0B0D12),
-        border = BorderStroke(1.2.dp, SlideAmber.copy(alpha = 0.82f)),
+        border = if (!LocalStudioBorderless.current) BorderStroke(1.2.dp, SlideAmber.copy(alpha = 0.82f)) else null,
         shadowElevation = 6.dp,
         modifier = modifier.testTag("canvas_slide_delta_hud")
     ) {

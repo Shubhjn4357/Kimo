@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -767,10 +768,13 @@ fun StudioVisualElementsPanel(
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerLow
                             },
-                            border = BorderStroke(
-                                width = if (isSel) 1.4.dp else 0.8.dp,
-                                color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            ),
+                            border = if (isSel) {
+                                BorderStroke(1.4.dp, MaterialTheme.colorScheme.primary)
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier.fillMaxWidth().testTag("visual_layer_row_${el.id}")
                         ) {
                             Row(
@@ -852,7 +856,7 @@ private fun VisualTemplateLibraryCard(
         onClick = onInsert,
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)) else null,
         modifier = modifier.testTag("visual_template_card_${template.id}")
     ) {
         Column {

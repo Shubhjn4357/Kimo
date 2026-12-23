@@ -20,9 +20,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
+import com.kimo.design.components.LocalStudioBorderless
+import com.kimo.design.components.StudioLoadingSpinner
+import com.kimo.design.components.StudioProgressBar
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -154,7 +155,7 @@ fun StudioStockBrollBrowser(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                    StudioLoadingSpinner(size = 28.dp, strokeWidth = 2.5.dp)
                     Text(
                         text = "Searching free Internet Archive & Commons clips…",
                         style = MaterialTheme.typography.bodySmall,
@@ -257,7 +258,7 @@ private fun StockBrollResultCard(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("stock_broll_card_${item.id}")
@@ -328,13 +329,11 @@ private fun StockBrollResultCard(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.padding(horizontal = 14.dp)
                         ) {
-                            CircularProgressIndicator(strokeWidth = 2.2.dp, modifier = Modifier.size(22.dp))
-                            LinearProgressIndicator(
-                                progress = { progress.coerceIn(0.05f, 1f) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(2.dp))
+                            StudioLoadingSpinner(size = 22.dp, strokeWidth = 2.2.dp)
+                            StudioProgressBar(
+                                progress = progress.coerceIn(0.05f, 1f),
+                                height = 4.dp,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
                     }

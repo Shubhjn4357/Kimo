@@ -24,8 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import com.kimo.design.components.LocalStudioBorderless
+import com.kimo.design.components.StudioSlider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -351,32 +352,28 @@ fun StudioFramesAndSplitPanel(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Border ${(frameNow.borderThicknessScale * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = frameNow.borderThicknessScale,
-                            onValueChange = { onUpdateFrame(frameNow.copy(borderThicknessScale = it.coerceIn(0.55f, 1.65f))) },
-                            valueRange = 0.55f..1.65f,
-                            modifier = Modifier.height(28.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Corner ${frameNow.cornerRadiusDp.roundToInt()}dp",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Slider(
-                            value = frameNow.cornerRadiusDp,
-                            onValueChange = { onUpdateFrame(frameNow.copy(cornerRadiusDp = it.coerceIn(0f, 36f))) },
-                            valueRange = 0f..36f,
-                            modifier = Modifier.height(28.dp)
-                        )
-                    }
+                    StudioSlider(
+                        label = "Border",
+                        valueText = "${(frameNow.borderThicknessScale * 100).roundToInt()}%",
+                        value = frameNow.borderThicknessScale,
+                        onValueChange = { onUpdateFrame(frameNow.copy(borderThicknessScale = it.coerceIn(0.55f, 1.65f))) },
+                        valueRange = 0.55f..1.65f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_frame_border_slider",
+                        modifier = Modifier.weight(1f)
+                    )
+                    StudioSlider(
+                        label = "Corner",
+                        valueText = "${frameNow.cornerRadiusDp.roundToInt()}dp",
+                        value = frameNow.cornerRadiusDp,
+                        onValueChange = { onUpdateFrame(frameNow.copy(cornerRadiusDp = it.coerceIn(0f, 36f))) },
+                        valueRange = 0f..36f,
+                        compact = true,
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "studio_frame_corner_slider",
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         } else {
@@ -394,7 +391,7 @@ fun StudioFramesAndSplitPanel(
                     },
                     shape = RoundedCornerShape(10.dp),
                     color = if (splitCollage == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    border = if (LocalStudioBorderless.current) null else BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                     modifier = Modifier.testTag("studio_split_off_btn")
                 ) {
                     Text(
@@ -572,10 +569,14 @@ private fun StudioFrameChip(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            0.8.dp,
-            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
-        ),
+        border = if (LocalStudioBorderless.current) {
+            null
+        } else {
+            BorderStroke(
+                0.8.dp,
+                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+            )
+        },
         modifier = Modifier.testTag(testTag)
     ) {
         Text(

@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -162,7 +163,7 @@ fun StudioVoiceoverRecordBar(
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)) else null,
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
@@ -304,11 +305,15 @@ fun StudioVoiceoverRecordBar(
                         } else {
                             Color.Transparent
                         },
-                        border = BorderStroke(
-                            1.dp,
-                            if (monitorVideoWhileRecording) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                        ),
+                        border = if (!LocalStudioBorderless.current) {
+                            BorderStroke(
+                                1.dp,
+                                if (monitorVideoWhileRecording) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            )
+                        } else {
+                            null
+                        },
                         modifier = Modifier
                             .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
                             .testTag("vo_bar_monitor_video_toggle")
@@ -592,7 +597,7 @@ fun StudioEditorTeleprompterOverlay(
             color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.92f),
             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
             shape = RoundedCornerShape(20.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+            border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)) else null,
             modifier = Modifier
                 .widthIn(max = 360.dp)
                 .fillMaxWidth(0.92f)

@@ -43,9 +43,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import com.kimo.design.components.StudioSlider
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -1511,17 +1510,17 @@ private fun ProPrecisionSliderRow(
             color = Color.White.copy(alpha = 0.82f)
         )
         Spacer(Modifier.width(8.dp))
-        Slider(
+        StudioSlider(
+            label = "",
+            valueText = "",
             value = value.coerceIn(0f, 1f),
             onValueChange = onValueChange,
-            modifier = Modifier
-                .weight(1f)
-                .testTag(testTag),
-            colors = SliderDefaults.colors(
-                thumbColor = KimoPalette.FocusGold,
-                activeTrackColor = KimoPalette.FocusGold.copy(alpha = 0.92f),
-                inactiveTrackColor = Color.White.copy(alpha = 0.24f)
-            )
+            compact = true,
+            activeColor = KimoPalette.FocusGold.copy(alpha = 0.92f),
+            inactiveColor = Color.White.copy(alpha = 0.24f),
+            thumbIdleColor = KimoPalette.FocusGold,
+            testTag = testTag,
+            modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))
         Text(
