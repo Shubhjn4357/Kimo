@@ -163,19 +163,34 @@ internal sealed class CanvasInteractiveTarget {
     data class OverlayTarget(val layer: CanvasLayerClip) : CanvasInteractiveTarget() {
         override val id: String = "canvas_target_clip_${layer.clip.id}"
         override val label: String = layer.clip.label.ifBlank {
-            when (layer.trackType) {
-                TrackType.STICKER -> "Sticker"
-                TrackType.GRAPHIC -> "Graphic"
-                TrackType.IMAGE -> "Photo"
-                else -> "Overlay"
+            if (layer.clip.doodleSpec != null) {
+                "Doodle"
+            } else {
+                when (layer.trackType) {
+                    TrackType.STICKER -> "Sticker"
+                    TrackType.GRAPHIC -> "Graphic"
+                    TrackType.IMAGE -> "Photo"
+                    else -> "Overlay"
+                }
             }
         }.take(20)
-        override val badgeText: String = when (layer.trackType) {
-            TrackType.STICKER -> "STICKER"
-            TrackType.GRAPHIC -> "GRAPHIC"
-            TrackType.IMAGE -> "PHOTO"
-            else -> "OVERLAY"
+        override val badgeText: String = if (layer.clip.doodleSpec != null) {
+            "DOODLE"
+        } else {
+            when (layer.trackType) {
+                TrackType.STICKER -> "STICKER"
+                TrackType.GRAPHIC -> "GRAPHIC"
+                TrackType.IMAGE -> "PHOTO"
+                else -> "OVERLAY"
+            }
         }
+        override val isForeground: Boolean = true
+    }
+
+    data class VisualElementTarget(val element: com.kimo.core.visualelements.VisualElement) : CanvasInteractiveTarget() {
+        override val id: String = "canvas_target_visual_${element.id}"
+        override val label: String = element.text.ifBlank { element.type.label }.take(20)
+        override val badgeText: String = element.type.label.uppercase().take(10)
         override val isForeground: Boolean = true
     }
 
@@ -436,6 +451,7 @@ fun StudioInteractiveCanvas(
     var activeGestureTargetBadge by remember { mutableStateOf<String?>(null) }
     var liveSubtitleStyle by remember { mutableStateOf(project.subtitleStyle) }
     var liveDepthSpec by remember { mutableStateOf(project.depthTypography) }
+    var liveVisualElementOverride by remember { mutableStateOf<com.kimo.core.visualelements.VisualElement?>(null) }
     var isTransformingSpecial by remember { mutableStateOf(false) }
 
     LaunchedEffect(project.subtitleStyle, isTransformingSpecial) {
@@ -486,6 +502,10 @@ fun StudioInteractiveCanvas(
     val latestOnUpdateTransform by rememberUpdatedState(onUpdateTransform)
     val latestOnUpdateDepthTypography by rememberUpdatedState(onUpdateDepthTypography)
     val latestOnUpdateSubtitleStyle by rememberUpdatedState(onUpdateSubtitleStyle)
+    val latestOnSelectVisualElement by rememberUpdatedState(onSelectVisualElement)
+    val latestOnUpdateVisualElements by rememberUpdatedState(onUpdateVisualElements)
+    val latestProjectVisualElements by rememberUpdatedState(project.visualElements)
+    val latestSelectedVisualElementId by rememberUpdatedState(selectedVisualElementId)
     val latestLiveSubtitleStyle by rememberUpdatedState(liveSubtitleStyle)
     val latestLiveDepthSpec by rememberUpdatedState(liveDepthSpec)
     val latestActiveSubtitleCue by rememberUpdatedState(activeSubtitleCue)
@@ -528,11 +548,45 @@ fun StudioInteractiveCanvas(
         return MotionCurveEvaluator.evaluateTransformAt(layer.clip, localUs)
     }
 
-    // Complete deterministic top-to-bottom interactive hierarchy:
-    // 1. Caption (Subtitle) -> 2. Text Overlays -> 3. Stickers/Graphics/Overlays -> 4. Depth Title -> 5. Background Video
+    val playheadMsForVisuals = (playheadUs / 1_000L).coerceAtLeast(0L)
+    val activeVisualElementsTopToBottom = remember(
+        project.visualElements,
+        playheadMsForVisuals,
+        liveVisualElementOverride
+    ) {
+        val baseActive = com.kimo.core.visualelements.VisualElementAnimationEngine
+            .activeElementsAt(project.visualElements, playheadMsForVisuals)
+            .filter {
+                it.type != com.kimo.core.visualelements.VisualElementType.PARTICLE &&
+                    it.type != com.kimo.core.visualelements.VisualElementType.FRAME
+            }
+        baseActive.asReversed().map { raw ->
+            val el = if (liveVisualElementOverride?.id == raw.id) liveVisualElementOverride!! else raw
+            el to com.kimo.core.visualelements.VisualElementAnimationEngine.evaluateAt(el, playheadMsForVisuals)
+        }
+    }
+    val latestVisualElementsTopToBottom by rememberUpdatedState(activeVisualElementsTopToBottom)
+
+    val activeOverlayLayersTopToBottom = remember(activeOverlayLayers) {
+        activeOverlayLayers
+            .withIndex()
+            .sortedByDescending { (idx, layer) ->
+                when (layer.trackType) {
+                    TrackType.STICKER, TrackType.GRAPHIC -> 50f + idx
+                    else -> 10f + idx
+                }
+            }
+            .map { it.value }
+    }
+
+    // Complete deterministic top-to-bottom interactive hierarchy matching rendered zIndex:
+    // 1. Caption (Subtitle, z=160) -> 2. Text (z=100+) -> 3. Doodle (z=92+) ->
+    // 4. Stickers/Graphics (z=50+) -> 5. Overlays/Photos (z=10+) ->
+    // 6. Visual Props/Cards (z=5) -> 7. Depth Title (z=2) -> 8. Background Video (z=1)
     val hitTestLayersTopToBottom = remember(
         activeTextLayers,
-        activeOverlayLayers,
+        activeDoodleLayers,
+        activeOverlayLayersTopToBottom,
         baseVideoLayer,
         playheadUs,
         isTransforming,
@@ -543,7 +597,10 @@ fun StudioInteractiveCanvas(
             activeTextLayers.asReversed().forEach { layer ->
                 add(layer to effectiveTransformFor(layer))
             }
-            activeOverlayLayers.asReversed().forEach { layer ->
+            activeDoodleLayers.asReversed().forEach { layer ->
+                add(layer to effectiveTransformFor(layer))
+            }
+            activeOverlayLayersTopToBottom.forEach { layer ->
                 add(layer to effectiveTransformFor(layer))
             }
             baseVideoLayer?.let { base ->
@@ -558,7 +615,9 @@ fun StudioInteractiveCanvas(
         subtitleTrackForCanvas,
         matchingSubtitleClip,
         activeTextLayers,
-        activeOverlayLayers,
+        activeDoodleLayers,
+        activeOverlayLayersTopToBottom,
+        activeVisualElementsTopToBottom,
         isDepthTitleActiveNow,
         baseVideoLayer
     ) {
@@ -567,7 +626,11 @@ fun StudioInteractiveCanvas(
                 add(CanvasInteractiveTarget.SubtitleTarget(subtitleTrackForCanvas?.id, matchingSubtitleClip?.id))
             }
             activeTextLayers.asReversed().forEach { add(CanvasInteractiveTarget.TextTarget(it)) }
-            activeOverlayLayers.asReversed().forEach { add(CanvasInteractiveTarget.OverlayTarget(it)) }
+            activeDoodleLayers.asReversed().forEach { add(CanvasInteractiveTarget.OverlayTarget(it)) }
+            activeOverlayLayersTopToBottom.forEach { add(CanvasInteractiveTarget.OverlayTarget(it)) }
+            activeVisualElementsTopToBottom.forEach { (el, _) ->
+                add(CanvasInteractiveTarget.VisualElementTarget(el))
+            }
             if (isDepthTitleActiveNow) {
                 add(CanvasInteractiveTarget.DepthTitleTarget)
             }
@@ -649,6 +712,13 @@ fun StudioInteractiveCanvas(
         if (latestSpecialSelection == "DEPTH_TITLE" && latestIsDepthTitleActive) {
             return CanvasInteractiveTarget.DepthTitleTarget
         }
+        val selVisId = latestSelectedVisualElementId
+        if (selVisId != null && latestSpecialSelection == null) {
+            val activeVis = latestVisualElementsTopToBottom.firstOrNull { it.first.id == selVisId }?.first
+            if (activeVis != null) {
+                return CanvasInteractiveTarget.VisualElementTarget(activeVis)
+            }
+        }
         val sel = latestSelectedLayer ?: return null
         return when (sel.trackType) {
             TrackType.SUBTITLE -> if (latestActiveSubtitleCue != null) {
@@ -667,6 +737,7 @@ fun StudioInteractiveCanvas(
                 detectTapGestures(onTap = {
                     specialCanvasSelection = null
                     showLayerHierarchyMenu = false
+                    latestOnSelectVisualElement?.invoke(null)
                     latestOnSelectClip(null, null)
                 })
             },
@@ -732,11 +803,12 @@ fun StudioInteractiveCanvas(
                                 subtitleTrackId = latestSubtitleTrack?.id,
                                 subtitleClipId = latestMatchingSubClip?.id,
                                 hasActiveDepthTitle = latestIsDepthTitleActive && latestOnUpdateDepthTypography != null,
-                                depthSpec = latestLiveDepthSpec
+                                depthSpec = latestLiveDepthSpec,
+                                visualElementsTopToBottom = latestVisualElementsTopToBottom
                             )
                             val currentSelectedTarget = resolveCurrentlySelectedTarget()
                             // Strict hierarchy: touching ANY foreground element immediately targets it.
-                            // If a foreground element (Caption / Text / Overlay / Depth) is already explicitly selected,
+                            // If a foreground element (Caption / Text / Doodle / Overlay / Prop / Depth) is already explicitly selected,
                             // keep targeting it on gestures until the user taps another layer or empty space.
                             var gestureTarget: CanvasInteractiveTarget? = when {
                                 hitTargetOnDown != null && hitTargetOnDown.isForeground -> hitTargetOnDown
@@ -754,11 +826,13 @@ fun StudioInteractiveCanvas(
                             var latestCommittedClipTransform: TransformSpec? = null
                             var workingSubtitleStyle: com.kimo.core.model.SubtitleStyleSpec? = null
                             var workingDepthSpec: com.kimo.core.model.DepthTypographySpec? = null
+                            var workingVisualElement: com.kimo.core.visualelements.VisualElement? = null
 
                             fun selectAndBeginTarget(target: CanvasInteractiveTarget) {
                                 activeGestureTargetBadge = target.badgeText
                                 when (target) {
                                     is CanvasInteractiveTarget.SubtitleTarget -> {
+                                        latestOnSelectVisualElement?.invoke(null)
                                         specialCanvasSelection = "SUBTITLE"
                                         if (target.trackId != null && target.clipId != null) {
                                             latestOnSelectClip(target.trackId, target.clipId)
@@ -767,11 +841,23 @@ fun StudioInteractiveCanvas(
                                         workingSubtitleStyle = latestLiveSubtitleStyle
                                     }
                                     is CanvasInteractiveTarget.DepthTitleTarget -> {
+                                        latestOnSelectVisualElement?.invoke(null)
                                         specialCanvasSelection = "DEPTH_TITLE"
                                         isTransformingSpecial = true
                                         workingDepthSpec = latestLiveDepthSpec
                                     }
+                                    is CanvasInteractiveTarget.VisualElementTarget -> {
+                                        specialCanvasSelection = null
+                                        latestOnSelectClip(null, null)
+                                        latestOnSelectVisualElement?.invoke(target.element.id)
+                                        isTransformingSpecial = true
+                                        val latestMatch = latestProjectVisualElements.firstOrNull { it.id == target.element.id }
+                                            ?: target.element
+                                        workingVisualElement = latestMatch
+                                        liveVisualElementOverride = latestMatch
+                                    }
                                     is CanvasInteractiveTarget.TextTarget -> {
+                                        latestOnSelectVisualElement?.invoke(null)
                                         specialCanvasSelection = null
                                         if (latestSelectedLayer?.clip?.id != target.layer.clip.id) {
                                             latestOnSelectClip(target.layer.trackId, target.layer.clip.id)
@@ -779,6 +865,7 @@ fun StudioInteractiveCanvas(
                                         workingClipTransform = beginLayerTransform(target.layer)
                                     }
                                     is CanvasInteractiveTarget.OverlayTarget -> {
+                                        latestOnSelectVisualElement?.invoke(null)
                                         specialCanvasSelection = null
                                         if (latestSelectedLayer?.clip?.id != target.layer.clip.id) {
                                             latestOnSelectClip(target.layer.trackId, target.layer.clip.id)
@@ -786,6 +873,7 @@ fun StudioInteractiveCanvas(
                                         workingClipTransform = beginLayerTransform(target.layer)
                                     }
                                     is CanvasInteractiveTarget.BaseVideoTarget -> {
+                                        latestOnSelectVisualElement?.invoke(null)
                                         specialCanvasSelection = null
                                         if (latestSelectedLayer?.clip?.id != target.layer.clip.id) {
                                             latestOnSelectClip(target.layer.trackId, target.layer.clip.id)
@@ -802,7 +890,7 @@ fun StudioInteractiveCanvas(
                                 if (pressedCount >= 2 && !hadMultiTouch) {
                                     hadMultiTouch = true
                                     // On 2-finger pinch start, prefer an already-selected foreground layer,
-                                    // or hit-test the 2-finger centroid so pinching around Caption/Text/Depth never grabs Video!
+                                    // or hit-test the 2-finger centroid so pinching around Caption/Text/Prop/Depth never grabs Video!
                                     if (!pastTouchSlop && (gestureTarget == null || !gestureTarget.isForeground)) {
                                         val centroid = event.calculateCentroid(useCurrent = false)
                                         val centroidHit = hitTestCanvasTarget(
@@ -815,7 +903,8 @@ fun StudioInteractiveCanvas(
                                             subtitleTrackId = latestSubtitleTrack?.id,
                                             subtitleClipId = latestMatchingSubClip?.id,
                                             hasActiveDepthTitle = latestIsDepthTitleActive && latestOnUpdateDepthTypography != null,
-                                            depthSpec = latestLiveDepthSpec
+                                            depthSpec = latestLiveDepthSpec,
+                                            visualElementsTopToBottom = latestVisualElementsTopToBottom
                                         )
                                         if (centroidHit != null && centroidHit.isForeground) {
                                             gestureTarget = centroidHit
@@ -883,6 +972,36 @@ fun StudioInteractiveCanvas(
                                                 snappedGuideX = if (snappedX == 0.5f) 0f else null
                                                 snappedGuideY = if (abs(rawY - 0.5f) < 0.022f) 0f else null
                                             }
+                                            is CanvasInteractiveTarget.VisualElementTarget -> {
+                                                val cur = workingVisualElement ?: target.element
+                                                val rawX = (cur.x + panChange.x / wPx).coerceIn(0.06f, 0.94f)
+                                                val rawY = (cur.y + panChange.y / hPx).coerceIn(0.06f, 0.94f)
+                                                val snappedX = if (abs(rawX - 0.5f) < 0.022f) 0.5f else rawX
+                                                val snappedY = if (abs(rawY - 0.5f) < 0.022f) 0.5f else rawY
+                                                val rawRot = normalizeAngleDegrees(cur.rotation + rotationChange)
+                                                val cardinalSnap = snapAngleToCardinal(rawRot, thresholdDeg = 3.5f)
+                                                val nextGuideX = if (snappedX == 0.5f) 0f else null
+                                                val nextGuideY = if (snappedY == 0.5f) 0f else null
+                                                if ((nextGuideX != null && nextGuideX != snappedGuideX) ||
+                                                    (nextGuideY != null && nextGuideY != snappedGuideY) ||
+                                                    (cardinalSnap.second != null && cardinalSnap.second != snappedRotationAngle)
+                                                ) {
+                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                }
+                                                val nextEl = cur.copy(
+                                                    x = snappedX,
+                                                    y = snappedY,
+                                                    scale = (cur.scale * zoomChange).coerceIn(0.35f, 2.8f),
+                                                    rotation = cardinalSnap.first
+                                                )
+                                                workingVisualElement = nextEl
+                                                liveVisualElementOverride = nextEl
+                                                snappedGuideX = nextGuideX
+                                                snappedGuideY = nextGuideY
+                                                showHorizontalGuide = nextGuideX == 0f
+                                                showVerticalGuide = nextGuideY == 0f
+                                                snappedRotationAngle = cardinalSnap.second
+                                            }
                                             is CanvasInteractiveTarget.TextTarget,
                                             is CanvasInteractiveTarget.OverlayTarget,
                                             is CanvasInteractiveTarget.BaseVideoTarget -> {
@@ -924,6 +1043,15 @@ fun StudioInteractiveCanvas(
                                     is CanvasInteractiveTarget.DepthTitleTarget -> {
                                         workingDepthSpec?.let { latestOnUpdateDepthTypography?.invoke(it) }
                                     }
+                                    is CanvasInteractiveTarget.VisualElementTarget -> {
+                                        val finalEl = workingVisualElement
+                                        if (finalEl != null && transformed) {
+                                            val nextList = latestProjectVisualElements.map {
+                                                if (it.id == finalEl.id) finalEl else it
+                                            }
+                                            latestOnUpdateVisualElements?.invoke(nextList, "Moved prop")
+                                        }
+                                    }
                                     else -> {
                                         val finalToCommit = latestCommittedClipTransform ?: latestLiveTransform
                                         if (isTransforming) {
@@ -933,6 +1061,7 @@ fun StudioInteractiveCanvas(
                                 }
                                 isTransforming = false
                                 isTransformingSpecial = false
+                                liveVisualElementOverride = null
                                 activeGestureTargetBadge = null
                                 snapshotPushed = false
                                 showHorizontalGuide = false
@@ -948,6 +1077,7 @@ fun StudioInteractiveCanvas(
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     when (hit) {
                                         is CanvasInteractiveTarget.SubtitleTarget -> {
+                                            latestOnSelectVisualElement?.invoke(null)
                                             if (latestSpecialSelection == "SUBTITLE") {
                                                 specialCanvasSelection = null
                                                 latestOnSelectClip(null, null)
@@ -959,6 +1089,7 @@ fun StudioInteractiveCanvas(
                                             }
                                         }
                                         is CanvasInteractiveTarget.DepthTitleTarget -> {
+                                            latestOnSelectVisualElement?.invoke(null)
                                             if (latestSpecialSelection == "DEPTH_TITLE") {
                                                 specialCanvasSelection = null
                                             } else {
@@ -966,7 +1097,17 @@ fun StudioInteractiveCanvas(
                                                 latestOnSelectClip(null, null)
                                             }
                                         }
+                                        is CanvasInteractiveTarget.VisualElementTarget -> {
+                                            specialCanvasSelection = null
+                                            latestOnSelectClip(null, null)
+                                            if (latestSelectedVisualElementId == hit.element.id) {
+                                                latestOnSelectVisualElement?.invoke(null)
+                                            } else {
+                                                latestOnSelectVisualElement?.invoke(hit.element.id)
+                                            }
+                                        }
                                         is CanvasInteractiveTarget.TextTarget -> {
+                                            latestOnSelectVisualElement?.invoke(null)
                                             specialCanvasSelection = null
                                             if (latestSelectedLayer?.clip?.id == hit.layer.clip.id) {
                                                 latestOnSelectClip(null, null)
@@ -975,6 +1116,7 @@ fun StudioInteractiveCanvas(
                                             }
                                         }
                                         is CanvasInteractiveTarget.OverlayTarget -> {
+                                            latestOnSelectVisualElement?.invoke(null)
                                             specialCanvasSelection = null
                                             if (latestSelectedLayer?.clip?.id == hit.layer.clip.id) {
                                                 latestOnSelectClip(null, null)
@@ -983,6 +1125,7 @@ fun StudioInteractiveCanvas(
                                             }
                                         }
                                         is CanvasInteractiveTarget.BaseVideoTarget -> {
+                                            latestOnSelectVisualElement?.invoke(null)
                                             specialCanvasSelection = null
                                             if (latestSelectedLayer?.clip?.id == hit.layer.clip.id) {
                                                 latestOnSelectClip(null, null)
@@ -992,6 +1135,7 @@ fun StudioInteractiveCanvas(
                                         }
                                     }
                                 } else {
+                                    latestOnSelectVisualElement?.invoke(null)
                                     specialCanvasSelection = null
                                     latestOnSelectClip(null, null)
                                 }
@@ -2058,9 +2202,11 @@ fun StudioInteractiveCanvas(
                     if (project.visualElements.isNotEmpty()) {
                         VisualElementsCanvasOverlay(
                             elements = project.visualElements,
-                            playheadMs = (playheadUs / 1_000L).coerceAtLeast(0L),
-                            selectedElementId = selectedVisualElementId,
-                            interactiveEditEnabled = isVisualPropsEditMode && !isFullscreen,
+                            playheadMs = playheadMsForVisuals,
+                            selectedElementId = liveVisualElementOverride?.id ?: selectedVisualElementId,
+                            interactiveEditEnabled = !isFullscreen,
+                            enableInternalGestures = false,
+                            elementOverride = liveVisualElementOverride,
                             onSelectElement = { id -> onSelectVisualElement?.invoke(id) },
                             onUpdateElement = { updated ->
                                 val nextList = project.visualElements.map { if (it.id == updated.id) updated else it }
@@ -3259,6 +3405,10 @@ fun StudioInteractiveCanvas(
                     ) {
                         val badgePrefix = activeGestureTargetBadge?.let { "$it · " }.orEmpty()
                         val readout = when {
+                            isTransformingSpecial && liveVisualElementOverride != null -> {
+                                val el = liveVisualElementOverride!!
+                                "${badgePrefix}${(el.scale * 100f).roundToInt()}% • ${el.rotation.roundToInt()}°"
+                            }
                             isTransformingSpecial && specialCanvasSelection == "SUBTITLE" -> {
                                 "${badgePrefix}${liveSubtitleStyle.fontSizeSp.roundToInt()}sp • ${liveSubtitleStyle.rotationDegrees.roundToInt()}°"
                             }
@@ -3327,24 +3477,34 @@ fun StudioInteractiveCanvas(
                                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                                     when (target) {
                                                         is CanvasInteractiveTarget.SubtitleTarget -> {
+                                                            onSelectVisualElement?.invoke(null)
                                                             specialCanvasSelection = "SUBTITLE"
                                                             if (target.trackId != null && target.clipId != null) {
                                                                 onSelectClip(target.trackId, target.clipId)
                                                             }
                                                         }
                                                         is CanvasInteractiveTarget.DepthTitleTarget -> {
+                                                            onSelectVisualElement?.invoke(null)
                                                             specialCanvasSelection = "DEPTH_TITLE"
                                                             onSelectClip(null, null)
                                                         }
+                                                        is CanvasInteractiveTarget.VisualElementTarget -> {
+                                                            specialCanvasSelection = null
+                                                            onSelectClip(null, null)
+                                                            onSelectVisualElement?.invoke(target.element.id)
+                                                        }
                                                         is CanvasInteractiveTarget.TextTarget -> {
+                                                            onSelectVisualElement?.invoke(null)
                                                             specialCanvasSelection = null
                                                             onSelectClip(target.layer.trackId, target.layer.clip.id)
                                                         }
                                                         is CanvasInteractiveTarget.OverlayTarget -> {
+                                                            onSelectVisualElement?.invoke(null)
                                                             specialCanvasSelection = null
                                                             onSelectClip(target.layer.trackId, target.layer.clip.id)
                                                         }
                                                         is CanvasInteractiveTarget.BaseVideoTarget -> {
+                                                            onSelectVisualElement?.invoke(null)
                                                             specialCanvasSelection = null
                                                             onSelectClip(target.layer.trackId, target.layer.clip.id)
                                                         }
@@ -3739,15 +3899,7 @@ fun StudioInteractiveCanvas(
                             .zIndex(195f)
                     )
                 }
-                var showSafeZoneOverlay by remember { mutableStateOf(false) }
-                if (showSafeZoneOverlay && !isTransforming) {
-                    StudioSafeZoneOverlay(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(196f)
-                    )
-                }
-                if (activeBannerSpec == null && !isTransforming) {
+                if (activeBannerSpec == null && !isTransforming && baseClipHasLook) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -3756,30 +3908,6 @@ fun StudioInteractiveCanvas(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = if (showSafeZoneOverlay) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
-                            border = BorderStroke(
-                                0.8.dp,
-                                if (showSafeZoneOverlay) Color.White else Color.White.copy(alpha = 0.28f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    showSafeZoneOverlay = !showSafeZoneOverlay
-                                }
-                                .testTag("studio_safe_zone_toggle_pill")
-                        ) {
-                            Text(
-                                text = if (showSafeZoneOverlay) "SAFE ON" else "SAFE",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (showSafeZoneOverlay) Color.Black else Color.White,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                            )
-                        }
                         if (baseClipHasLook) {
                             Surface(
                                 shape = CircleShape,
@@ -3895,11 +4023,12 @@ internal fun hitTestCanvasTarget(
     subtitleTrackId: String?,
     subtitleClipId: String?,
     hasActiveDepthTitle: Boolean,
-    depthSpec: com.kimo.core.model.DepthTypographySpec
+    depthSpec: com.kimo.core.model.DepthTypographySpec,
+    visualElementsTopToBottom: List<Pair<com.kimo.core.visualelements.VisualElement, com.kimo.core.visualelements.AnimatedVisualTransform>> = emptyList()
 ): CanvasInteractiveTarget? {
     if (canvasWidthPx <= 1f || canvasHeightPx <= 1f) return null
 
-    // 1. Topmost: Caption / Subtitle overlay
+    // 1. Topmost: Caption / Subtitle overlay (zIndex 160)
     if (hasActiveSubtitle) {
         val subCx = subtitleStyle.horizontalPosition.coerceIn(0.12f, 0.88f) * canvasWidthPx
         val subCy = subtitleStyle.verticalPosition.coerceIn(0.10f, 0.92f) * canvasHeightPx
@@ -3918,7 +4047,7 @@ internal fun hitTestCanvasTarget(
         }
     }
 
-    // 2 & 3. Text overlays (top) then Sticker/Graphic/Image overlays (middle)
+    // 2, 3 & 4. Text overlays (z=100+), Doodle layers (z=92+), Stickers/Graphics (z=50+), Overlays/Photos (z=10+)
     val foregroundClipHit = hitTestVisualLayer(
         pointPx = pointPx,
         canvasWidthPx = canvasWidthPx,
@@ -3932,7 +4061,31 @@ internal fun hitTestCanvasTarget(
         }
     }
 
-    // 4. Behind-Subject Depth Title (sits above background video, below foreground text/captions)
+    // 5. Visual Elements: B-Roll, Props, Cards & Stickers (zIndex 5)
+    for ((element, anim) in visualElementsTopToBottom) {
+        if (element.type == com.kimo.core.visualelements.VisualElementType.PARTICLE ||
+            element.type == com.kimo.core.visualelements.VisualElementType.FRAME
+        ) {
+            continue
+        }
+        val elCx = (element.x + anim.translationXNorm) * canvasWidthPx
+        val elCy = (element.y + anim.translationYNorm) * canvasHeightPx
+        val dx = pointPx.x - elCx
+        val dy = pointPx.y - elCy
+        val rad = Math.toRadians(-anim.rotationDeg.toDouble())
+        val cosR = cos(rad).toFloat()
+        val sinR = sin(rad).toFloat()
+        val localX = dx * cosR - dy * sinR
+        val localY = dx * sinR + dy * cosR
+        val scale = abs(anim.scale).coerceAtLeast(0.25f)
+        val halfW = (element.width.coerceIn(0.08f, 1.0f) * canvasWidthPx * 0.5f * scale).coerceAtLeast(36f)
+        val halfH = (element.height.coerceIn(0.04f, 1.0f) * canvasHeightPx * 0.5f * scale).coerceAtLeast(36f)
+        if (abs(localX) <= halfW && abs(localY) <= halfH) {
+            return CanvasInteractiveTarget.VisualElementTarget(element)
+        }
+    }
+
+    // 6. Behind-Subject Depth Title (zIndex 2, sits above background video, below foreground layers)
     if (hasActiveDepthTitle && depthSpec.enabled && depthSpec.headline.isNotBlank()) {
         val depthCx = depthSpec.horizontalBias.coerceIn(0.14f, 0.86f) * canvasWidthPx
         val depthCy = depthSpec.verticalBias.coerceIn(0.10f, 0.84f) * canvasHeightPx
@@ -3951,7 +4104,7 @@ internal fun hitTestCanvasTarget(
         }
     }
 
-    // 5. Bottommost: Background Video layer
+    // 7. Bottommost: Background Video layer (zIndex 1)
     val baseVideo = layersTopToBottom.firstOrNull { it.first.trackType == TrackType.VIDEO }?.first
     return baseVideo?.let { CanvasInteractiveTarget.BaseVideoTarget(it) }
 }
@@ -3969,6 +4122,38 @@ internal fun hitTestVisualLayer(
     for ((layer, transform) in layersTopToBottom) {
         if (layer.trackType == TrackType.VIDEO) {
             return layer
+        }
+        val doodleSpec = layer.clip.doodleSpec
+        if (doodleSpec != null && doodleSpec.strokes.isNotEmpty()) {
+            var minX = Float.POSITIVE_INFINITY
+            var maxX = Float.NEGATIVE_INFINITY
+            var minY = Float.POSITIVE_INFINITY
+            var maxY = Float.NEGATIVE_INFINITY
+            for (stroke in doodleSpec.strokes) {
+                for (pt in stroke.points) {
+                    if (pt.x < minX) minX = pt.x
+                    if (pt.x > maxX) maxX = pt.x
+                    if (pt.y < minY) minY = pt.y
+                    if (pt.y > maxY) maxY = pt.y
+                }
+            }
+            if (minX.isFinite() && maxX.isFinite() && minY.isFinite() && maxY.isFinite()) {
+                val boxCx = ((minX + maxX) * 0.5f + transform.translateX) * canvasWidthPx
+                val boxCy = ((minY + maxY) * 0.5f + transform.translateY) * canvasHeightPx
+                val dx = pointPx.x - boxCx
+                val dy = pointPx.y - boxCy
+                val rad = Math.toRadians(-transform.rotationDegrees.toDouble())
+                val cosR = cos(rad).toFloat()
+                val sinR = sin(rad).toFloat()
+                val localX = dx * cosR - dy * sinR
+                val localY = dx * sinR + dy * cosR
+                val halfW = ((maxX - minX) * 0.5f + 0.055f) * canvasWidthPx * abs(transform.scaleX).coerceAtLeast(0.25f)
+                val halfH = ((maxY - minY) * 0.5f + 0.055f) * canvasHeightPx * abs(transform.scaleY).coerceAtLeast(0.25f)
+                if (abs(localX) <= halfW.coerceAtLeast(40f) && abs(localY) <= halfH.coerceAtLeast(40f)) {
+                    return layer
+                }
+                continue
+            }
         }
         val (baseFracW, baseFracH) = when (layer.trackType) {
             TrackType.TEXT -> 0.80f to 0.20f

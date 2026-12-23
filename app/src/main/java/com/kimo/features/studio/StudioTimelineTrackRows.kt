@@ -1,0 +1,396 @@
+package com.kimo.features.studio
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import coil.compose.AsyncImage
+import com.kimo.core.model.EditorClip
+import com.kimo.core.model.EditorTrack
+import com.kimo.core.model.MediaAsset
+import com.kimo.core.model.TimelineTrimMode
+import com.kimo.core.model.TrackType
+import com.kimo.core.timeline.TimelineEngine
+import com.kimo.core.ui.icons.AppIcons
+import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.tokens.KimoDesign
+import com.kimo.design.tokens.KimoHaptics
+import kotlin.math.abs
+
+@Composable
+internal fun CompactTrackHeaderBadge(
+    track: EditorTrack,
+    rowHeight: Dp,
+    isExpanded: Boolean,
+    isPinned: Boolean,
+    isHighlighted: Boolean,
+    hapticsEnabled: Boolean,
+    onSelectTrack: () -> Unit,
+    onTogglePin: () -> Unit,
+    onToggleLock: () -> Unit,
+    onToggleVis: () -> Unit,
+    onToggleMute: () -> Unit
+) {
+    val view = LocalView.current
+    val rowBg = if (isHighlighted || isExpanded) Color(0xFF1A1D24) else Color(0xFF14161B)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(rowHeight)
+            .background(rowBg)
+            .clickable {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onSelectTrack()
+            }
+            .testTag("track_header_${track.id}")
+    ) {
+        if (track.type.isAudioTrack || track.type == TrackType.VIDEO) {
+            Icon(
+                imageVector = if (track.muted) AudioIcons.VolumeMute else AudioIcons.VolumeOn,
+                contentDescription = "Toggle ${track.name} mute",
+                tint = if (track.muted) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onToggleMute()
+                    }
+                    .testTag("track_mute_${track.id}")
+            )
+        } else {
+            Icon(
+                imageVector = if (track.visible) EditorIcons.Visible else EditorIcons.Hidden,
+                contentDescription = "Toggle ${track.name} visibility",
+                tint = if (!track.visible) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .size(18.dp)
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onToggleVis()
+                    }
+                    .testTag("track_vis_${track.id}")
+            )
+        }
+    }
+}
+
+@Composable
+internal fun TimelineTrackRow(
+    track: EditorTrack,
+    rowHeight: Dp,
+    isExpanded: Boolean,
+    assetMap: Map<String, MediaAsset>,
+    rowIndex: Int,
+    totalRows: Int,
+    rowStepPx: Float,
+    rowHeightsPx: List<Float>,
+    rowSpacingPx: Float,
+    canvasWidth: Dp,
+    pxPerSecDp: Dp,
+    pxPerSecPx: Float,
+    leadOffsetDp: Dp,
+    coverPreviewModel: Any?,
+    showCoverSlot: Boolean,
+    onOpenCoverOptions: () -> Unit,
+    onOpenTransitionForClip: ((trackId: String, clipId: String) -> Unit)?,
+    playheadUsProvider: () -> Long,
+    splitCutUs: Long = -1L,
+    splitRecoilDp: Dp = 0.dp,
+    selectedClipId: String?,
+    isDropHighlighted: Boolean,
+    thumbnailsByAssetId: Map<String, List<String>>,
+    waveformsByKey: Map<String, List<Float>>,
+    hapticsEnabled: Boolean,
+    snapEnabled: Boolean = true,
+    snapTargetsProvider: (excludeClipId: String) -> List<Long> = { emptyList() },
+    onMagneticSnapChanged: (Long?) -> Unit = {},
+    onSelectClip: (EditorClip) -> Unit,
+    onClearSelection: () -> Unit,
+    onEnsureSelected: (EditorClip) -> Unit,
+    onJumpToKeyframe: (EditorClip, Long) -> Unit,
+    onDragUpdate: (clip: EditorClip, previewStartUs: Long, targetRowIdx: Int) -> Unit,
+    onDragCommit: (clip: EditorClip, finalStartUs: Long, targetRowIdx: Int) -> Boolean,
+    onDragCancel: () -> Unit,
+    onReorderClip: (fromIndex: Int, toIndex: Int) -> Unit,
+    onTrimStart: (EditorClip, Long) -> Unit,
+    onTrimEnd: (EditorClip, Long) -> Unit,
+    onScrubStart: () -> Unit = {},
+    onScrubToUs: (Long) -> Unit = {},
+    onScrubEnd: (Long) -> Unit = {},
+    isAudioEnvelopeEditMode: Boolean = false,
+    reversingProgressByClipId: Map<String, Float> = emptyMap(),
+    onUpsertVolumeEnvelopePoint: ((EditorClip, String?, Long, Float, Boolean) -> Unit)? = null,
+    onDeleteVolumeEnvelopePoint: ((EditorClip, String) -> Unit)? = null,
+    trimMode: TimelineTrimMode = TimelineTrimMode.NORMAL,
+    isCompoundMultiSelectMode: Boolean = false,
+    selectedMultiClipIds: Set<String> = emptySet(),
+    onToggleMultiSelectClipId: ((String) -> Unit)? = null,
+    onDoubleTapCompoundClip: ((EditorClip) -> Unit)? = null,
+    onSlipDragPreview: ((EditorClip, Long) -> Unit)? = null,
+    onSlipDragCommit: ((EditorClip, Long) -> Unit)? = null,
+    onSlipDragCancel: (() -> Unit)? = null,
+    onSlideDragPreview: ((EditorClip, Long) -> Unit)? = null,
+    onSlideDragCommit: ((EditorClip, Long) -> Unit)? = null,
+    onSlideDragCancel: (() -> Unit)? = null,
+    onAddInlineClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val view = LocalView.current
+    val laneAccent = trackAccentColor(track.type)
+
+    val rowEndUs = track.clips.maxOfOrNull { it.timelineStartUs + TimelineEngine.clipDurationUs(it) } ?: 0L
+    val inlineAddOffsetDp = leadOffsetDp + pxPerSecDp * (rowEndUs / 1_000_000f) + 6.dp
+
+    Box(
+        modifier = modifier
+            .width(canvasWidth)
+            .height(rowHeight)
+            .background(
+                when {
+                    isDropHighlighted -> KimoDesign.colors.info.copy(alpha = 0.16f)
+                    isExpanded -> Color(0xFF171A21)
+                    else -> Color(0xFF13151B)
+                }
+            )
+            .pointerInput(track.id) {
+                detectTapGestures(onTap = { onClearSelection() })
+            }
+            .padding(vertical = 2.dp)
+    ) {
+        if (showCoverSlot) {
+            val coverWidthDp = 46.dp
+            val coverOffsetDp = (leadOffsetDp - coverWidthDp - 6.dp).coerceAtLeast(4.dp)
+            Surface(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onOpenCoverOptions()
+                },
+                shape = RoundedCornerShape(8.dp),
+                color = Color(0xFF1B1F2A),
+                border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.24f)),
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = coverOffsetDp)
+                    .width(coverWidthDp)
+                    .height((rowHeight - 6.dp).coerceAtLeast(36.dp))
+                    .testTag("timeline_cover_card")
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (coverPreviewModel != null) {
+                        AsyncImage(
+                            model = coverPreviewModel,
+                            contentDescription = "Edit video cover",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF202532)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = MediaIcons.Image,
+                                contentDescription = "Edit video cover",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.62f))
+                            .padding(vertical = 1.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Cover",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+
+        track.clips.forEachIndexed { index, clip ->
+            key(clip.id) {
+                val isSelected = clip.id == selectedClipId
+                val clipDurUs = TimelineEngine.clipDurationUs(clip)
+                val clipEndUs = clip.timelineStartUs + clipDurUs
+                val splitNudgeDp = when {
+                    splitRecoilDp.value <= 0.05f || splitCutUs < 0L -> 0.dp
+                    abs(clipEndUs - splitCutUs) <= 120_000L -> -splitRecoilDp
+                    abs(clip.timelineStartUs - splitCutUs) <= 120_000L -> splitRecoilDp
+                    else -> 0.dp
+                }
+                val startDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f) + splitNudgeDp
+                val widthDp = (pxPerSecDp * (clipDurUs / 1_000_000f)).coerceAtLeast(66.dp)
+                val thumbs = thumbnailsByAssetId[clip.assetId].orEmpty()
+
+                TimelineDraggableClipItem(
+                    clip = clip,
+                    trackType = track.type,
+                    clipHeight = (rowHeight - 6.dp).coerceAtLeast(40.dp),
+                    isTrackExpanded = isExpanded,
+                    asset = assetMap[clip.assetId],
+                    trackLocked = track.locked,
+                    rowIndex = rowIndex,
+                    totalRows = totalRows,
+                    rowStepPx = rowStepPx,
+                    rowHeightsPx = rowHeightsPx,
+                    rowSpacingPx = rowSpacingPx,
+                    clipIndex = index,
+                    clipCount = track.clips.size,
+                    offsetX = startDp,
+                    widthDp = widthDp,
+                    pxPerSecPx = pxPerSecPx,
+                    playheadUsProvider = playheadUsProvider,
+                    laneAccent = laneAccent,
+                    thumbnailPaths = thumbs,
+                    waveformPeaks = waveformsByKey[clip.waveformCacheKey]
+                        ?: waveformsByKey["wf_${clip.assetId}"]
+                        ?: emptyList(),
+                    isSelected = isSelected,
+                    hapticsEnabled = hapticsEnabled,
+                    snapEnabled = snapEnabled,
+                    snapTargetsProvider = { snapTargetsProvider(clip.id) },
+                    onMagneticSnapChanged = onMagneticSnapChanged,
+                    onClick = { onSelectClip(clip) },
+                    onEnsureSelected = { onEnsureSelected(clip) },
+                    onJumpToKeyframe = { kfOffsetUs -> onJumpToKeyframe(clip, kfOffsetUs) },
+                    onDragUpdate = { previewStartUs, targetRowIdx ->
+                        onDragUpdate(clip, previewStartUs, targetRowIdx)
+                    },
+                    onDragCommit = { finalStartUs, targetRowIdx ->
+                        onDragCommit(clip, finalStartUs, targetRowIdx)
+                    },
+                    onDragCancel = onDragCancel,
+                    onReorderClip = { targetIdx -> onReorderClip(index, targetIdx) },
+                    onTrimStart = { deltaUs -> onTrimStart(clip, deltaUs) },
+                    onTrimEnd = { deltaUs -> onTrimEnd(clip, deltaUs) },
+                    onScrubStart = onScrubStart,
+                    onScrubToUs = onScrubToUs,
+                    onScrubEnd = onScrubEnd,
+                    isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
+                    reverseProgress = reversingProgressByClipId[clip.id],
+                    onUpsertVolumeEnvelopePoint = { pointId, timeOffsetUs, gainLinear, recordUndo ->
+                        onUpsertVolumeEnvelopePoint?.invoke(clip, pointId, timeOffsetUs, gainLinear, recordUndo)
+                    },
+                    onDeleteVolumeEnvelopePoint = { pointId ->
+                        onDeleteVolumeEnvelopePoint?.invoke(clip, pointId)
+                    },
+                    trimMode = trimMode,
+                    isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                    isMultiSelected = clip.id in selectedMultiClipIds,
+                    onToggleMultiSelect = { onToggleMultiSelectClipId?.invoke(clip.id) },
+                    onDoubleTapCompound = { onDoubleTapCompoundClip?.invoke(clip) },
+                    onSlipDragPreview = { deltaUs -> onSlipDragPreview?.invoke(clip, deltaUs) },
+                    onSlipDragCommit = { deltaUs -> onSlipDragCommit?.invoke(clip, deltaUs) },
+                    onSlipDragCancel = { onSlipDragCancel?.invoke() },
+                    onSlideDragPreview = { deltaUs -> onSlideDragPreview?.invoke(clip, deltaUs) },
+                    onSlideDragCommit = { deltaUs -> onSlideDragCommit?.invoke(clip, deltaUs) },
+                    onSlideDragCancel = { onSlideDragCancel?.invoke() }
+                )
+            }
+        }
+
+        if (track.type == TrackType.VIDEO && !track.locked && onOpenTransitionForClip != null && track.clips.size > 1) {
+            track.clips.forEachIndexed { index, clip ->
+                if (index > 0) {
+                    val junctionDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f)
+                    val hasTransition = clip.inTransition.type != "none"
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .offset(x = (junctionDp - 14.dp).coerceAtLeast(0.dp))
+                            .width(28.dp)
+                            .height(44.dp)
+                            .zIndex(14f)
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onOpenTransitionForClip(track.id, clip.id)
+                            }
+                            .testTag("timeline_transition_pill_${clip.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(7.dp),
+                            color = if (hasTransition) MaterialTheme.colorScheme.primary else Color.White,
+                            modifier = Modifier.size(22.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (hasTransition) AppIcons.Sparkle else AppIcons.Swap,
+                                    contentDescription = "Edit transition before ${clip.label}",
+                                    tint = if (hasTransition) MaterialTheme.colorScheme.onPrimary else Color(0xFF101318),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!track.locked && track.type == TrackType.VIDEO) {
+            Surface(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onAddInlineClick()
+                },
+                shape = RoundedCornerShape(9.dp),
+                color = Color.White,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = inlineAddOffsetDp)
+                    .size(34.dp)
+                    .testTag("timeline_add_inline_${track.id}")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = AppIcons.Add,
+                        contentDescription = "Add inline to ${track.name}",
+                        tint = Color(0xFF101318),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}

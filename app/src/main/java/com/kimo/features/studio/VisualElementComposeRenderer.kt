@@ -77,10 +77,17 @@ fun VisualElementsCanvasOverlay(
     interactiveEditEnabled: Boolean,
     onSelectElement: (String?) -> Unit = {},
     onUpdateElement: (VisualElement) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    enableInternalGestures: Boolean = true,
+    elementOverride: VisualElement? = null
 ) {
-    val active = remember(elements, playheadMs) {
-        VisualElementAnimationEngine.activeElementsAt(elements, playheadMs)
+    val active = remember(elements, playheadMs, elementOverride) {
+        val baseActive = VisualElementAnimationEngine.activeElementsAt(elements, playheadMs)
+        if (elementOverride == null) {
+            baseActive
+        } else {
+            baseActive.map { if (it.id == elementOverride.id) elementOverride else it }
+        }
     }
     if (active.isEmpty()) return
 
@@ -139,7 +146,7 @@ fun VisualElementsCanvasOverlay(
                         }
                     )
                     .then(
-                        if (interactiveEditEnabled && !isFullFrame) {
+                        if (interactiveEditEnabled && enableInternalGestures && !isFullFrame) {
                             Modifier
                                 .pointerInput(element.id) {
                                     detectTapGestures { latestOnSelect(latestEl.id) }
