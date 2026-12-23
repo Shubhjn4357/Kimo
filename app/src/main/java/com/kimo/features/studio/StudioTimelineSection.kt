@@ -525,7 +525,10 @@ fun StudioTimelineSection(
     val latestIsHoldPrecisionExpanded by rememberUpdatedState(isHoldPrecisionExpanded)
 
     var activeDrag by remember { mutableStateOf<ActiveClipDragState?>(null) }
+    var activeMagneticSnapUs by remember { mutableStateOf<Long?>(null) }
     var pinnedTrackIds by remember(project.id) { mutableStateOf<Set<String>>(emptySet()) }
+    val latestProject by rememberUpdatedState(project)
+    val latestSnapEnabled by rememberUpdatedState(snapEnabled)
     var isRulerZooming by remember { mutableStateOf(false) }
     var gestureOwner by remember { mutableStateOf(TimelineGestureOwner.NONE) }
     var isPlayheadScrubbing by remember { mutableStateOf(false) }
@@ -662,6 +665,7 @@ fun StudioTimelineSection(
     LaunchedEffect(timelineScrollState, frameRate) {
         var wasUserScrolling = false
         var lastSteppedFrameUs = Long.MIN_VALUE
+        var lastFilmstripMagnetUs = Long.MIN_VALUE
         snapshotFlow { timelineScrollState.value to timelineScrollState.isScrollInProgress }
             .collect { (scrollPx, inProgress) ->
                 val isProgrammaticNow = programmaticScrollDepth > 0
@@ -670,6 +674,7 @@ fun StudioTimelineSection(
                         wasUserScrolling = true
                         isFilmstripScrolling = true
                         lastSteppedFrameUs = Long.MIN_VALUE
+                        lastFilmstripMagnetUs = Long.MIN_VALUE
                         latestOnScrubStart()
                     }
                     val rawTargetUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
@@ -682,12 +687,32 @@ fun StudioTimelineSection(
                             latestOnScrubToUs(snappedUs)
                         }
                     } else {
+                        if (latestSnapEnabled) {
+                            val targets = collectTimelineSnapTargetsUs(
+                                project = latestProject,
+                                playheadUs = rawTargetUs,
+                                includePlayhead = false
+                            )
+                            val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density, magnetDp = 8f)
+                            val snap = snapEdgeMagneticallyUs(rawTargetUs, targets, thr)
+                            if (snap.didSnap && snap.snapLineUs != lastFilmstripMagnetUs) {
+                                lastFilmstripMagnetUs = snap.snapLineUs ?: Long.MIN_VALUE
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                coroutineScope.launch {
+                                    snapFlashAlpha.snapTo(1f)
+                                    snapFlashAlpha.animateTo(0f, animationSpec = tween(durationMillis = 200))
+                                }
+                            } else if (!snap.didSnap) {
+                                lastFilmstripMagnetUs = Long.MIN_VALUE
+                            }
+                        }
                         lastFilmstripEmittedUs = rawTargetUs
                         latestOnScrubToUs(rawTargetUs)
                     }
                 } else if (!inProgress && wasUserScrolling) {
                     wasUserScrolling = false
                     lastSteppedFrameUs = Long.MIN_VALUE
+                    lastFilmstripMagnetUs = Long.MIN_VALUE
                     if (!isProgrammaticNow && !isPlayheadScrubbing && !latestIsHoldPrecisionExpanded && activeDrag == null) {
                         val rawFinalUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
                         val finalUs = if (latestIsLockedFramePrecision) {
@@ -1128,6 +1153,16 @@ fun StudioTimelineSection(
                                     // Non-destructive Props & B-Roll layer rows (draggable & trimmable above video)
                                     visualElementLanes.forEachIndexed { laneIdx, laneItems ->
                                         key("props_lane_$laneIdx") {
+                                            val laneSnapTargetsProvider = remember(latestProject, latestPlayheadUsProvider) {
+                                                { excludeElementId: String ->
+                                                    collectTimelineSnapTargetsUs(
+                                                        project = latestProject,
+                                                        playheadUs = latestPlayheadUsProvider(),
+                                                        includePlayhead = true,
+                                                        excludeVisualElementId = excludeElementId
+                                                    )
+                                                }
+                                            }
                                             VisualElementTimelineLayerRow(
                                                 laneElements = laneItems,
                                                 allElements = project.visualElements,
@@ -1138,6 +1173,9 @@ fun StudioTimelineSection(
                                                 pxPerSecDp = pxPerSecDp,
                                                 pxPerSecPx = pxPerSecPx,
                                                 hapticsEnabled = hapticsEnabled,
+                                                snapEnabled = snapEnabled,
+                                                snapTargetsProvider = laneSnapTargetsProvider,
+                                                onMagneticSnapChanged = { activeMagneticSnapUs = it },
                                                 onSelectElement = { el ->
                                                     onSelectVisualElementLayer?.invoke(el)
                                                 },
@@ -1151,6 +1189,14 @@ fun StudioTimelineSection(
                                     // Non-destructive Depth Text layer row (draggable & trimmable above video)
                                     if (showDepthTextLayer) {
                                         key("depth_text_layer") {
+                                            val depthSnapTargets = remember(project, playheadUs) {
+                                                collectTimelineSnapTargetsUs(
+                                                    project = project,
+                                                    playheadUs = playheadUs,
+                                                    includePlayhead = true,
+                                                    excludeDepthText = true
+                                                )
+                                            }
                                             DepthTextTimelineLayerRow(
                                                 depthTypography = project.depthTypography,
                                                 totalDurationUs = totalDurationUs,
@@ -1160,6 +1206,9 @@ fun StudioTimelineSection(
                                                 pxPerSecPx = pxPerSecPx,
                                                 isSelected = isDepthTextSelected,
                                                 hapticsEnabled = hapticsEnabled,
+                                                snapEnabled = snapEnabled,
+                                                snapTargetsUs = depthSnapTargets,
+                                                onMagneticSnapChanged = { activeMagneticSnapUs = it },
                                                 onSelect = { onSelectDepthTextLayer?.invoke() },
                                                 onUpdateDepthTypography = { nextSpec ->
                                                     onUpdateDepthTypography?.invoke(nextSpec)
@@ -1203,6 +1252,16 @@ fun StudioTimelineSection(
                                                 thumbnailsByAssetId = thumbnailsByAssetId,
                                                 waveformsByKey = waveformsByKey,
                                                 hapticsEnabled = hapticsEnabled,
+                                                snapEnabled = snapEnabled,
+                                                snapTargetsProvider = { excludeClipId ->
+                                                    collectTimelineSnapTargetsUs(
+                                                        project = latestProject,
+                                                        playheadUs = latestPlayheadUsProvider(),
+                                                        includePlayhead = true,
+                                                        excludeClipId = excludeClipId
+                                                    )
+                                                },
+                                                onMagneticSnapChanged = { activeMagneticSnapUs = it },
                                                 onSelectClip = { clip ->
                                                     if (clip.id == selectedClipId) {
                                                         onClearSelection()
@@ -1388,6 +1447,20 @@ fun StudioTimelineSection(
                                             }
                                         }
                                     }
+                                }
+                                // Full-height glowing magnetic snap guide line across all timeline lanes
+                                activeMagneticSnapUs?.let { snapUs ->
+                                    val snapLeftDp = leadOffsetDp + (pxPerSecDp * (snapUs / 1_000_000f))
+                                    val snapLeftPx = with(density) { snapLeftDp.roundToPx() }
+                                    Box(
+                                        modifier = Modifier
+                                            .offset { IntOffset(snapLeftPx - 1, 0) }
+                                            .width(2.dp)
+                                            .height(fullViewportTrackHeightDp)
+                                            .background(Color(0xFFFACC15))
+                                            .zIndex(85f)
+                                            .testTag("timeline_magnetic_snap_guide")
+                                    )
                                 }
                             }
                         }
@@ -1898,27 +1971,19 @@ fun StudioTimelineSection(
                                                             val deltaUs = ((dx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
                                                             val rawUs = (scrubbingPlayheadUs + deltaUs).coerceIn(0L, currentMaxUs)
 
-                                                            // Magnetic snap to clip start/end edges within 110ms
-                                                            val snapThresholdUs = 110_000L
-                                                            var bestSnapUs: Long? = null
-                                                            var bestDist = snapThresholdUs + 1L
-                                                            latestDynamicTracks.forEach { t ->
-                                                                t.clips.forEach { c ->
-                                                                    val sDist = abs(rawUs - c.timelineStartUs)
-                                                                    if (sDist < bestDist) {
-                                                                        bestDist = sDist
-                                                                        bestSnapUs = c.timelineStartUs
-                                                                    }
-                                                                    val clipEndUs = c.timelineStartUs +
-                                                                        ((c.sourceEndUs - c.sourceStartUs).coerceAtLeast(0L) / c.speed.coerceAtLeast(0.1f)).toLong()
-                                                                    val eDist = abs(rawUs - clipEndUs)
-                                                                    if (eDist < bestDist) {
-                                                                        bestDist = eDist
-                                                                        bestSnapUs = clipEndUs
-                                                                    }
-                                                                }
+                                                            // Zoom-aware magnetic snap to playhead, 0s, clip edges, Depth Text, Props, and markers
+                                                            val snapTargets = collectTimelineSnapTargetsUs(
+                                                                project = latestProject,
+                                                                playheadUs = rawUs,
+                                                                includePlayhead = false
+                                                            )
+                                                            val snapThresholdUs = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                                            val snapResult = if (latestSnapEnabled) {
+                                                                snapEdgeMagneticallyUs(rawUs, snapTargets, snapThresholdUs)
+                                                            } else {
+                                                                MagneticSnapResult(rawUs, null, false)
                                                             }
-                                                            val snappedUs = bestSnapUs
+                                                            val snappedUs = if (snapResult.didSnap) snapResult.snappedUs else null
                                                             val resolvedUs = (snappedUs ?: rawUs).coerceIn(0L, currentMaxUs)
                                                             if (snappedUs != null && snappedUs != lastSnappedBoundaryUs) {
                                                                 lastSnappedBoundaryUs = snappedUs
@@ -2284,6 +2349,9 @@ private fun TimelineTrackRow(
     thumbnailsByAssetId: Map<String, List<String>>,
     waveformsByKey: Map<String, List<Float>>,
     hapticsEnabled: Boolean,
+    snapEnabled: Boolean = true,
+    snapTargetsProvider: (excludeClipId: String) -> List<Long> = { emptyList() },
+    onMagneticSnapChanged: (Long?) -> Unit = {},
     onSelectClip: (EditorClip) -> Unit,
     onClearSelection: () -> Unit,
     onEnsureSelected: (EditorClip) -> Unit,
@@ -2441,6 +2509,9 @@ private fun TimelineTrackRow(
                             ?: emptyList(),
                         isSelected = isSelected,
                         hapticsEnabled = hapticsEnabled,
+                        snapEnabled = snapEnabled,
+                        snapTargetsProvider = { snapTargetsProvider(clip.id) },
+                        onMagneticSnapChanged = onMagneticSnapChanged,
                         onClick = { onSelectClip(clip) },
                         onEnsureSelected = { onEnsureSelected(clip) },
                         onJumpToKeyframe = { kfOffsetUs -> onJumpToKeyframe(clip, kfOffsetUs) },
@@ -2571,6 +2642,9 @@ private fun TimelineDraggableClipItem(
     waveformPeaks: List<Float>,
     isSelected: Boolean,
     hapticsEnabled: Boolean,
+    snapEnabled: Boolean = true,
+    snapTargetsProvider: () -> List<Long> = { emptyList() },
+    onMagneticSnapChanged: (Long?) -> Unit = {},
     onClick: () -> Unit,
     onEnsureSelected: () -> Unit,
     onJumpToKeyframe: (Long) -> Unit,
@@ -2629,6 +2703,9 @@ private fun TimelineDraggableClipItem(
     val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
     val latestOnTrimStart by rememberUpdatedState(onTrimStart)
     val latestOnTrimEnd by rememberUpdatedState(onTrimEnd)
+    val latestSnapEnabled by rememberUpdatedState(snapEnabled)
+    val latestSnapTargetsProvider by rememberUpdatedState(snapTargetsProvider)
+    val latestOnSnapChanged by rememberUpdatedState(onMagneticSnapChanged)
 
     var isDragging by remember(clip.id) { mutableStateOf(false) }
     var dragDeltaX by remember(clip.id) { mutableFloatStateOf(0f) }
@@ -2761,7 +2838,8 @@ private fun TimelineDraggableClipItem(
             }
             // Keyed ONLY on clip.id so calling onEnsureSelected() on drag start NEVER cancels this coroutine mid-drag!
             .pointerInput(clip.id) {
-                detectDragGesturesAfterLongPress(
+                    var lastSnappedLineUs: Long? = null
+                    detectDragGesturesAfterLongPress(
                     onDragStart = {
                         val envelopeInteractive = latestIsEnvelopeMode &&
                             latestIsSelected &&
@@ -2774,6 +2852,7 @@ private fun TimelineDraggableClipItem(
                         dragStartAnchorUs = latestClipStartUs
                         dragDeltaX = 0f
                         dragDeltaY = 0f
+                        lastSnappedLineUs = null
                         lastNotifiedTargetRow = latestRowIndex
                         latestOnEnsureSelected()
                         latestOnDragUpdate(dragStartAnchorUs, latestRowIndex)
@@ -2781,7 +2860,12 @@ private fun TimelineDraggableClipItem(
                     onDragEnd = {
                         if (!isDragging) return@detectDragGesturesAfterLongPress
                         val deltaUs = ((dragDeltaX / latestPxPerSec) * 1_000_000f).toLong()
-                        val targetStartUs = (dragStartAnchorUs + deltaUs).coerceAtLeast(0L)
+                        val rawStartUs = (dragStartAnchorUs + deltaUs).coerceAtLeast(0L)
+                        val durUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(1L)
+                        val finalStartUs = if (latestSnapEnabled) {
+                            val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                            snapSpanMoveMagneticallyUs(rawStartUs, durUs, latestSnapTargetsProvider(), thr).snappedUs
+                        } else rawStartUs
                         val targetRow = computeDragTargetRow(
                             sourceRowIndex = latestRowIndex,
                             dragDeltaY = dragDeltaY,
@@ -2792,13 +2876,17 @@ private fun TimelineDraggableClipItem(
                         isDragging = false
                         dragDeltaX = 0f
                         dragDeltaY = 0f
-                        latestOnDragCommit(targetStartUs, targetRow)
+                        lastSnappedLineUs = null
+                        latestOnSnapChanged(null)
+                        latestOnDragCommit(finalStartUs, targetRow)
                     },
                     onDragCancel = {
                         if (!isDragging) return@detectDragGesturesAfterLongPress
                         isDragging = false
                         dragDeltaX = 0f
                         dragDeltaY = 0f
+                        lastSnappedLineUs = null
+                        latestOnSnapChanged(null)
                         latestOnDragCancel()
                     },
                     onDrag = { change, dragAmount ->
@@ -2807,7 +2895,24 @@ private fun TimelineDraggableClipItem(
                         dragDeltaX += dragAmount.x
                         dragDeltaY += dragAmount.y
                         val deltaUs = ((dragDeltaX / latestPxPerSec) * 1_000_000f).toLong()
-                        val previewStartUs = (dragStartAnchorUs + deltaUs).coerceAtLeast(0L)
+                        val rawStartUs = (dragStartAnchorUs + deltaUs).coerceAtLeast(0L)
+                        val durUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(1L)
+                        val previewStartUs = if (latestSnapEnabled) {
+                            val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                            val snap = snapSpanMoveMagneticallyUs(rawStartUs, durUs, latestSnapTargetsProvider(), thr)
+                            if (snap.snapLineUs != lastSnappedLineUs) {
+                                lastSnappedLineUs = snap.snapLineUs
+                                latestOnSnapChanged(snap.snapLineUs)
+                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            }
+                            snap.snappedUs
+                        } else {
+                            if (lastSnappedLineUs != null) {
+                                lastSnappedLineUs = null
+                                latestOnSnapChanged(null)
+                            }
+                            rawStartUs
+                        }
                         val targetRow = computeDragTargetRow(
                             sourceRowIndex = latestRowIndex,
                             dragDeltaY = dragDeltaY,
@@ -3326,33 +3431,56 @@ private fun TimelineDraggableClipItem(
                         .width(28.dp)
                         .fillMaxHeight()
                         .pointerInput(clip.id, pxPerSecPx) {
+                            var lastTrimSnapLineUs: Long? = null
                             detectHorizontalDragGestures(
                                 onDragStart = {
                                     isTrimmingLeft = true
                                     liveLeftTrimPx = 0f
+                                    lastTrimSnapLineUs = null
                                     latestOnScrubStart()
                                     KimoHaptics.performDragStart(view, hapticsEnabled)
                                 },
                                 onDragEnd = {
-                                    val deltaUs = ((liveLeftTrimPx / latestPxPerSec) * 1_000_000f).toLong()
-                                    val settledUs = (latestClipStartUs + deltaUs).coerceAtLeast(0L)
+                                    val rawDeltaUs = ((liveLeftTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                                    val rawEdgeUs = (latestClipStartUs + rawDeltaUs)
+                                        .coerceIn(0L, (latestClipStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
+                                    val settledUs = if (latestSnapEnabled) {
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                                        snapEdgeMagneticallyUs(rawEdgeUs, latestSnapTargetsProvider(), thr).snappedUs
+                                            .coerceIn(0L, (latestClipStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
+                                    } else rawEdgeUs
+                                    val snappedDeltaUs = settledUs - latestClipStartUs
                                     isTrimmingLeft = false
                                     liveLeftTrimPx = 0f
+                                    lastTrimSnapLineUs = null
+                                    latestOnSnapChanged(null)
                                     latestOnScrubEnd(settledUs)
-                                    if (deltaUs != 0L) latestOnTrimStart(deltaUs)
+                                    if (snappedDeltaUs != 0L) latestOnTrimStart(snappedDeltaUs)
                                 },
                                 onDragCancel = {
                                     isTrimmingLeft = false
                                     liveLeftTrimPx = 0f
+                                    lastTrimSnapLineUs = null
+                                    latestOnSnapChanged(null)
                                     latestOnScrubEnd(latestClipStartUs)
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     liveLeftTrimPx += dragAmount
                                     val previewDeltaUs = ((liveLeftTrimPx / latestPxPerSec) * 1_000_000f).toLong()
-                                    val previewEdgeUs = (latestClipStartUs + previewDeltaUs)
+                                    val rawEdgeUs = (latestClipStartUs + previewDeltaUs)
                                         .coerceIn(0L, (latestClipStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
-                                    latestOnScrubToUs(previewEdgeUs)
+                                    val snappedEdgeUs = if (latestSnapEnabled) {
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                                        val snap = snapEdgeMagneticallyUs(rawEdgeUs, latestSnapTargetsProvider(), thr)
+                                        if (snap.snapLineUs != lastTrimSnapLineUs) {
+                                            lastTrimSnapLineUs = snap.snapLineUs
+                                            latestOnSnapChanged(snap.snapLineUs)
+                                            if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        }
+                                        snap.snappedUs.coerceIn(0L, (latestClipStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
+                                    } else rawEdgeUs
+                                    latestOnScrubToUs(snappedEdgeUs)
                                 }
                             )
                         }
@@ -3392,34 +3520,56 @@ private fun TimelineDraggableClipItem(
                         .width(28.dp)
                         .fillMaxHeight()
                         .pointerInput(clip.id, pxPerSecPx) {
+                            var lastRightTrimSnapLineUs: Long? = null
                             detectHorizontalDragGestures(
                                 onDragStart = {
                                     isTrimmingRight = true
                                     liveRightTrimPx = 0f
+                                    lastRightTrimSnapLineUs = null
                                     latestOnScrubStart()
                                     KimoHaptics.performDragStart(view, hapticsEnabled)
                                 },
                                 onDragEnd = {
-                                    val deltaUs = ((liveRightTrimPx / latestPxPerSec) * 1_000_000f).toLong()
-                                    val settledUs = (latestClipStartUs + clipDurUs + deltaUs)
+                                    val rawDeltaUs = ((liveRightTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                                    val rawEdgeUs = (latestClipStartUs + clipDurUs + rawDeltaUs)
                                         .coerceAtLeast(latestClipStartUs + 100_000L)
+                                    val settledUs = if (latestSnapEnabled) {
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                                        snapEdgeMagneticallyUs(rawEdgeUs, latestSnapTargetsProvider(), thr).snappedUs
+                                            .coerceAtLeast(latestClipStartUs + 100_000L)
+                                    } else rawEdgeUs
+                                    val snappedDeltaUs = settledUs - (latestClipStartUs + clipDurUs)
                                     isTrimmingRight = false
                                     liveRightTrimPx = 0f
+                                    lastRightTrimSnapLineUs = null
+                                    latestOnSnapChanged(null)
                                     latestOnScrubEnd(settledUs)
-                                    if (deltaUs != 0L) latestOnTrimEnd(deltaUs)
+                                    if (snappedDeltaUs != 0L) latestOnTrimEnd(snappedDeltaUs)
                                 },
                                 onDragCancel = {
                                     isTrimmingRight = false
                                     liveRightTrimPx = 0f
+                                    lastRightTrimSnapLineUs = null
+                                    latestOnSnapChanged(null)
                                     latestOnScrubEnd(latestClipStartUs + clipDurUs)
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     liveRightTrimPx += dragAmount
                                     val previewDeltaUs = ((liveRightTrimPx / latestPxPerSec) * 1_000_000f).toLong()
-                                    val previewEdgeUs = (latestClipStartUs + clipDurUs + previewDeltaUs)
+                                    val rawEdgeUs = (latestClipStartUs + clipDurUs + previewDeltaUs)
                                         .coerceAtLeast(latestClipStartUs + 100_000L)
-                                    latestOnScrubToUs(previewEdgeUs)
+                                    val snappedEdgeUs = if (latestSnapEnabled) {
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                                        val snap = snapEdgeMagneticallyUs(rawEdgeUs, latestSnapTargetsProvider(), thr)
+                                        if (snap.snapLineUs != lastRightTrimSnapLineUs) {
+                                            lastRightTrimSnapLineUs = snap.snapLineUs
+                                            latestOnSnapChanged(snap.snapLineUs)
+                                            if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        }
+                                        snap.snappedUs.coerceAtLeast(latestClipStartUs + 100_000L)
+                                    } else rawEdgeUs
+                                    latestOnScrubToUs(snappedEdgeUs)
                                 }
                             )
                         }

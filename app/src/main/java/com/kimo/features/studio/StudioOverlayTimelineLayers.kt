@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -154,6 +155,9 @@ internal fun DepthTextTimelineLayerRow(
     pxPerSecPx: Float,
     isSelected: Boolean,
     hapticsEnabled: Boolean,
+    snapEnabled: Boolean = true,
+    snapTargetsUs: List<Long> = emptyList(),
+    onMagneticSnapChanged: (Long?) -> Unit = {},
     onSelect: () -> Unit,
     onUpdateDepthTypography: (DepthTypographySpec) -> Unit,
     modifier: Modifier = Modifier
@@ -168,15 +172,41 @@ internal fun DepthTextTimelineLayerRow(
     var moveDragPx by remember(startUs, endUs) { mutableFloatStateOf(0f) }
     var trimStartDragPx by remember(startUs, endUs) { mutableFloatStateOf(0f) }
     var trimEndDragPx by remember(startUs, endUs) { mutableFloatStateOf(0f) }
+    var lastSnappedLineUs by remember { mutableStateOf<Long?>(null) }
 
     val latestSpec by rememberUpdatedState(depthTypography)
     val latestOnUpdate by rememberUpdatedState(onUpdateDepthTypography)
     val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
+    val latestSnapTargets by rememberUpdatedState(snapTargetsUs)
+    val latestSnapEnabled by rememberUpdatedState(snapEnabled)
+    val latestOnSnapChanged by rememberUpdatedState(onMagneticSnapChanged)
+    val snapThresholdUs = computeMagneticSnapThresholdUs(pxPerSecPx, density.density)
 
-    val effectiveStartUs = (startUs + ((moveDragPx + trimStartDragPx) / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
-        .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
-    val effectiveEndUs = (endUs + ((moveDragPx + trimEndDragPx) / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
-        .coerceIn(effectiveStartUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs))
+    val rawMoveStartUs = (startUs + (moveDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
+        .coerceIn(0L, maxOf(0L, safeMaxUs - durationUs))
+    val snappedMoveStartUs = if (moveDragPx != 0f && snapEnabled) {
+        snapSpanMoveMagneticallyUs(rawMoveStartUs, durationUs, snapTargetsUs, snapThresholdUs).snappedUs
+    } else rawMoveStartUs
+    val effectiveStartUs = when {
+        trimStartDragPx != 0f -> {
+            val raw = (startUs + (trimStartDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
+                .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+            if (snapEnabled) snapEdgeMagneticallyUs(raw, snapTargetsUs, snapThresholdUs).snappedUs
+                .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L)) else raw
+        }
+        moveDragPx != 0f -> snappedMoveStartUs
+        else -> startUs
+    }
+    val effectiveEndUs = when {
+        trimEndDragPx != 0f -> {
+            val raw = (endUs + (trimEndDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
+                .coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs))
+            if (snapEnabled) snapEdgeMagneticallyUs(raw, snapTargetsUs, snapThresholdUs).snappedUs
+                .coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs)) else raw
+        }
+        moveDragPx != 0f -> snappedMoveStartUs + durationUs
+        else -> endUs
+    }
     val effectiveDurUs = (effectiveEndUs - effectiveStartUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
 
     val leftDp = leadOffsetDp + pxPerSecDp * (effectiveStartUs / 1_000_000f)
@@ -223,16 +253,39 @@ internal fun DepthTextTimelineLayerRow(
                                     val cur = latestSpec
                                     val dur = (cur.endUs - cur.startUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
                                     val maxStart = (safeMaxUs - dur).coerceAtLeast(0L)
-                                    val nextStart = (cur.startUs + deltaUs).coerceIn(0L, maxStart)
+                                    val rawStart = (cur.startUs + deltaUs).coerceIn(0L, maxStart)
+                                    val finalStart = if (latestSnapEnabled) {
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                        snapSpanMoveMagneticallyUs(rawStart, dur, latestSnapTargets, thr).snappedUs.coerceIn(0L, maxStart)
+                                    } else rawStart
                                     moveDragPx = 0f
-                                    if (nextStart != cur.startUs) {
-                                        latestOnUpdate(cur.copy(startUs = nextStart, endUs = nextStart + dur))
+                                    lastSnappedLineUs = null
+                                    latestOnSnapChanged(null)
+                                    if (finalStart != cur.startUs) {
+                                        latestOnUpdate(cur.copy(startUs = finalStart, endUs = finalStart + dur))
                                     }
                                 },
-                                onDragCancel = { moveDragPx = 0f },
+                                onDragCancel = {
+                                    moveDragPx = 0f
+                                    lastSnappedLineUs = null
+                                    latestOnSnapChanged(null)
+                                },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     moveDragPx += dragAmount
+                                    if (latestSnapEnabled) {
+                                        val cur = latestSpec
+                                        val dur = (cur.endUs - cur.startUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
+                                        val deltaUs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                        val rawStart = (cur.startUs + deltaUs).coerceIn(0L, maxOf(0L, safeMaxUs - dur))
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                        val snap = snapSpanMoveMagneticallyUs(rawStart, dur, latestSnapTargets, thr)
+                                        if (snap.snapLineUs != lastSnappedLineUs) {
+                                            lastSnappedLineUs = snap.snapLineUs
+                                            latestOnSnapChanged(snap.snapLineUs)
+                                            if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -264,17 +317,40 @@ internal fun DepthTextTimelineLayerRow(
                                 onDragEnd = {
                                     val deltaUs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
                                     val cur = latestSpec
-                                    val nextStart = (cur.startUs + deltaUs)
+                                    val rawStart = (cur.startUs + deltaUs)
                                         .coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+                                    val finalStart = if (latestSnapEnabled) {
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                        snapEdgeMagneticallyUs(rawStart, latestSnapTargets, thr).snappedUs
+                                            .coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+                                    } else rawStart
                                     trimStartDragPx = 0f
-                                    if (nextStart != cur.startUs) {
-                                        latestOnUpdate(cur.copy(startUs = nextStart))
+                                    lastSnappedLineUs = null
+                                    latestOnSnapChanged(null)
+                                    if (finalStart != cur.startUs) {
+                                        latestOnUpdate(cur.copy(startUs = finalStart))
                                     }
                                 },
-                                onDragCancel = { trimStartDragPx = 0f },
+                                onDragCancel = {
+                                    trimStartDragPx = 0f
+                                    lastSnappedLineUs = null
+                                    latestOnSnapChanged(null)
+                                },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     trimStartDragPx += dragAmount
+                                    if (latestSnapEnabled) {
+                                        val cur = latestSpec
+                                        val deltaUs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                        val rawStart = (cur.startUs + deltaUs).coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                        val snap = snapEdgeMagneticallyUs(rawStart, latestSnapTargets, thr)
+                                        if (snap.snapLineUs != lastSnappedLineUs) {
+                                            lastSnappedLineUs = snap.snapLineUs
+                                            latestOnSnapChanged(snap.snapLineUs)
+                                            if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -301,17 +377,40 @@ internal fun DepthTextTimelineLayerRow(
                                 onDragEnd = {
                                     val deltaUs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
                                     val cur = latestSpec
-                                    val nextEnd = (cur.endUs + deltaUs)
+                                    val rawEnd = (cur.endUs + deltaUs)
                                         .coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
+                                    val finalEnd = if (latestSnapEnabled) {
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                        snapEdgeMagneticallyUs(rawEnd, latestSnapTargets, thr).snappedUs
+                                            .coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
+                                    } else rawEnd
                                     trimEndDragPx = 0f
-                                    if (nextEnd != cur.endUs) {
-                                        latestOnUpdate(cur.copy(endUs = nextEnd))
+                                    lastSnappedLineUs = null
+                                    latestOnSnapChanged(null)
+                                    if (finalEnd != cur.endUs) {
+                                        latestOnUpdate(cur.copy(endUs = finalEnd))
                                     }
                                 },
-                                onDragCancel = { trimEndDragPx = 0f },
+                                onDragCancel = {
+                                    trimEndDragPx = 0f
+                                    lastSnappedLineUs = null
+                                    latestOnSnapChanged(null)
+                                },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     trimEndDragPx += dragAmount
+                                    if (latestSnapEnabled) {
+                                        val cur = latestSpec
+                                        val deltaUs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                        val rawEnd = (cur.endUs + deltaUs).coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                        val snap = snapEdgeMagneticallyUs(rawEnd, latestSnapTargets, thr)
+                                        if (snap.snapLineUs != lastSnappedLineUs) {
+                                            lastSnappedLineUs = snap.snapLineUs
+                                            latestOnSnapChanged(snap.snapLineUs)
+                                            if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -342,6 +441,9 @@ internal fun VisualElementTimelineLayerRow(
     pxPerSecDp: Dp,
     pxPerSecPx: Float,
     hapticsEnabled: Boolean,
+    snapEnabled: Boolean = true,
+    snapTargetsProvider: (excludeElementId: String) -> List<Long> = { emptyList() },
+    onMagneticSnapChanged: (Long?) -> Unit = {},
     onSelectElement: (VisualElement) -> Unit,
     onUpdateElements: (List<VisualElement>, String) -> Unit,
     modifier: Modifier = Modifier
@@ -352,6 +454,10 @@ internal fun VisualElementTimelineLayerRow(
     val latestAll by rememberUpdatedState(allElements)
     val latestOnUpdate by rememberUpdatedState(onUpdateElements)
     val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
+    val latestSnapTargetsProvider by rememberUpdatedState(snapTargetsProvider)
+    val latestSnapEnabled by rememberUpdatedState(snapEnabled)
+    val latestOnSnapChanged by rememberUpdatedState(onMagneticSnapChanged)
+    val snapThresholdUs = computeMagneticSnapThresholdUs(pxPerSecPx, density.density)
 
     Box(
         modifier = modifier
@@ -364,15 +470,41 @@ internal fun VisualElementTimelineLayerRow(
             val startMs = el.startTimeMs.coerceIn(0L, maxOf(0L, safeMaxMs - MIN_PROP_DURATION_MS))
             val durMs = el.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
             val endMs = startMs + durMs
+            val elSnapTargets = remember(el.id, snapTargetsProvider, allElements, totalDurationUs) {
+                snapTargetsProvider(el.id)
+            }
 
             var moveDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
             var trimStartDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
             var trimEndDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
+            var lastSnappedLineUs by remember(el.id) { mutableStateOf<Long?>(null) }
 
-            val effStartMs = (startMs + ((moveDragPx + trimStartDragPx) / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
-                .coerceIn(0L, (endMs - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
-            val effEndMs = (endMs + ((moveDragPx + trimEndDragPx) / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
-                .coerceIn(effStartMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, endMs))
+            val rawMoveStartMs = (startMs + (moveDragPx / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
+                .coerceIn(0L, maxOf(0L, safeMaxMs - durMs))
+            val snappedMoveStartMs = if (moveDragPx != 0f && snapEnabled) {
+                (snapSpanMoveMagneticallyUs(rawMoveStartMs * 1_000L, durMs * 1_000L, elSnapTargets, snapThresholdUs).snappedUs / 1_000L)
+                    .coerceIn(0L, maxOf(0L, safeMaxMs - durMs))
+            } else rawMoveStartMs
+            val effStartMs = when {
+                trimStartDragPx != 0f -> {
+                    val raw = (startMs + (trimStartDragPx / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
+                        .coerceIn(0L, (endMs - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
+                    if (snapEnabled) (snapEdgeMagneticallyUs(raw * 1_000L, elSnapTargets, snapThresholdUs).snappedUs / 1_000L)
+                        .coerceIn(0L, (endMs - MIN_PROP_DURATION_MS).coerceAtLeast(0L)) else raw
+                }
+                moveDragPx != 0f -> snappedMoveStartMs
+                else -> startMs
+            }
+            val effEndMs = when {
+                trimEndDragPx != 0f -> {
+                    val raw = (endMs + (trimEndDragPx / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
+                        .coerceIn(startMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, endMs))
+                    if (snapEnabled) (snapEdgeMagneticallyUs(raw * 1_000L, elSnapTargets, snapThresholdUs).snappedUs / 1_000L)
+                        .coerceIn(startMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, endMs)) else raw
+                }
+                moveDragPx != 0f -> snappedMoveStartMs + durMs
+                else -> endMs
+            }
             val effDurMs = (effEndMs - effStartMs).coerceAtLeast(MIN_PROP_DURATION_MS)
 
             val leftDp = leadOffsetDp + pxPerSecDp * (effStartMs / 1000f)
@@ -412,9 +544,17 @@ internal fun VisualElementTimelineLayerRow(
                                         val deltaMs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
                                         val cur = latestAll.firstOrNull { it.id == el.id }
                                         moveDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        latestOnSnapChanged(null)
                                         if (cur != null) {
-                                            val maxStart = (safeMaxMs - cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)).coerceAtLeast(0L)
-                                            val nextStart = (cur.startTimeMs + deltaMs).coerceIn(0L, maxStart)
+                                            val curDurMs = cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+                                            val maxStart = (safeMaxMs - curDurMs).coerceAtLeast(0L)
+                                            val rawStart = (cur.startTimeMs + deltaMs).coerceIn(0L, maxStart)
+                                            val nextStart = if (latestSnapEnabled) {
+                                                val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                                (snapSpanMoveMagneticallyUs(rawStart * 1_000L, curDurMs * 1_000L, latestSnapTargetsProvider(el.id), thr).snappedUs / 1_000L)
+                                                    .coerceIn(0L, maxStart)
+                                            } else rawStart
                                             if (nextStart != cur.startTimeMs) {
                                                 val updated = latestAll.map { item ->
                                                     if (item.id == el.id) item.copy(startTimeMs = nextStart) else item
@@ -423,10 +563,27 @@ internal fun VisualElementTimelineLayerRow(
                                             }
                                         }
                                     },
-                                    onDragCancel = { moveDragPx = 0f },
+                                    onDragCancel = {
+                                        moveDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        latestOnSnapChanged(null)
+                                    },
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         moveDragPx += dragAmount
+                                        if (latestSnapEnabled) {
+                                            val cur = latestAll.firstOrNull { it.id == el.id } ?: return@detectHorizontalDragGestures
+                                            val curDurMs = cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+                                            val deltaMs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
+                                            val rawStart = (cur.startTimeMs + deltaMs).coerceIn(0L, maxOf(0L, safeMaxMs - curDurMs))
+                                            val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                            val snap = snapSpanMoveMagneticallyUs(rawStart * 1_000L, curDurMs * 1_000L, latestSnapTargetsProvider(el.id), thr)
+                                            if (snap.snapLineUs != lastSnappedLineUs) {
+                                                lastSnappedLineUs = snap.snapLineUs
+                                                latestOnSnapChanged(snap.snapLineUs)
+                                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -459,10 +616,17 @@ internal fun VisualElementTimelineLayerRow(
                                         val deltaMs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
                                         val cur = latestAll.firstOrNull { it.id == el.id }
                                         trimStartDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        latestOnSnapChanged(null)
                                         if (cur != null) {
                                             val curEnd = cur.startTimeMs + cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
-                                            val nextStart = (cur.startTimeMs + deltaMs)
+                                            val rawStart = (cur.startTimeMs + deltaMs)
                                                 .coerceIn(0L, (curEnd - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
+                                            val nextStart = if (latestSnapEnabled) {
+                                                val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                                (snapEdgeMagneticallyUs(rawStart * 1_000L, latestSnapTargetsProvider(el.id), thr).snappedUs / 1_000L)
+                                                    .coerceIn(0L, (curEnd - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
+                                            } else rawStart
                                             val nextDur = (curEnd - nextStart).coerceAtLeast(MIN_PROP_DURATION_MS)
                                             if (nextStart != cur.startTimeMs) {
                                                 val updated = latestAll.map { item ->
@@ -474,10 +638,27 @@ internal fun VisualElementTimelineLayerRow(
                                             }
                                         }
                                     },
-                                    onDragCancel = { trimStartDragPx = 0f },
+                                    onDragCancel = {
+                                        trimStartDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        latestOnSnapChanged(null)
+                                    },
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         trimStartDragPx += dragAmount
+                                        if (latestSnapEnabled) {
+                                            val cur = latestAll.firstOrNull { it.id == el.id } ?: return@detectHorizontalDragGestures
+                                            val curEnd = cur.startTimeMs + cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+                                            val deltaMs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
+                                            val rawStart = (cur.startTimeMs + deltaMs).coerceIn(0L, (curEnd - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
+                                            val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                            val snap = snapEdgeMagneticallyUs(rawStart * 1_000L, latestSnapTargetsProvider(el.id), thr)
+                                            if (snap.snapLineUs != lastSnappedLineUs) {
+                                                lastSnappedLineUs = snap.snapLineUs
+                                                latestOnSnapChanged(snap.snapLineUs)
+                                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -505,10 +686,17 @@ internal fun VisualElementTimelineLayerRow(
                                         val deltaMs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
                                         val cur = latestAll.firstOrNull { it.id == el.id }
                                         trimEndDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        latestOnSnapChanged(null)
                                         if (cur != null) {
                                             val curEnd = cur.startTimeMs + cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
-                                            val nextEnd = (curEnd + deltaMs)
+                                            val rawEnd = (curEnd + deltaMs)
                                                 .coerceIn(cur.startTimeMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, curEnd))
+                                            val nextEnd = if (latestSnapEnabled) {
+                                                val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                                (snapEdgeMagneticallyUs(rawEnd * 1_000L, latestSnapTargetsProvider(el.id), thr).snappedUs / 1_000L)
+                                                    .coerceIn(cur.startTimeMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, curEnd))
+                                            } else rawEnd
                                             val nextDur = (nextEnd - cur.startTimeMs).coerceAtLeast(MIN_PROP_DURATION_MS)
                                             if (nextDur != cur.durationMs) {
                                                 val updated = latestAll.map { item ->
@@ -518,10 +706,27 @@ internal fun VisualElementTimelineLayerRow(
                                             }
                                         }
                                     },
-                                    onDragCancel = { trimEndDragPx = 0f },
+                                    onDragCancel = {
+                                        trimEndDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        latestOnSnapChanged(null)
+                                    },
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
                                         trimEndDragPx += dragAmount
+                                        if (latestSnapEnabled) {
+                                            val cur = latestAll.firstOrNull { it.id == el.id } ?: return@detectHorizontalDragGestures
+                                            val curEnd = cur.startTimeMs + cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+                                            val deltaMs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
+                                            val rawEnd = (curEnd + deltaMs).coerceIn(cur.startTimeMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, curEnd))
+                                            val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                            val snap = snapEdgeMagneticallyUs(rawEnd * 1_000L, latestSnapTargetsProvider(el.id), thr)
+                                            if (snap.snapLineUs != lastSnappedLineUs) {
+                                                lastSnappedLineUs = snap.snapLineUs
+                                                latestOnSnapChanged(snap.snapLineUs)
+                                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            }
+                                        }
                                     }
                                 )
                             }

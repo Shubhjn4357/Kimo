@@ -274,18 +274,18 @@ fun StudioVisualElementsPanel(
             }
         }
 
-        EditsUnderlineTabRow(
-            items = VisualStudioTab.entries,
+        val visualIconTabs = remember {
+            listOf(
+                EditsIconTabItem(VisualStudioTab.LIBRARY, "Templates", "visual_studio_tab_0", icon = AppIcons.Sparkle),
+                EditsIconTabItem(VisualStudioTab.EDIT, "Edit prop", "visual_studio_tab_1", icon = EditorIcons.Tune),
+                EditsIconTabItem(VisualStudioTab.LAYERS, "Layers", "visual_studio_tab_2", icon = EditorIcons.Layers)
+            )
+        }
+        EditsIconTabBar(
+            items = visualIconTabs,
             selectedItem = activeTab,
-            labelProvider = {
-                when (it) {
-                    VisualStudioTab.LAYERS -> "Layers (${visualElements.size})"
-                    else -> it.label
-                }
-            },
             onSelect = { activeTab = it },
-            hapticsEnabled = hapticsEnabled,
-            testTagPrefix = "visual_studio_tab"
+            hapticsEnabled = hapticsEnabled
         )
 
         when (activeTab) {
@@ -344,45 +344,15 @@ fun StudioVisualElementsPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    VisualFilter.entries.forEach { filter ->
-                        val selected = selectedFilter == filter
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                selectedFilter = filter
-                            },
-                            shape = CircleShape,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            border = BorderStroke(
-                                width = if (selected) 1.2.dp else 0.8.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("visual_filter_${filter.name.lowercase()}")
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                Text(
-                                    text = filter.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
+                EditsUnderlineTabRow(
+                    items = VisualFilter.entries,
+                    selectedItem = selectedFilter,
+                    labelProvider = { it.label },
+                    onSelect = { selectedFilter = it },
+                    darkChrome = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTagPrefix = "visual_filter_tab"
+                )
 
                 // Live miniature template cards
                 if (filteredTemplates.isEmpty()) {

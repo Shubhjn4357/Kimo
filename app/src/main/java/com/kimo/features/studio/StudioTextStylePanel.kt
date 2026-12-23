@@ -77,11 +77,12 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private enum class TextCustomTab(val label: String) {
-    STYLES("Styles"),
     TEXT("Text"),
+    STYLES("Styles"),
+    FONTS("Fonts"),
     COLOR("Color"),
-    EFFECTS("FX"),
-    MOTION("Motion")
+    MOTION("Motion"),
+    EFFECTS("FX")
 }
 
 private val TEXT_COLOR_SWATCHES = listOf(
@@ -132,13 +133,21 @@ fun StudioTextStylePanel(
             .testTag("studio_text_style_panel"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        EditsUnderlineTabRow(
-            items = TextCustomTab.entries,
+        val textIconTabs = remember {
+            listOf(
+                EditsIconTabItem(TextCustomTab.TEXT, "Edit text", "text_custom_tab_0", icon = EditorIcons.Doodle),
+                EditsIconTabItem(TextCustomTab.STYLES, "Text styles", "text_custom_tab_1", icon = EditorIcons.Layers),
+                EditsIconTabItem(TextCustomTab.FONTS, "Fonts", "text_custom_tab_2", textGlyph = "Aa"),
+                EditsIconTabItem(TextCustomTab.COLOR, "Color", "text_custom_tab_3", isColorWheel = true),
+                EditsIconTabItem(TextCustomTab.MOTION, "Animation", "text_custom_tab_4", icon = EditorIcons.Motion),
+                EditsIconTabItem(TextCustomTab.EFFECTS, "Effects", "text_custom_tab_5", icon = AppIcons.Sparkle)
+            )
+        }
+        EditsIconTabBar(
+            items = textIconTabs,
             selectedItem = activeTab,
-            labelProvider = { it.label },
             onSelect = { activeTab = it },
-            hapticsEnabled = hapticsEnabled,
-            testTagPrefix = "text_custom_tab"
+            hapticsEnabled = hapticsEnabled
         )
 
         when (activeTab) {
@@ -371,14 +380,15 @@ fun StudioTextStylePanel(
                     )
                 }
 
+                val styleContext = androidx.compose.ui.platform.LocalContext.current
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(276.dp)
+                        .height(292.dp)
                         .testTag("text_styles_vertical_grid")
                 ) {
                     items(editorialPresets, key = { it.first }) { (presetLabel, presetSpec) ->
@@ -387,46 +397,44 @@ fun StudioTextStylePanel(
                             style.italic == presetSpec.italic &&
                             (style.backgroundAlpha > 0.2f) == (presetSpec.backgroundAlpha > 0.2f) &&
                             style.motion == presetSpec.motion
-                        EditsPreviewTileCard(
+                        val previewDisplay = if (presetSpec.uppercase) presetLabel.uppercase() else presetLabel
+                        val tileFontFamily = remember(presetSpec.fontKey) {
+                            com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
+                                styleContext,
+                                presetSpec.fontKey
+                            )
+                        }
+                        EditsCleanGridCard(
                             selected = isMatch,
+                            heightDp = 76,
                             onClick = { onUpdateStyle(presetSpec.copy(alignment = style.alignment)) },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "text_preset_${presetLabel.lowercase().replace(' ', '_')}",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(68.dp)
+                            testTag = "text_preset_${presetLabel.lowercase().replace(' ', '_')}"
                         ) {
-                            val previewDisplay = if (presetSpec.uppercase) presetLabel.uppercase() else presetLabel
                             Box(
-                                modifier = Modifier
-                                    .then(
-                                        if (presetSpec.backgroundAlpha > 0.1f) {
-                                            Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(
-                                                    Color(presetSpec.backgroundColorHex).copy(
-                                                        alpha = presetSpec.backgroundAlpha
-                                                    )
+                                modifier = Modifier.then(
+                                    if (presetSpec.backgroundAlpha > 0.1f) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(
+                                                Color(presetSpec.backgroundColorHex).copy(
+                                                    alpha = presetSpec.backgroundAlpha
                                                 )
-                                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                        } else {
-                                            Modifier.padding(horizontal = 8.dp)
-                                        }
-                                    ),
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    } else {
+                                        Modifier.padding(horizontal = 6.dp)
+                                    }
+                                ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                val tileFontFamily = com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
-                                    androidx.compose.ui.platform.LocalContext.current,
-                                    presetSpec.fontKey
-                                )
                                 Text(
                                     text = previewDisplay,
                                     style = MaterialTheme.typography.titleMedium.copy(
                                         fontFamily = tileFontFamily,
-                                        fontSize = 16.sp,
+                                        fontSize = 17.sp,
                                         fontWeight = if (presetSpec.bold) FontWeight.Bold else FontWeight.Medium,
                                         fontStyle = if (presetSpec.italic) FontStyle.Italic else FontStyle.Normal,
-                                        letterSpacing = (presetSpec.letterSpacingSp * 0.7f).sp,
+                                        letterSpacing = (presetSpec.letterSpacingSp * 0.6f).sp,
                                         shadow = if (presetSpec.shadowEnabled) {
                                             Shadow(
                                                 color = Color(presetSpec.shadowColorHex),
@@ -440,6 +448,78 @@ fun StudioTextStylePanel(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            TextCustomTab.FONTS -> {
+                val fontContext = androidx.compose.ui.platform.LocalContext.current
+                val fontCategories = remember {
+                    listOf(
+                        com.kimo.core.fonts.FontCatalogCategory.ALL,
+                        com.kimo.core.fonts.FontCatalogCategory.SANS,
+                        com.kimo.core.fonts.FontCatalogCategory.SERIF,
+                        com.kimo.core.fonts.FontCatalogCategory.DISPLAY,
+                        com.kimo.core.fonts.FontCatalogCategory.HANDWRITING,
+                        com.kimo.core.fonts.FontCatalogCategory.MONOSPACE
+                    )
+                }
+                var selectedFontCat by rememberSaveable {
+                    mutableStateOf(com.kimo.core.fonts.FontCatalogCategory.ALL)
+                }
+                val visibleFonts = remember(selectedFontCat) {
+                    com.kimo.core.fonts.FontCatalogRepository.builtInEntries.filter { entry ->
+                        selectedFontCat == com.kimo.core.fonts.FontCatalogCategory.ALL || entry.category == selectedFontCat
+                    }
+                }
+
+                EditsUnderlineTabRow(
+                    items = fontCategories,
+                    selectedItem = selectedFontCat,
+                    labelProvider = { it.label },
+                    onSelect = { selectedFontCat = it },
+                    darkChrome = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTagPrefix = "text_font_cat"
+                )
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(276.dp)
+                        .testTag("text_fonts_vertical_grid")
+                ) {
+                    items(visibleFonts, key = { it.key }) { entry ->
+                        val isSelected = style.fontKey == entry.key
+                        val entryFont = remember(entry.key) {
+                            com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
+                                fontContext,
+                                entry.key
+                            )
+                        }
+                        EditsCleanGridCard(
+                            selected = isSelected,
+                            heightDp = 76,
+                            onClick = { onUpdateStyle(style.copy(fontKey = entry.key)) },
+                            testTag = "text_font_tile_${entry.key}"
+                        ) {
+                            Text(
+                                text = entry.displayName,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = entryFont,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
                         }
                     }
                 }
@@ -672,16 +752,51 @@ fun StudioTextStylePanel(
                     ),
                     label = "text_motion_phase"
                 )
-                Row(
+                val motionFilterLabels = remember { listOf("All", "Intro", "Loop") }
+                var selectedMotionFilter by rememberSaveable { mutableStateOf(0) }
+                val visibleMotions = remember(selectedMotionFilter) {
+                    when (selectedMotionFilter) {
+                        1 -> listOf(
+                            TextOverlayMotion.POP_IN,
+                            TextOverlayMotion.SLIDE_UP,
+                            TextOverlayMotion.SLIDE_LEFT,
+                            TextOverlayMotion.ZOOM_BURST,
+                            TextOverlayMotion.TYPEWRITER,
+                            TextOverlayMotion.TRACKING_EXPAND
+                        )
+                        2 -> listOf(
+                            TextOverlayMotion.BOUNCE,
+                            TextOverlayMotion.WAVE,
+                            TextOverlayMotion.FADE_GLOW
+                        )
+                        else -> TextOverlayMotion.entries
+                    }
+                }
+
+                EditsUnderlineTabRow(
+                    items = motionFilterLabels,
+                    selectedItem = motionFilterLabels[selectedMotionFilter],
+                    labelProvider = { it },
+                    onSelect = { label -> selectedMotionFilter = motionFilterLabels.indexOf(label).coerceAtLeast(0) },
+                    darkChrome = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTagPrefix = "text_motion_cat"
+                )
+
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(2),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .height(236.dp)
+                        .testTag("text_motion_vertical_grid")
                 ) {
-                    TextOverlayMotion.entries.forEach { motion ->
+                    items(visibleMotions, key = { it.name }) { motion ->
                         LiveTextMotionTile(
                             motion = motion,
-                            sampleText = clip.label.take(8).ifBlank { "Aa" },
+                            sampleText = motion.label,
                             style = style,
                             phase = phase,
                             selected = style.motion == motion,
@@ -699,52 +814,6 @@ fun StudioTextStylePanel(
                         onChange = { onUpdateStyle(style.copy(motionSpeed = it)) },
                         testTag = "text_motion_speed_slider"
                     )
-                    CompactSliderRow(
-                        label = "Intensity",
-                        valueText = "${(style.motionIntensity * 100f).roundToInt()}%",
-                        value = style.motionIntensity,
-                        range = 0.3f..1.8f,
-                        onChange = { onUpdateStyle(style.copy(motionIntensity = it)) },
-                        testTag = "text_motion_intensity_slider"
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Loop Motion",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            StudioExpressiveSwitch(
-                                checked = style.loopMotion,
-                                onCheckedChange = { onUpdateStyle(style.copy(loopMotion = it)) },
-                                hapticsEnabled = hapticsEnabled,
-                                testTag = "text_motion_loop_switch"
-                            )
-                        }
-                        StudioBorderlessButton(
-                            text = "Reset",
-                            leadingIcon = AppIcons.Reset,
-                            onClick = {
-                                onUpdateStyle(
-                                    style.copy(
-                                        motion = TextOverlayMotion.NONE,
-                                        motionSpeed = 1.0f,
-                                        motionIntensity = 1.0f,
-                                        loopMotion = false
-                                    )
-                                )
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "text_motion_reset_button"
-                        )
-                    }
                 }
             }
         }
@@ -938,88 +1007,42 @@ private fun LiveTextMotionTile(
         sampleText
     }
 
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
-        ),
-        modifier = Modifier
-            .width(86.dp)
-            .clickable(onClick = onClick)
-            .testTag("text_motion_${motion.name.lowercase()}")
+    EditsCleanGridCard(
+        selected = selected,
+        heightDp = 76,
+        onClick = onClick,
+        testTag = "text_motion_${motion.name.lowercase()}"
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
-                    .background(KimoDesign.colors.mediaStageBackground),
-                contentAlignment = Alignment.Center
-            ) {
-                val tileMotionFont = com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
-                    androidx.compose.ui.platform.LocalContext.current,
-                    style.fontKey
-                )
-                Text(
-                    text = visibleText,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontFamily = tileMotionFont,
-                        fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Medium,
-                        fontStyle = if (style.italic) FontStyle.Italic else FontStyle.Normal,
-                        letterSpacing = extraSpacing.sp,
-                        shadow = if (style.shadowEnabled || motion == TextOverlayMotion.FADE_GLOW) {
-                            Shadow(
-                                color = Color(if (motion == TextOverlayMotion.FADE_GLOW) style.accentColorHex else style.shadowColorHex),
-                                offset = Offset(0f, 1f),
-                                blurRadius = if (motion == TextOverlayMotion.FADE_GLOW) 12f else 5f
-                            )
-                        } else null
-                    ),
-                    color = Color(style.textColorHex),
-                    maxLines = 1,
-                    overflow = TextOverflow.Clip,
-                    modifier = Modifier.graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = tx
-                        translationY = ty
-                        this.alpha = alpha
-                    }
-                )
-                if (selected) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .size(14.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = AppIcons.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(9.dp)
-                            )
-                        }
-                    }
-                }
+        val tileMotionFont = com.kimo.core.fonts.FontCatalogRepository.resolveComposeFontFamily(
+            androidx.compose.ui.platform.LocalContext.current,
+            style.fontKey
+        )
+        Text(
+            text = visibleText,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = tileMotionFont,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = extraSpacing.sp,
+                shadow = if (motion == TextOverlayMotion.FADE_GLOW) {
+                    Shadow(
+                        color = Color(style.accentColorHex),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 12f
+                    )
+                } else null
+            ),
+            color = Color.White,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = tx
+                translationY = ty
+                this.alpha = alpha
             }
-            Text(
-                text = motion.label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-            )
-        }
+        )
     }
 }
 

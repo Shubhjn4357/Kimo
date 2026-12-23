@@ -211,7 +211,6 @@ class UnifiedCameraEditorLooksTest {
             }
         }
 
-        composeTestRule.onNodeWithTag("effects_filter_menu_button").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithTag("effects_filter_option_camera_fx").assertIsDisplayed().performClick()
         composeTestRule.onNodeWithText("Film Halation").assertIsDisplayed()
         composeTestRule.onNodeWithText("35mm Grain").assertIsDisplayed()

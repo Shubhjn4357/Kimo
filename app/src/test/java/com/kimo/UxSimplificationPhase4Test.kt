@@ -98,7 +98,7 @@ class UxSimplificationPhase4Test {
 
         val monoTag = "effect_chip_${VisualEffectPresetId.MONO_NOIR.effectType}"
         composeRule.onNodeWithTag("effects_horizontal_strip").assertIsDisplayed()
-        composeRule.onNodeWithTag("effects_filter_menu_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("effects_filter_option_all").assertIsDisplayed()
         composeRule.onNodeWithTag("effects_horizontal_strip").performScrollToNode(hasTestTag(monoTag))
         composeRule.onNodeWithTag(monoTag).assertIsDisplayed().performClick()
 
@@ -164,16 +164,20 @@ class UxSimplificationPhase4Test {
             }
         }
 
-        // 1. Presets tab upfront: horizontal presets + recipes + transitions; Tracking & Keyframe Inspector hidden
+        // 1. Presets tab upfront: horizontal quick presets + vertical recipes grid; Tracking & Keyframes hidden
         composeRule.onNodeWithTag("motion_quick_presets_strip").assertIsDisplayed()
         composeRule.onNodeWithTag("motion_recipes_grid").performScrollTo().assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("studio_motion_tracking_card").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("motion_kf_mini_timeline").fetchSemanticsNodes().size)
-        composeRule.onNodeWithTag("motion_transitions_strip").performScrollTo().assertIsDisplayed()
 
-        // Switch to Motion Pro cleanly (scroll back to top anchor first)
+        // 2. Transitions tab (tab index 1) shows the transitions grid
         composeRule.onNodeWithTag("motion_test_top").performScrollTo()
         composeRule.onNodeWithTag("motion_tab_1").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("motion_transitions_strip").performScrollTo().assertIsDisplayed()
+
+        // 3. Keyframes tab (tab index 2) shows Tracking & Keyframe Inspector
+        composeRule.onNodeWithTag("motion_test_top").performScrollTo()
+        composeRule.onNodeWithTag("motion_tab_2").performScrollTo().assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("studio_motion_tracking_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("motion_kf_mini_timeline").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("motion_add_keyframe_button").performScrollTo().assertIsDisplayed()

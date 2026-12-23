@@ -1817,14 +1817,18 @@ private fun StudioSubtitlesPanelSection(
             }
         }
 
-        EditsUnderlineTabRow(
-            items = CaptionsDrawerTab.entries,
+        val captionIconTabs = remember {
+            listOf(
+                EditsIconTabItem(CaptionsDrawerTab.TEMPLATES, "Templates", "quick_subtitles_tab_0", icon = EditorIcons.Layers),
+                EditsIconTabItem(CaptionsDrawerTab.TEXT, "Caption text", "quick_subtitles_tab_1", icon = EditorIcons.Doodle),
+                EditsIconTabItem(CaptionsDrawerTab.STYLE, "Caption style", "quick_subtitles_tab_2", icon = EditorIcons.Tune)
+            )
+        }
+        EditsIconTabBar(
+            items = captionIconTabs,
             selectedItem = activeTab,
-            labelProvider = { it.label },
             onSelect = { activeTab = it },
-            darkChrome = true,
-            hapticsEnabled = hapticsEnabled,
-            testTagPrefix = "quick_subtitles_tab"
+            hapticsEnabled = hapticsEnabled
         )
 
         when (activeTab) {

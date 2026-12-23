@@ -268,77 +268,30 @@ fun StudioDoodlePanel(
             }
         }
 
-        // Edits-style 4 Icon + Label Tabs: Brushes | Settings | Color | Motion
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            DoodlePanelTab.entries.forEach { tab ->
-                val selected = tab == activeTab
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 52.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            activeTab = tab
-                        }
-                        .padding(vertical = 6.dp)
-                        .testTag("doodle_tab_${tab.tagSuffix}"),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (tab == DoodlePanelTab.COLOR) {
-                        Box(
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.sweepGradient(
-                                        listOf(
-                                            Color(0xFFEF4444),
-                                            Color(0xFFFACC15),
-                                            Color(0xFF22C55E),
-                                            Color(0xFF38BDF8),
-                                            Color(0xFFA855F7),
-                                            Color(0xFFEF4444)
-                                        )
-                                    )
-                                )
-                                .border(
-                                    width = if (selected) 2.dp else 1.dp,
-                                    color = if (selected) Color.White else Color.Black.copy(alpha = 0.4f),
-                                    shape = CircleShape
-                                )
-                        )
-                    } else {
-                        val tabIcon: ImageVector = when (tab) {
-                            DoodlePanelTab.BRUSHES -> EditorIcons.Doodle
-                            DoodlePanelTab.STAMPS -> AppIcons.HeartFilled
-                            DoodlePanelTab.SETTINGS -> EditorIcons.Tune
-                            DoodlePanelTab.MOTION -> EditorIcons.Motion
-                            DoodlePanelTab.COLOR -> EditorIcons.ColorPalette
-                        }
-                        Icon(
-                            imageVector = tabIcon,
-                            contentDescription = tab.label,
-                            tint = if (selected) Color.White else Color.White.copy(alpha = 0.56f),
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    Text(
-                        text = tab.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) Color.White else Color.White.copy(alpha = 0.58f),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+        // Clean icon-only tab bar matching reference chrome (white rounded pill active indicator)
+        val doodleIconTabs = remember {
+            DoodlePanelTab.entries.map { tab ->
+                EditsIconTabItem(
+                    value = tab,
+                    contentDescription = tab.label,
+                    testTag = "doodle_tab_${tab.tagSuffix}",
+                    icon = when (tab) {
+                        DoodlePanelTab.BRUSHES -> EditorIcons.Doodle
+                        DoodlePanelTab.STAMPS -> AppIcons.HeartFilled
+                        DoodlePanelTab.SETTINGS -> EditorIcons.Tune
+                        DoodlePanelTab.MOTION -> EditorIcons.Motion
+                        DoodlePanelTab.COLOR -> null
+                    },
+                    isColorWheel = tab == DoodlePanelTab.COLOR
+                )
             }
         }
+        EditsIconTabBar(
+            items = doodleIconTabs,
+            selectedItem = activeTab,
+            onSelect = { activeTab = it },
+            hapticsEnabled = hapticsEnabled
+        )
 
         when (activeTab) {
             DoodlePanelTab.BRUSHES -> {

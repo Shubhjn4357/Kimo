@@ -7,10 +7,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.kimo.core.database.ThemeMode
 import com.kimo.core.fonts.FontCatalogCategory
@@ -211,11 +213,10 @@ class Phase18CreatorStudioUpgradeTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("motion_filter_menu_button").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("motion_filter_option_high_intensity").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("motion_cat_kinetic").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("motion_recipes_grid").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("motion_recipes_grid").performScrollToNode(hasTestTag("motion_recipe_recipe_01_kinetic_slam"))
         composeRule.onNodeWithTag("motion_recipe_recipe_01_kinetic_slam").performClick()
         composeRule.waitForIdle()
         assertEquals("recipe_01_kinetic_slam", appliedRecipeId)

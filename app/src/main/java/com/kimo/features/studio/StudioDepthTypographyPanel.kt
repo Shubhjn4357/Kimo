@@ -300,21 +300,29 @@ fun StudioDepthTypographyPanel(
             return
         }
 
-        // Live preview card reusing the exact shared renderer
-        DepthTextLivePreviewCard(
-            spec = depthTypography,
-            activeTemplateName = activeTemplate?.name ?: "Custom",
-            modifier = Modifier.fillMaxWidth()
-        )
+        // Show the compact live preview card only when fine-tuning (Templates grid already shows live previews + main canvas above)
+        if (editorMode != DepthEditorMode.TEMPLATES) {
+            DepthTextLivePreviewCard(
+                spec = depthTypography,
+                activeTemplateName = activeTemplate?.name ?: "Custom",
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
-        // Two focused tabs: Templates (default) vs Fine-Tune
-        EditsUnderlineTabRow(
-            items = DepthEditorMode.entries,
+        val depthIconTabs = remember {
+            listOf(
+                EditsIconTabItem(DepthEditorMode.TEMPLATES, "Templates", "depth_editor_mode_0", icon = EditorIcons.Layers),
+                EditsIconTabItem(DepthEditorMode.TEXT, "Text", "depth_editor_mode_1", textGlyph = "Aa"),
+                EditsIconTabItem(DepthEditorMode.MASK_3D, "Mask and 3D", "depth_editor_mode_2", icon = EditorIcons.Tune),
+                EditsIconTabItem(DepthEditorMode.STYLE, "Style", "depth_editor_mode_3", isColorWheel = true),
+                EditsIconTabItem(DepthEditorMode.MOTION, "Motion", "depth_editor_mode_4", icon = EditorIcons.Motion)
+            )
+        }
+        EditsIconTabBar(
+            items = depthIconTabs,
             selectedItem = editorMode,
-            labelProvider = { it.label },
             onSelect = { editorMode = it },
-            hapticsEnabled = hapticsEnabled,
-            testTagPrefix = "depth_editor_mode"
+            hapticsEnabled = hapticsEnabled
         )
 
         when (editorMode) {
@@ -345,57 +353,22 @@ fun StudioDepthTypographyPanel(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DepthTextFilter.entries.forEach { filter ->
-                        val selected = selectedFilter == filter
+                EditsUnderlineTabRow(
+                    items = DepthTextFilter.entries,
+                    selectedItem = selectedFilter,
+                    labelProvider = { filter ->
                         val countSuffix = when (filter) {
                             DepthTextFilter.FAVORITES -> if (favoriteIds.isNotEmpty()) " (${favoriteIds.size})" else ""
                             DepthTextFilter.CUSTOM -> if (libraryState.customTemplates.isNotEmpty()) " (${libraryState.customTemplates.size})" else ""
                             else -> ""
                         }
-                        Surface(
-                            onClick = {
-                                KimoHaptics.performSegmentSelect(view, hapticsEnabled)
-                                selectedFilter = filter
-                            },
-                            shape = CircleShape,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            border = BorderStroke(
-                                width = if (selected) 1.2.dp else 0.8.dp,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                }
-                            ),
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 40.dp)
-                                .testTag("depth_filter_${filter.name.lowercase()}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp)
-                            ) {
-                                Text(
-                                    text = "${filter.label}$countSuffix",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
+                        "${filter.label}$countSuffix"
+                    },
+                    onSelect = { selectedFilter = it },
+                    darkChrome = true,
+                    hapticsEnabled = hapticsEnabled,
+                    testTagPrefix = "depth_filter_tab"
+                )
 
                 if (filteredTemplates.isEmpty()) {
                     Surface(
