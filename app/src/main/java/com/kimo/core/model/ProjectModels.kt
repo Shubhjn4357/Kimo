@@ -845,6 +845,7 @@ enum class MaskMode(val label: String) {
 
 @Serializable
 data class DepthTypographySpec(
+    val id: String = "depth_default",
     val enabled: Boolean = false,
     val headline: String = "",
     val kicker: String = "",
@@ -1119,7 +1120,8 @@ data class EditorTrack(
     val clips: List<EditorClip> = emptyList(),
     val visible: Boolean = true,
     val locked: Boolean = false,
-    val muted: Boolean = false
+    val muted: Boolean = false,
+    val zOrder: Int? = null
 )
 
 @Serializable
@@ -1172,6 +1174,7 @@ data class EditorProject(
     val canvasBackground: CanvasBackgroundSpec = CanvasBackgroundSpec(),
     val screenDemo: ScreenDemoSpec = ScreenDemoSpec(),
     val depthTypography: DepthTypographySpec = DepthTypographySpec(),
+    val depthTypographyItems: List<DepthTypographySpec> = emptyList(),
     val visualElements: List<com.kimo.core.visualelements.VisualElement> = emptyList(),
     val markers: List<TimelineMarker> = emptyList(),
     val compoundClips: List<CompoundClipSpec> = emptyList(),
@@ -1179,6 +1182,69 @@ data class EditorProject(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
+    /**
+     * Resolves all Depth Text layers in this project, staying backward compatible with
+     * legacy single-spec projects that only populated [depthTypography].
+     */
+    fun effectiveDepthTypographyItems(): List<DepthTypographySpec> {
+        if (depthTypographyItems.isNotEmpty()) return depthTypographyItems
+        return if (depthTypography.enabled || depthTypography.headline.isNotBlank()) {
+            listOf(depthTypography)
+        } else {
+            emptyList()
+        }
+    }
+
+    /**
+     * Updates a specific Depth Text layer by [DepthTypographySpec.id] (or appends it if new),
+     * keeping [depthTypography] mirrored to the first enabled item for legacy callers.
+     */
+    fun withUpdatedDepthTypographyItem(spec: DepthTypographySpec): EditorProject {
+        val current = effectiveDepthTypographyItems()
+        val next = if (current.any { it.id == spec.id }) {
+            current.map { if (it.id == spec.id) spec else it }
+        } else {
+            current + spec
+        }
+        val primary = next.firstOrNull { it.enabled } ?: next.firstOrNull() ?: spec
+        return copy(
+            depthTypography = primary,
+            depthTypographyItems = next
+        )
+    }
+
+    /**
+     * Adds a new Depth Text layer with a guaranteed unique [DepthTypographySpec.id].
+     */
+    fun withAddedDepthTypographyItem(spec: DepthTypographySpec): EditorProject {
+        val current = effectiveDepthTypographyItems()
+        val existingIds = current.map { it.id }.toSet()
+        val uniqueId = if (spec.id.isBlank() || spec.id in existingIds) {
+            "depth_${System.currentTimeMillis()}_${current.size + 1}"
+        } else {
+            spec.id
+        }
+        val normalized = spec.copy(id = uniqueId, enabled = true)
+        val next = current + normalized
+        val primary = next.firstOrNull { it.enabled } ?: normalized
+        return copy(
+            depthTypography = primary,
+            depthTypographyItems = next
+        )
+    }
+
+    /**
+     * Removes the Depth Text layer matching [id], clearing [depthTypography] when empty.
+     */
+    fun withRemovedDepthTypographyItem(id: String): EditorProject {
+        val next = effectiveDepthTypographyItems().filterNot { it.id == id }
+        val primary = next.firstOrNull { it.enabled } ?: next.firstOrNull() ?: DepthTypographySpec()
+        return copy(
+            depthTypography = primary,
+            depthTypographyItems = next
+        )
+    }
+
     companion object {
         const val CURRENT_SCHEMA_VERSION = 3
 

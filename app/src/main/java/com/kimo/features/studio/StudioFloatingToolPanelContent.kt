@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -373,6 +374,10 @@ internal fun StudioFloatingToolPanelBody(
     onUpdatePrivacyRegion: (com.kimo.core.model.PrivacyBlurRegion, Boolean) -> Unit = { _, _ -> },
     onRemovePrivacyRegion: (String) -> Unit = {},
     onUpdateProjectDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> Unit = {},
+    onAddProjectDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> String? = { null },
+    onRemoveProjectDepthTypography: (String) -> Unit = {},
+    selectedDepthTextId: String? = null,
+    onSelectDepthText: (String?) -> Unit = {},
     selectedVisualElementId: String? = null,
     onSelectVisualElement: (String?) -> Unit = {},
     onUpdateProjectVisualElements: (List<com.kimo.core.visualelements.VisualElement>, String) -> Unit = { _, _ -> },
@@ -1005,10 +1010,13 @@ internal fun StudioFloatingToolPanelBody(
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            border = BorderStroke(
-                                width = if (isSelectedLayer) 2.dp else 1.dp,
-                                color = if (isSelectedLayer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                            ),
+                            border = if (isSelectedLayer) {
+                                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .width(88.dp)
                                 .testTag("layer_preview_card_${clip.id}")
@@ -1142,10 +1150,13 @@ internal fun StudioFloatingToolPanelBody(
                         },
                         shape = RoundedCornerShape(12.dp),
                         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(
-                            width = if (selected) 1.8.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-                        ),
+                        border = if (selected) {
+                            BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary)
+                        } else if (!LocalStudioBorderless.current) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+                        } else {
+                            null
+                        },
                         modifier = Modifier
                             .width(66.dp)
                             .testTag("studio_aspect_${preset.label}")
@@ -1370,10 +1381,26 @@ internal fun StudioFloatingToolPanelBody(
         }
 
         StudioToolOption.DEPTH_TEXT -> {
+            val allDepthItems = project.effectiveDepthTypographyItems()
+            val activeDepthSpec = allDepthItems.firstOrNull { it.id == selectedDepthTextId }
+                ?: allDepthItems.firstOrNull()
+                ?: project.depthTypography
             StudioDepthTypographyPanel(
-                depthTypography = project.depthTypography,
+                depthTypography = activeDepthSpec,
+                depthTypographyItems = allDepthItems,
+                selectedDepthTextId = activeDepthSpec.id,
+                playheadUs = playheadUs,
                 projectDurationUs = project.durationUs,
                 hapticsEnabled = hapticsEnabled,
+                onSelectDepthText = { id -> onSelectDepthText(id) },
+                onAddDepthTypography = { spec ->
+                    val newId = onAddProjectDepthTypography(spec)
+                    if (newId != null) onSelectDepthText(newId)
+                },
+                onRemoveDepthTypography = { id ->
+                    onRemoveProjectDepthTypography(id)
+                    if (selectedDepthTextId == id) onSelectDepthText(null)
+                },
                 onUpdateDepthTypography = onUpdateProjectDepthTypography,
                 onAiStyleDepthTypography = onAiStyleDepthTypography,
                 onSaveAsCustomTemplate = onSaveAsCustomTemplate

@@ -61,6 +61,7 @@ import com.kimo.core.fonts.FontCatalogRepository
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.components.EditsSheetHeader
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.tokens.KimoDesign
@@ -116,7 +117,7 @@ fun FontSelectorButtonRow(
             },
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+            border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)) else null,
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
@@ -336,10 +337,13 @@ fun StudioFontPickerDrawer(
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
-                    border = BorderStroke(
-                        1.dp,
-                        if (favoritesOnly) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                    ),
+                    border = if (favoritesOnly) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                    } else if (!LocalStudioBorderless.current) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
                         .testTag("font_picker_favorites_toggle")
@@ -367,10 +371,13 @@ fun StudioFontPickerDrawer(
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         },
-                        border = BorderStroke(
-                            1.dp,
-                            if (hasActiveFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                        ),
+                        border = if (hasActiveFilter) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                        } else if (!LocalStudioBorderless.current) {
+                            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                        } else {
+                            null
+                        },
                         modifier = Modifier
                             .defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
                             .testTag("font_picker_filter_button")
@@ -629,10 +636,13 @@ private fun FontCatalogGridCard(
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        border = BorderStroke(
-            width = if (isSelected) 2.dp else 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
-        ),
+        border = if (isSelected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else if (!LocalStudioBorderless.current) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f))
+        } else {
+            null
+        },
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 112.dp)

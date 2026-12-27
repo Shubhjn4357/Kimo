@@ -713,6 +713,11 @@ internal fun StudioMainWorkspacePane(
     aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
     onCancelAiOverlay: () -> Unit = {},
     onUpdateProjectDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
+    onAddProjectDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> String?)? = null,
+    onRemoveProjectDepthTypography: ((String) -> Unit)? = null,
+    selectedDepthTextId: String? = null,
+    onSelectDepthText: ((String?) -> Unit)? = null,
+    onReorderTrackLayer: ((String, Boolean) -> Unit)? = null,
     selectedVisualElementId: String? = null,
     onSelectVisualElement: ((String?) -> Unit)? = null,
     onUpdateProjectVisualElements: ((List<com.kimo.core.visualelements.VisualElement>, String) -> Unit)? = null,
@@ -875,7 +880,11 @@ internal fun StudioMainWorkspacePane(
                 onDismissCompoundMultiSelect = { onToggleCompoundMultiSelectMode?.invoke(false) },
                 aiOverlayState = aiOverlayState,
                 onCancelAiOverlay = onCancelAiOverlay,
-                isDepthTitleEditMode = activeTool == StudioToolOption.DEPTH_TEXT && project.depthTypography.enabled,
+                isDepthTitleEditMode = activeTool == StudioToolOption.DEPTH_TEXT &&
+                    project.effectiveDepthTypographyItems().any { it.enabled },
+                selectedDepthTextId = selectedDepthTextId,
+                onSelectDepthText = onSelectDepthText,
+                onRemoveDepthTypography = onRemoveProjectDepthTypography,
                 onUpdateDepthTypography = onUpdateProjectDepthTypography,
                 isVisualPropsEditMode = activeTool == StudioToolOption.PROPS,
                 selectedVisualElementId = selectedVisualElementId,
@@ -1098,7 +1107,9 @@ internal fun StudioMainWorkspacePane(
                     isStoryboardMode = isStoryboardMode,
                     externalLockedFramePrecision = isLockedFramePrecision,
                     showInlineModesButton = false,
-                    isDepthTextSelected = activeTool == StudioToolOption.DEPTH_TEXT && project.depthTypography.enabled,
+                    isDepthTextSelected = activeTool == StudioToolOption.DEPTH_TEXT &&
+                        project.effectiveDepthTypographyItems().any { it.enabled },
+                    selectedDepthTextId = selectedDepthTextId,
                     selectedVisualElementId = selectedVisualElementId
                 ),
                 clipCallbacks = StudioTimelineClipCallbacks(
@@ -1220,13 +1231,26 @@ internal fun StudioMainWorkspacePane(
                     onToggleExternalLockedFramePrecision = { isLockedFramePrecision = !isLockedFramePrecision },
                     onSelectDepthTextLayer = {
                         onPausePlayback()
-                        val dt = project.depthTypography
+                        val dt = project.effectiveDepthTypographyItems()
+                            .firstOrNull { it.id == selectedDepthTextId }
+                            ?: project.effectiveDepthTypographyItems().firstOrNull()
+                            ?: project.depthTypography
+                        onSelectDepthText?.invoke(dt.id)
+                        if (playheadUs !in dt.startUs..dt.endUs) {
+                            onSeekToUs(dt.startUs, true)
+                        }
+                        onActiveToolChange(StudioToolOption.DEPTH_TEXT)
+                    },
+                    onSelectDepthTextItem = { dt ->
+                        onPausePlayback()
+                        onSelectDepthText?.invoke(dt.id)
                         if (playheadUs !in dt.startUs..dt.endUs) {
                             onSeekToUs(dt.startUs, true)
                         }
                         onActiveToolChange(StudioToolOption.DEPTH_TEXT)
                     },
                     onUpdateDepthTypography = onUpdateProjectDepthTypography,
+                    onMoveTrackLayer = onReorderTrackLayer,
                     onSelectVisualElementLayer = { el ->
                         onPausePlayback()
                         onSelectVisualElement?.invoke(el.id)

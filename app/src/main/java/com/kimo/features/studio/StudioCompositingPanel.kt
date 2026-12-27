@@ -22,6 +22,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -563,12 +565,16 @@ private fun ChromaKeySubPanel(
                 },
                 shape = CircleShape,
                 color = Color(hex),
-                border = BorderStroke(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                ),
+                border = if (selected) {
+                    BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface)
+                } else if (!LocalStudioBorderless.current) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                } else {
+                    null
+                },
                 modifier = Modifier
-                    .size(26.dp)
+                    .minimumInteractiveComponentSize()
+                    .size(28.dp)
                     .testTag("chroma_preset_${name.lowercase()}")
             ) {}
         }

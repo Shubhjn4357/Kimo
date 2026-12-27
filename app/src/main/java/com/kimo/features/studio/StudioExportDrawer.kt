@@ -45,6 +45,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -349,14 +350,13 @@ fun StudioExportDrawer(
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHigh
                             },
-                            border = BorderStroke(
-                                width = if (selected) 1.dp else 0.75.dp,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            ),
+                            border = if (selected) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable {
@@ -406,6 +406,7 @@ fun StudioExportDrawer(
                 // Pre-export Safe-Zone Check warning for Reels/Shorts/TikTok overlays
                 val safeZoneWarnings = remember(
                     project.depthTypography,
+                    project.depthTypographyItems,
                     project.subtitles,
                     project.subtitleStyle,
                     project.tracks

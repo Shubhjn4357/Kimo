@@ -256,7 +256,11 @@ object TimelineEngine {
      */
     fun sortTracksForTimelineHierarchy(tracks: List<EditorTrack>): List<EditorTrack> {
         return tracks.withIndex()
-            .sortedWith(compareBy<IndexedValue<EditorTrack>> { trackHierarchyPriority(it.value.type) }.thenBy { it.index })
+            .sortedWith(
+                compareByDescending<IndexedValue<EditorTrack>> { it.value.zOrder ?: Int.MIN_VALUE }
+                    .thenBy { trackHierarchyPriority(it.value.type) }
+                    .thenBy { it.index }
+            )
             .map { it.value }
     }
 
@@ -1084,6 +1088,35 @@ object TimelineEngine {
                 if (t.id == trackId) t.copy(locked = !t.locked) else t
             }
         )
+    }
+
+    /**
+     * Moves a track one slot up (toward front/top of timeline stack) or down while preserving
+     * valid timeline ordering for any untouched tracks.
+     */
+    fun reorderTrackLayer(project: EditorProject, trackId: String, moveUp: Boolean): EditorProject {
+        val visibleOrdered = sortTracksForTimelineHierarchy(
+            project.tracks.filter {
+                it.clips.isNotEmpty() || it.type == TrackType.VIDEO || it.type == TrackType.AUDIO
+            }
+        ).toMutableList()
+        val idx = visibleOrdered.indexOfFirst { it.id == trackId }
+        if (idx < 0) return project
+        val targetIdx = if (moveUp) idx - 1 else idx + 1
+        if (targetIdx !in visibleOrdered.indices) return project
+
+        val moving = visibleOrdered.removeAt(idx)
+        visibleOrdered.add(targetIdx, moving)
+
+        // Assign descending zOrder values matching the new visual stack order (top = highest zOrder)
+        val newZById = visibleOrdered.mapIndexed { i, track ->
+            track.id to (visibleOrdered.size - i)
+        }.toMap()
+        val updatedTracks = project.tracks.map { t ->
+            val newZ = newZById[t.id]
+            if (newZ != null) t.copy(zOrder = newZ) else t
+        }
+        return project.copy(tracks = updatedTracks)
     }
 
     fun updateClipTransform(

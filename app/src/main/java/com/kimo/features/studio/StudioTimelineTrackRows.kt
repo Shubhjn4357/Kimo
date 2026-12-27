@@ -4,7 +4,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -12,15 +16,24 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -35,6 +48,7 @@ import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorTrack
 import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.TimelineTrimMode
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.core.model.TrackType
 import com.kimo.core.timeline.TimelineEngine
 import com.kimo.core.ui.icons.AppIcons
@@ -45,6 +59,7 @@ import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 import kotlin.math.abs
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun CompactTrackHeaderBadge(
     track: EditorTrack,
@@ -57,9 +72,14 @@ internal fun CompactTrackHeaderBadge(
     onTogglePin: () -> Unit,
     onToggleLock: () -> Unit,
     onToggleVis: () -> Unit,
-    onToggleMute: () -> Unit
+    onToggleMute: () -> Unit,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: () -> Unit = {},
+    onMoveDown: () -> Unit = {}
 ) {
     val view = LocalView.current
+    var showTrackMenu by remember { mutableStateOf(false) }
     val rowBg = if (isHighlighted || isExpanded) Color(0xFF1A1D24) else Color(0xFF14161B)
     Box(
         contentAlignment = Alignment.Center,
@@ -67,38 +87,150 @@ internal fun CompactTrackHeaderBadge(
             .fillMaxWidth()
             .height(rowHeight)
             .background(rowBg)
-            .clickable {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onSelectTrack()
-            }
+            .combinedClickable(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onSelectTrack()
+                    showTrackMenu = true
+                },
+                onLongClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    showTrackMenu = true
+                }
+            )
             .testTag("track_header_${track.id}")
     ) {
         if (track.type.isAudioTrack || track.type == TrackType.VIDEO) {
-            Icon(
-                imageVector = if (track.muted) AudioIcons.VolumeMute else AudioIcons.VolumeOn,
-                contentDescription = "Toggle ${track.name} mute",
-                tint = if (track.muted) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.78f),
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(18.dp)
+                    .minimumInteractiveComponentSize()
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onToggleMute()
                     }
                     .testTag("track_mute_${track.id}")
-            )
+            ) {
+                Icon(
+                    imageVector = if (track.muted) AudioIcons.VolumeMute else AudioIcons.VolumeOn,
+                    contentDescription = "Toggle ${track.name} mute",
+                    tint = if (track.muted) Color.White.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.82f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         } else {
-            Icon(
-                imageVector = if (track.visible) EditorIcons.Visible else EditorIcons.Hidden,
-                contentDescription = "Toggle ${track.name} visibility",
-                tint = if (!track.visible) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.78f),
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(18.dp)
+                    .minimumInteractiveComponentSize()
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onToggleVis()
                     }
                     .testTag("track_vis_${track.id}")
+            ) {
+                Icon(
+                    imageVector = if (track.visible) EditorIcons.Visible else EditorIcons.Hidden,
+                    contentDescription = "Toggle ${track.name} visibility",
+                    tint = if (!track.visible) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.82f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        // Subtle status dot when locked or hidden (on video tracks) so users spot track state immediately
+        if (track.locked || !track.visible) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 5.dp, end = 5.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (track.locked) Color(0xFFF59E0B) else Color(0xFF94A3B8))
             )
+        }
+
+        DropdownMenu(
+            expanded = showTrackMenu,
+            onDismissRequest = { showTrackMenu = false },
+            modifier = Modifier
+                .background(Color(0xFF171A21))
+                .testTag("track_menu_${track.id}")
+        ) {
+            if (canMoveUp) {
+                DropdownMenuItem(
+                    text = { Text("Move layer up", color = Color.White) },
+                    leadingIcon = { Icon(AppIcons.ArrowUp, contentDescription = null, tint = Color.White.copy(alpha = 0.85f)) },
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        showTrackMenu = false
+                        onMoveUp()
+                    },
+                    modifier = Modifier.testTag("track_move_up_${track.id}")
+                )
+            }
+            if (canMoveDown) {
+                DropdownMenuItem(
+                    text = { Text("Move layer down", color = Color.White) },
+                    leadingIcon = { Icon(AppIcons.ArrowDown, contentDescription = null, tint = Color.White.copy(alpha = 0.85f)) },
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        showTrackMenu = false
+                        onMoveDown()
+                    },
+                    modifier = Modifier.testTag("track_move_down_${track.id}")
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(if (track.locked) "Unlock layer" else "Lock layer", color = Color.White) },
+                leadingIcon = {
+                    Icon(
+                        if (track.locked) EditorIcons.LockOpen else EditorIcons.Lock,
+                        contentDescription = null,
+                        tint = if (track.locked) Color(0xFFF59E0B) else Color.White.copy(alpha = 0.85f)
+                    )
+                },
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    showTrackMenu = false
+                    onToggleLock()
+                },
+                modifier = Modifier.testTag("track_lock_${track.id}")
+            )
+            if (track.type.isVisualTrack || track.type == TrackType.TEXT || track.type == TrackType.SUBTITLE) {
+                DropdownMenuItem(
+                    text = { Text(if (track.visible) "Hide layer" else "Show layer", color = Color.White) },
+                    leadingIcon = {
+                        Icon(
+                            if (track.visible) EditorIcons.Hidden else EditorIcons.Visible,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f)
+                        )
+                    },
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        showTrackMenu = false
+                        onToggleVis()
+                    }
+                )
+            }
+            if (track.type.isAudioTrack || track.type == TrackType.VIDEO) {
+                DropdownMenuItem(
+                    text = { Text(if (track.muted) "Unmute audio" else "Mute audio", color = Color.White) },
+                    leadingIcon = {
+                        Icon(
+                            if (track.muted) AudioIcons.VolumeOn else AudioIcons.VolumeMute,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f)
+                        )
+                    },
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        showTrackMenu = false
+                        onToggleMute()
+                    }
+                )
+            }
         }
     }
 }
@@ -196,7 +328,7 @@ internal fun TimelineTrackRow(
                 },
                 shape = RoundedCornerShape(8.dp),
                 color = Color(0xFF1B1F2A),
-                border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.24f)),
+                border = if (!LocalStudioBorderless.current) BorderStroke(0.9.dp, Color.White.copy(alpha = 0.24f)) else null,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .offset(x = coverOffsetDp)

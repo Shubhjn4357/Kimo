@@ -134,15 +134,16 @@ object SocialExportPresets {
     fun checkSafeZoneViolations(project: EditorProject): List<String> {
         val warnings = mutableListOf<String>()
 
-        val depth = project.depthTypography
-        if (depth.enabled && depth.headline.isNotBlank()) {
-            when {
-                depth.verticalBias < 0.14f ->
-                    warnings.add("Depth title is close to the top UI bar (move lower for Reels/Shorts).")
-                depth.verticalBias > 0.78f ->
-                    warnings.add("Depth title sits near bottom buttons (move higher to keep it readable).")
+        project.effectiveDepthTypographyItems()
+            .filter { it.enabled && it.headline.isNotBlank() }
+            .forEach { depth ->
+                when {
+                    depth.verticalBias < 0.14f ->
+                        warnings.add("Depth title \"${depth.headline.take(18)}\" is close to the top UI bar (move lower for Reels/Shorts).")
+                    depth.verticalBias > 0.78f ->
+                        warnings.add("Depth title \"${depth.headline.take(18)}\" sits near bottom buttons (move higher to keep it readable).")
+                }
             }
-        }
 
         if (project.subtitles.isNotEmpty() && project.subtitleStyle.burnInOnExport) {
             val posY = project.subtitleStyle.verticalPosition

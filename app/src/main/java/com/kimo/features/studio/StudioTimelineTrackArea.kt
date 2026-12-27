@@ -90,7 +90,10 @@ internal fun StudioTimelineScrollableTracks(
     val latestOnScrubToUs by rememberUpdatedState(hostCallbacks.onScrubToUs)
     val latestOnScrubEnd by rememberUpdatedState(hostCallbacks.onScrubEnd)
 
-    val showDepthTextLayer = state.project.depthTypography.enabled
+    val depthTextLanes = remember(state.project.depthTypography, state.project.depthTypographyItems) {
+        packDepthTextLanes(state.project.effectiveDepthTypographyItems())
+    }
+    val showDepthTextLayer = depthTextLanes.isNotEmpty()
 
     Box(
         modifier = Modifier
@@ -194,8 +197,8 @@ internal fun StudioTimelineScrollableTracks(
                     }
                 }
 
-                if (showDepthTextLayer) {
-                    key("depth_text_layer") {
+                depthTextLanes.forEachIndexed { laneIdx, laneItems ->
+                    key("depth_text_layer_$laneIdx") {
                         val depthSnapTargets = remember(state.project, state.playheadUs) {
                             collectTimelineSnapTargetsUs(
                                 project = state.project,
@@ -205,7 +208,8 @@ internal fun StudioTimelineScrollableTracks(
                             )
                         }
                         DepthTextTimelineLayerRow(
-                            depthTypography = state.project.depthTypography,
+                            laneItems = laneItems,
+                            selectedDepthTextId = state.selectedDepthTextId,
                             totalDurationUs = state.totalDurationUs,
                             canvasWidth = trackCanvasWidthDp,
                             leadOffsetDp = leadOffsetDp,
@@ -216,7 +220,10 @@ internal fun StudioTimelineScrollableTracks(
                             snapEnabled = state.snapEnabled,
                             snapTargetsUs = depthSnapTargets,
                             onMagneticSnapChanged = onActiveMagneticSnapChange,
-                            onSelect = { hostCallbacks.onSelectDepthTextLayer?.invoke() },
+                            onSelect = { item ->
+                                hostCallbacks.onSelectDepthTextItem?.invoke(item)
+                                    ?: hostCallbacks.onSelectDepthTextLayer?.invoke()
+                            },
                             onUpdateDepthTypography = { nextSpec -> hostCallbacks.onUpdateDepthTypography?.invoke(nextSpec) }
                         )
                     }

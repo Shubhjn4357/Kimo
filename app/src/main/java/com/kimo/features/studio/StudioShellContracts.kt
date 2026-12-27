@@ -243,6 +243,9 @@ data class StudioTimelineActions(
     val onPlayheadChanged: (Long) -> Unit = {},
     val onUpdateClipCutout: (ClipCutoutSpec) -> Unit = {},
     val onUpdateProjectDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> Unit = {},
+    val onAddProjectDepthTypography: (com.kimo.core.model.DepthTypographySpec) -> String? = { null },
+    val onRemoveProjectDepthTypography: (String) -> Unit = {},
+    val onReorderTrackLayer: (String, Boolean) -> Unit = { _, _ -> },
     val onUpdateProjectVisualElements: (List<com.kimo.core.visualelements.VisualElement>, String) -> Unit = { _, _ -> },
     val onUpdateClipRestyle: (String?, Float) -> Unit = { _, _ -> },
     val onSlipSelectedClipSourceWindow: (Long) -> Unit = {},
@@ -463,6 +466,7 @@ internal class StudioShellUiState {
     var isPrivacyBlurEditMode by mutableStateOf(false)
     var selectedPrivacyBlurRegionId by mutableStateOf<String?>(null)
     var selectedVisualElementId by mutableStateOf<String?>(null)
+    var selectedDepthTextId by mutableStateOf<String?>(null)
     var showStudioCoachmarkOverride by mutableStateOf(false)
     var isScreenDemoFocusPickMode by mutableStateOf(false)
     var showScreenRecorderDialog by mutableStateOf(false)

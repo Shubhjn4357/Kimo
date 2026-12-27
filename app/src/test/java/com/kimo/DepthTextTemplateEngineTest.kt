@@ -11,7 +11,13 @@ import com.kimo.core.depth.DepthTypographyTextureCache
 import com.kimo.core.model.DepthEffectType
 import com.kimo.core.model.DepthPlacement
 import com.kimo.core.model.DepthTypographySpec
+import com.kimo.core.model.EditorClip
+import com.kimo.core.model.EditorProject
+import com.kimo.core.model.EditorTrack
 import com.kimo.core.model.MaskMode
+import com.kimo.core.model.TrackType
+import com.kimo.core.timeline.TimelineEngine
+import com.kimo.features.studio.packDepthTextLanes
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -228,5 +234,73 @@ class DepthTextTemplateEngineTest {
         assertEquals(MaskMode.SUBJECT, decoded.maskMode)
         assertEquals(0f, decoded.extrusionDepth, 0.001f)
         assertEquals(0, decoded.echoCount)
+    }
+
+    @Test
+    fun editorProject_managesMultipleDepthTypographyItemsAndLegacySync() {
+        val initial = EditorProject(
+            id = "proj_multi",
+            name = "Multi Depth",
+            depthTypography = DepthTypographySpec(id = "depth_1", enabled = true, headline = "FIRST", startUs = 0L, endUs = 2_000_000L)
+        )
+        assertEquals(1, initial.effectiveDepthTypographyItems().size)
+        assertEquals("FIRST", initial.effectiveDepthTypographyItems().first().headline)
+
+        val addedSpec = DepthTypographySpec(
+            id = "depth_2",
+            enabled = true,
+            headline = "SECOND",
+            startUs = 1_000_000L,
+            endUs = 4_000_000L
+        )
+        val withTwo = initial.withAddedDepthTypographyItem(addedSpec)
+        assertEquals(2, withTwo.effectiveDepthTypographyItems().size)
+
+        val updated = withTwo.withUpdatedDepthTypographyItem(addedSpec.copy(headline = "SECOND EDITED"))
+        assertEquals("SECOND EDITED", updated.effectiveDepthTypographyItems().first { it.id == "depth_2" }.headline)
+
+        val removed = updated.withRemovedDepthTypographyItem("depth_1")
+        assertEquals(1, removed.effectiveDepthTypographyItems().size)
+        assertEquals("depth_2", removed.depthTypography.id)
+        assertEquals("SECOND EDITED", removed.depthTypography.headline)
+    }
+
+    @Test
+    fun packDepthTextLanes_separatesOverlappingItemsAndReusesNonOverlappingSlots() {
+        val a = DepthTypographySpec(id = "a", enabled = true, headline = "ONE", startUs = 0L, endUs = 3_000_000L)
+        val b = DepthTypographySpec(id = "b", enabled = true, headline = "TWO", startUs = 1_500_000L, endUs = 4_000_000L)
+        val c = DepthTypographySpec(id = "c", enabled = true, headline = "THREE", startUs = 3_100_000L, endUs = 5_000_000L)
+
+        val lanes = packDepthTextLanes(listOf(a, b, c))
+        assertEquals(2, lanes.size)
+        assertEquals(listOf("a", "c"), lanes[0].map { it.id })
+        assertEquals(listOf("b"), lanes[1].map { it.id })
+    }
+
+    @Test
+    fun reorderTrackLayer_swapsAdjacentTracksAndPersistsZOrder() {
+        val textTrack = EditorTrack(
+            id = "t_text",
+            name = "Text",
+            type = TrackType.TEXT,
+            clips = listOf(EditorClip(id = "c_text", assetId = "", label = "Title", timelineStartUs = 0L, sourceStartUs = 0L, sourceEndUs = 2_000_000L))
+        )
+        val overlayTrack = EditorTrack(
+            id = "t_overlay",
+            name = "Overlay",
+            type = TrackType.OVERLAY,
+            clips = listOf(EditorClip(id = "c_ov", assetId = "", label = "Ov", timelineStartUs = 0L, sourceStartUs = 0L, sourceEndUs = 2_000_000L))
+        )
+        val videoTrack = EditorTrack(
+            id = "t_video",
+            name = "Video",
+            type = TrackType.VIDEO,
+            clips = listOf(EditorClip(id = "c_vid", assetId = "", label = "Main", timelineStartUs = 0L, sourceStartUs = 0L, sourceEndUs = 3_000_000L))
+        )
+        val project = EditorProject(id = "p_order", name = "Order", tracks = listOf(textTrack, overlayTrack, videoTrack))
+        assertEquals(listOf("t_text", "t_overlay", "t_video"), TimelineEngine.sortTracksForTimelineHierarchy(project.tracks).map { it.id })
+
+        val movedUp = TimelineEngine.reorderTrackLayer(project, "t_overlay", moveUp = true)
+        assertEquals(listOf("t_overlay", "t_text", "t_video"), TimelineEngine.sortTracksForTimelineHierarchy(movedUp.tracks).map { it.id })
     }
 }

@@ -174,28 +174,31 @@ class BatchAspectAdaptExporter(
             project: EditorProject,
             targetAspect: AspectRatioPreset
         ): EditorProject {
-            val baseDepth = project.depthTypography
-            val adaptedDepth = when (targetAspect) {
-                AspectRatioPreset.LANDSCAPE_16_9 -> baseDepth.copy(
-                    verticalBias = baseDepth.verticalBias.coerceIn(0.24f, 0.56f),
-                    scaleFactor = (baseDepth.scaleFactor * 0.78f).coerceIn(0.65f, 1.35f)
-                )
-                AspectRatioPreset.LANDSCAPE_4_3 -> baseDepth.copy(
-                    verticalBias = baseDepth.verticalBias.coerceIn(0.22f, 0.58f),
-                    scaleFactor = (baseDepth.scaleFactor * 0.84f).coerceIn(0.66f, 1.40f)
-                )
-                AspectRatioPreset.SQUARE_1_1 -> baseDepth.copy(
-                    verticalBias = baseDepth.verticalBias.coerceIn(0.22f, 0.62f),
-                    scaleFactor = (baseDepth.scaleFactor * 0.90f).coerceIn(0.68f, 1.45f)
-                )
-                AspectRatioPreset.SOCIAL_4_5,
-                AspectRatioPreset.PORTRAIT_3_4 -> baseDepth.copy(
-                    verticalBias = baseDepth.verticalBias.coerceIn(0.20f, 0.68f),
-                    scaleFactor = (baseDepth.scaleFactor * 0.94f).coerceIn(0.70f, 1.50f)
-                )
-                AspectRatioPreset.PORTRAIT_9_16,
-                AspectRatioPreset.CUSTOM -> baseDepth
+            val adaptDepth: (com.kimo.core.model.DepthTypographySpec) -> com.kimo.core.model.DepthTypographySpec = { d ->
+                when (targetAspect) {
+                    AspectRatioPreset.LANDSCAPE_16_9 -> d.copy(
+                        verticalBias = d.verticalBias.coerceIn(0.24f, 0.56f),
+                        scaleFactor = (d.scaleFactor * 0.78f).coerceIn(0.65f, 1.35f)
+                    )
+                    AspectRatioPreset.LANDSCAPE_4_3 -> d.copy(
+                        verticalBias = d.verticalBias.coerceIn(0.22f, 0.58f),
+                        scaleFactor = (d.scaleFactor * 0.84f).coerceIn(0.66f, 1.40f)
+                    )
+                    AspectRatioPreset.SQUARE_1_1 -> d.copy(
+                        verticalBias = d.verticalBias.coerceIn(0.22f, 0.62f),
+                        scaleFactor = (d.scaleFactor * 0.90f).coerceIn(0.68f, 1.45f)
+                    )
+                    AspectRatioPreset.SOCIAL_4_5,
+                    AspectRatioPreset.PORTRAIT_3_4 -> d.copy(
+                        verticalBias = d.verticalBias.coerceIn(0.20f, 0.68f),
+                        scaleFactor = (d.scaleFactor * 0.94f).coerceIn(0.70f, 1.50f)
+                    )
+                    AspectRatioPreset.PORTRAIT_9_16,
+                    AspectRatioPreset.CUSTOM -> d
+                }
             }
+            val adaptedDepth = adaptDepth(project.depthTypography)
+            val adaptedDepthItems = project.depthTypographyItems.map(adaptDepth)
 
             val baseSub = project.subtitleStyle
             val adaptedSub = when (targetAspect) {
@@ -215,6 +218,7 @@ class BatchAspectAdaptExporter(
                 width = targetAspect.width,
                 height = targetAspect.height,
                 depthTypography = adaptedDepth,
+                depthTypographyItems = adaptedDepthItems,
                 subtitleStyle = adaptedSub
             )
         }

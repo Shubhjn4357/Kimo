@@ -62,6 +62,7 @@ import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.EditsSheetHeader
 import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.KimoColorPaletteRow
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioExpressiveSwitch
@@ -355,7 +356,7 @@ fun StudioCoverStudioDrawer(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = Color(0xFF1A2232),
-                            border = BorderStroke(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.35f)),
+                            border = if (!LocalStudioBorderless.current) BorderStroke(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.35f)) else null,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -466,7 +467,7 @@ fun StudioCoverStudioDrawer(
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = Color(0xFF1D212B),
-                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
+                            border = if (!LocalStudioBorderless.current) BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)) else null,
                             modifier = Modifier
                                 .weight(1f)
                                 .height(46.dp)
@@ -498,7 +499,7 @@ fun StudioCoverStudioDrawer(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = Color(0xFF141B29),
-                        border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.36f)),
+                        border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.36f)) else null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -563,7 +564,7 @@ fun StudioCoverStudioDrawer(
                                     },
                                     shape = RoundedCornerShape(11.dp),
                                     color = Color(0xFF1E293B),
-                                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f)),
+                                    border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f)) else null,
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(44.dp)

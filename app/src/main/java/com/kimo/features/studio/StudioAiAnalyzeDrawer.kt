@@ -49,6 +49,7 @@ import com.kimo.core.ai.AiAnalysisUiState
 import com.kimo.core.ai.MediaAnalysisResult
 import com.kimo.core.ai.NormalizedBoundingBox
 import com.kimo.core.ai.SmartClipSuggestion
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioNotificationBanner
@@ -613,7 +614,7 @@ private fun SubjectFramingPreviewBox(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)) else null,
         modifier = modifier
     ) {
         Canvas(modifier = Modifier.fillMaxWidth().height(64.dp)) {

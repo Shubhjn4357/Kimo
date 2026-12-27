@@ -69,6 +69,7 @@ class StudioTimelineCoreState(
     val externalLockedFramePrecision: Boolean? = null,
     val showInlineModesButton: Boolean = false,
     val isDepthTextSelected: Boolean = false,
+    val selectedDepthTextId: String? = null,
     val selectedVisualElementId: String? = null
 )
 
@@ -146,7 +147,9 @@ class StudioTimelineHostCallbacks(
     val onToggleStoryboardMode: (() -> Unit)? = null,
     val onToggleExternalLockedFramePrecision: (() -> Unit)? = null,
     val onSelectDepthTextLayer: (() -> Unit)? = null,
+    val onSelectDepthTextItem: ((DepthTypographySpec) -> Unit)? = null,
     val onUpdateDepthTypography: ((DepthTypographySpec) -> Unit)? = null,
+    val onMoveTrackLayer: ((trackId: String, moveUp: Boolean) -> Unit)? = null,
     val onSelectVisualElementLayer: ((VisualElement) -> Unit)? = null,
     val onOpenPropsLayerDrawer: (() -> Unit)? = null,
     val onUpdateVisualElements: ((List<VisualElement>, String) -> Unit)? = null

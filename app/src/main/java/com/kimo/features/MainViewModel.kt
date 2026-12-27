@@ -3168,6 +3168,20 @@ class MainViewModel(
         commitScopedMutation(rootBefore, updated, undoLabel = "Toggle Track Lock", immediateSave = true)
     }
 
+    fun reorderTrackLayer(trackId: String, moveUp: Boolean) {
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
+        val updated = TimelineEngine.reorderTrackLayer(current, trackId, moveUp)
+        if (updated !== current) {
+            commitScopedMutation(
+                rootBefore,
+                updated,
+                undoLabel = if (moveUp) "Move Layer Up" else "Move Layer Down",
+                immediateSave = true
+            )
+        }
+    }
+
     // --- M4 OpenMotion Keyframes, GL Effects & Brand Kit ---
 
     private fun resolveTargetVisualClip(
@@ -5375,7 +5389,29 @@ class MainViewModel(
         val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
         commandStack.pushBeforeEdit(current)
         syncUndoRedoFlags()
-        val updated = current.copy(depthTypography = spec, updatedAt = System.currentTimeMillis())
+        val updated = current.withUpdatedDepthTypographyItem(spec)
+            .copy(updatedAt = System.currentTimeMillis())
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+    }
+
+    fun addProjectDepthTypography(spec: com.kimo.core.model.DepthTypographySpec): String? {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return null
+        commandStack.pushBeforeEdit(current)
+        syncUndoRedoFlags()
+        val updated = current.withAddedDepthTypographyItem(spec)
+            .copy(updatedAt = System.currentTimeMillis())
+        _activeProjectState.value = ProjectLoadState.Ready(updated)
+        persistProjectImmediately(updated)
+        return updated.depthTypographyItems.lastOrNull()?.id
+    }
+
+    fun removeProjectDepthTypography(id: String) {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        commandStack.pushBeforeEdit(current)
+        syncUndoRedoFlags()
+        val updated = current.withRemovedDepthTypographyItem(id)
+            .copy(updatedAt = System.currentTimeMillis())
         _activeProjectState.value = ProjectLoadState.Ready(updated)
         persistProjectImmediately(updated)
     }

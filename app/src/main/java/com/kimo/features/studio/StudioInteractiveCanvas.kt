@@ -59,6 +59,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -303,6 +304,9 @@ fun StudioInteractiveCanvas(
     aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
     onCancelAiOverlay: () -> Unit = {},
     isDepthTitleEditMode: Boolean = false,
+    selectedDepthTextId: String? = null,
+    onSelectDepthText: ((String?) -> Unit)? = null,
+    onRemoveDepthTypography: ((String) -> Unit)? = null,
     onUpdateDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
     isVisualPropsEditMode: Boolean = false,
     selectedVisualElementId: String? = null,
@@ -417,11 +421,22 @@ fun StudioInteractiveCanvas(
             playheadUs in it.timelineStartUs..(it.timelineStartUs + TimelineEngine.clipDurationUs(it))
         } ?: subtitleTrackForCanvas?.clips?.firstOrNull()
     }
-    val isDepthTitleActiveNow = remember(project.depthTypography, playheadUs) {
-        val ds = project.depthTypography
-        val end = ds.endUs.coerceAtLeast(ds.startUs + 500_000L)
-        ds.enabled && ds.headline.isNotBlank() && playheadUs in ds.startUs..end
+    val allDepthItems = remember(project.depthTypography, project.depthTypographyItems) {
+        project.effectiveDepthTypographyItems()
     }
+    val activeDepthItemsNow = remember(allDepthItems, playheadUs) {
+        allDepthItems.filter { ds ->
+            val end = ds.endUs.coerceAtLeast(ds.startUs + 500_000L)
+            ds.enabled && ds.headline.isNotBlank() && playheadUs in ds.startUs..end
+        }
+    }
+    val activeEditableDepthSpec = remember(allDepthItems, activeDepthItemsNow, selectedDepthTextId, project.depthTypography) {
+        allDepthItems.firstOrNull { it.id == selectedDepthTextId }
+            ?: activeDepthItemsNow.lastOrNull()
+            ?: allDepthItems.firstOrNull()
+            ?: project.depthTypography
+    }
+    val isDepthTitleActiveNow = activeDepthItemsNow.isNotEmpty()
 
     // Track explicit special foreground canvas selection ("DEPTH_TITLE" or "SUBTITLE")
     var specialCanvasSelection by remember { mutableStateOf<String?>(null) }
@@ -453,7 +468,7 @@ fun StudioInteractiveCanvas(
     var isTransforming by remember { mutableStateOf(false) }
     var activeGestureTargetBadge by remember { mutableStateOf<String?>(null) }
     var liveSubtitleStyle by remember { mutableStateOf(project.subtitleStyle) }
-    var liveDepthSpec by remember { mutableStateOf(project.depthTypography) }
+    var liveDepthSpec by remember { mutableStateOf(activeEditableDepthSpec) }
     var liveVisualElementOverride by remember { mutableStateOf<com.kimo.core.visualelements.VisualElement?>(null) }
     var pendingClipTransformOverride by remember { mutableStateOf<Pair<String, TransformSpec>?>(null) }
     var isTransformingSpecial by remember { mutableStateOf(false) }
@@ -468,9 +483,9 @@ fun StudioInteractiveCanvas(
             liveSubtitleStyle = project.subtitleStyle
         }
     }
-    LaunchedEffect(project.depthTypography) {
+    LaunchedEffect(activeEditableDepthSpec) {
         if (!isTransformingSpecial) {
-            liveDepthSpec = project.depthTypography
+            liveDepthSpec = activeEditableDepthSpec
         }
     }
     LaunchedEffect(project.visualElements) {
@@ -2202,16 +2217,24 @@ fun StudioInteractiveCanvas(
                     // When live video background is visible (!showStandaloneCutoutBackdrop), uses an Offscreen
                     // BlendMode.DstOut subject alpha mask aligned 1:1 to the exact video rect & transform so the
                     // crisp 60fps full-HD video subject shines straight through with ZERO lag or double-ghosting!
-                    if (isDepthTextActive) {
-                        val revealSpeed = depthSpec.revealSpeed.coerceIn(0.4f, 2.5f)
-                        val revealDurationUs = (1_150_000f / revealSpeed).toLong().coerceAtLeast(250_000L)
-                        val revealProgress = ((playheadUs - depthSpec.startUs).toFloat() / revealDurationUs.toFloat())
-                            .coerceIn(0f, 1f)
+                    if (isDepthTextActive || activeDepthItemsNow.isNotEmpty()) {
+                        val renderedDepthItems = remember(activeDepthItemsNow, liveDepthSpec, isDepthTextActive) {
+                            val baseList = if (activeDepthItemsNow.isNotEmpty()) {
+                                activeDepthItemsNow.map { item ->
+                                    if (item.id == liveDepthSpec.id) liveDepthSpec else item
+                                }
+                            } else {
+                                listOf(liveDepthSpec)
+                            }
+                            if (baseList.none { it.id == liveDepthSpec.id } && isDepthTextActive) {
+                                baseList + liveDepthSpec
+                            } else baseList
+                        }
                         val depthHighlighted = !isFullscreen &&
                             (specialCanvasSelection == "DEPTH_TITLE" || isDepthTitleEditMode) &&
                             onUpdateDepthTypography != null
                         val useDstOutMask = !showStandaloneCutoutBackdrop &&
-                            depthSpec.cutoutOcclusionEnabled &&
+                            renderedDepthItems.any { it.cutoutOcclusionEnabled } &&
                             activeCutoutResult != null &&
                             !activeCutoutResult.maskBitmap.isRecycled
 
@@ -2229,18 +2252,30 @@ fun StudioInteractiveCanvas(
                                     }
                                 )
                         ) {
-                            BehindSubjectTypographyOverlay(
-                                spec = depthSpec,
-                                revealProgress = revealProgress,
-                                foregroundCutout = null,
-                                interactiveEditEnabled = depthHighlighted,
-                                hapticsEnabled = hapticsEnabled,
-                                onUpdateSpec = null,
-                                renderCutoutLayer = false,
-                                renderGestureLayer = false,
-                                onMeasuredBoundsPx = { measuredNodeSizesPx["__DEPTH_TITLE__"] = it },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            renderedDepthItems.forEach { itemSpec ->
+                                key(itemSpec.id) {
+                                    val revealSpeed = itemSpec.revealSpeed.coerceIn(0.4f, 2.5f)
+                                    val revealDurationUs = (1_150_000f / revealSpeed).toLong().coerceAtLeast(250_000L)
+                                    val revealProgress = ((playheadUs - itemSpec.startUs).toFloat() / revealDurationUs.toFloat())
+                                        .coerceIn(0f, 1f)
+                                    BehindSubjectTypographyOverlay(
+                                        spec = itemSpec,
+                                        revealProgress = revealProgress,
+                                        foregroundCutout = null,
+                                        interactiveEditEnabled = depthHighlighted && itemSpec.id == liveDepthSpec.id,
+                                        hapticsEnabled = hapticsEnabled,
+                                        onUpdateSpec = null,
+                                        renderCutoutLayer = false,
+                                        renderGestureLayer = false,
+                                        onMeasuredBoundsPx = {
+                                            if (itemSpec.id == liveDepthSpec.id) {
+                                                measuredNodeSizesPx["__DEPTH_TITLE__"] = it
+                                            }
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
 
                             if (useDstOutMask && activeCutoutResult != null) {
                                 val maskImageBitmap = remember(activeCutoutResult.maskBitmap) {
@@ -3537,6 +3572,294 @@ fun StudioInteractiveCanvas(
                         )
                     }
                 }
+                // On-canvas corner handles for Delete (top-left), Rotate (top-right), and Resize (bottom-right)
+                // on the currently selected foreground layer (not shown on base full-screen video or during mode overlays).
+                if (!isFullscreen &&
+                    !isDoodleDrawMode &&
+                    !isMaskEditMode &&
+                    !isMotionTrackMode &&
+                    !isPrivacyBlurEditMode &&
+                    !isManualCutoutBrushMode &&
+                    !isChromaEyedropperActive &&
+                    !isHslCanvasTouchActive
+                ) {
+                    val handleTarget = resolveCurrentlySelectedTarget()
+                    val latestOnDeleteAsset by rememberUpdatedState(onDeleteAsset)
+                    val latestOnUpdateTransform by rememberUpdatedState(onUpdateTransform)
+                    val latestOnUpdateSubtitleStyle by rememberUpdatedState(onUpdateSubtitleStyle)
+                    val latestOnUpdateDepth by rememberUpdatedState(onUpdateDepthTypography)
+                    val latestOnRemoveDepth by rememberUpdatedState(onRemoveDepthTypography)
+                    val latestOnUpdateVisuals by rememberUpdatedState(onUpdateVisualElements)
+                    val latestAllVisuals by rememberUpdatedState(project.visualElements)
+
+                    var handleBaseScale by remember { mutableFloatStateOf(1f) }
+                    var handleBaseRot by remember { mutableFloatStateOf(0f) }
+
+                    when (handleTarget) {
+                        is CanvasInteractiveTarget.VisualElementTarget -> {
+                            val activeEl = liveVisualElementOverride?.takeIf { it.id == handleTarget.element.id }
+                                ?: handleTarget.element
+                            val cx = activeEl.x.coerceIn(0.05f, 0.95f) * canvasWidthPx
+                            val cy = activeEl.y.coerceIn(0.05f, 0.95f) * canvasHeightPx
+                            val bw = (activeEl.width.coerceIn(0.08f, 1.0f) * canvasWidthPx * abs(activeEl.scale)).coerceAtLeast(72f)
+                            val bh = (activeEl.height.coerceIn(0.04f, 1.0f) * canvasHeightPx * abs(activeEl.scale)).coerceAtLeast(56f)
+                            SelectedLayerCornerHandles(
+                                centerXPx = cx,
+                                centerYPx = cy,
+                                boxWidthPx = bw,
+                                boxHeightPx = bh,
+                                rotationDegrees = activeEl.rotation,
+                                accentColor = Color(activeEl.accentColor),
+                                hapticsEnabled = hapticsEnabled,
+                                onDelete = {
+                                    val next = latestAllVisuals.filterNot { it.id == activeEl.id }
+                                    latestOnUpdateVisuals?.invoke(next, "Deleted prop")
+                                    onSelectVisualElement?.invoke(null)
+                                    liveVisualElementOverride = null
+                                },
+                                onRotateStart = {
+                                    handleBaseRot = activeEl.rotation
+                                    isTransformingSpecial = true
+                                    activeGestureTargetBadge = activeEl.type.label.uppercase()
+                                },
+                                onRotateDelta = { delta, snapped ->
+                                    val nextRot = handleBaseRot + delta
+                                    val finalRot = if (snapped) (Math.round(nextRot / 90f) * 90f) else nextRot
+                                    val updated = activeEl.copy(rotation = finalRot)
+                                    liveVisualElementOverride = updated
+                                },
+                                onRotateEnd = {
+                                    val final = liveVisualElementOverride
+                                    if (final != null) {
+                                        val next = latestAllVisuals.map { if (it.id == final.id) final else it }
+                                        latestOnUpdateVisuals?.invoke(next, "Rotated prop")
+                                    }
+                                    isTransformingSpecial = false
+                                    liveVisualElementOverride = null
+                                    activeGestureTargetBadge = null
+                                },
+                                onScaleStart = {
+                                    handleBaseScale = activeEl.scale
+                                    isTransformingSpecial = true
+                                    activeGestureTargetBadge = activeEl.type.label.uppercase()
+                                },
+                                onScaleRatio = { ratio ->
+                                    liveVisualElementOverride = activeEl.copy(
+                                        scale = (handleBaseScale * ratio).coerceIn(0.25f, 3.5f)
+                                    )
+                                },
+                                onScaleEnd = {
+                                    val final = liveVisualElementOverride
+                                    if (final != null) {
+                                        val next = latestAllVisuals.map { if (it.id == final.id) final else it }
+                                        latestOnUpdateVisuals?.invoke(next, "Resized prop")
+                                    }
+                                    isTransformingSpecial = false
+                                    liveVisualElementOverride = null
+                                    activeGestureTargetBadge = null
+                                },
+                                modifier = Modifier.zIndex(208f)
+                            )
+                        }
+
+                        is CanvasInteractiveTarget.DepthTitleTarget -> {
+                            val activeDepth = liveDepthSpec
+                            if (activeDepth.enabled && activeDepth.headline.isNotBlank()) {
+                                val cx = activeDepth.horizontalBias.coerceIn(0.05f, 0.95f) * canvasWidthPx
+                                val cy = activeDepth.verticalBias.coerceIn(0.05f, 0.95f) * canvasHeightPx
+                                val measured = measuredNodeSizesPx["__DEPTH_TITLE__"]
+                                val bw = (measured?.width?.toFloat() ?: (canvasWidthPx * 0.62f)).coerceAtLeast(110f)
+                                val bh = (measured?.height?.toFloat() ?: (canvasHeightPx * 0.16f)).coerceAtLeast(64f)
+                                SelectedLayerCornerHandles(
+                                    centerXPx = cx,
+                                    centerYPx = cy,
+                                    boxWidthPx = bw,
+                                    boxHeightPx = bh,
+                                    rotationDegrees = activeDepth.rotationDegrees,
+                                    accentColor = Color(activeDepth.accentColorHex),
+                                    hapticsEnabled = hapticsEnabled,
+                                    onDelete = {
+                                        if (latestOnRemoveDepth != null) {
+                                            latestOnRemoveDepth?.invoke(activeDepth.id)
+                                            onSelectDepthText?.invoke(null)
+                                        } else {
+                                            latestOnUpdateDepth?.invoke(activeDepth.copy(enabled = false))
+                                        }
+                                        specialCanvasSelection = null
+                                    },
+                                    onRotateStart = {
+                                        handleBaseRot = activeDepth.rotationDegrees
+                                        isTransformingSpecial = true
+                                        activeGestureTargetBadge = "DEPTH TEXT"
+                                    },
+                                    onRotateDelta = { delta, snapped ->
+                                        val nextRot = (handleBaseRot + delta).coerceIn(-45f, 45f)
+                                        val finalRot = if (snapped && abs(nextRot) < 3f) 0f else nextRot
+                                        liveDepthSpec = activeDepth.copy(rotationDegrees = finalRot)
+                                    },
+                                    onRotateEnd = {
+                                        latestOnUpdateDepth?.invoke(liveDepthSpec)
+                                        isTransformingSpecial = false
+                                        activeGestureTargetBadge = null
+                                    },
+                                    onScaleStart = {
+                                        handleBaseScale = activeDepth.scaleFactor
+                                        isTransformingSpecial = true
+                                        activeGestureTargetBadge = "DEPTH TEXT"
+                                    },
+                                    onScaleRatio = { ratio ->
+                                        liveDepthSpec = activeDepth.copy(
+                                            scaleFactor = (handleBaseScale * ratio).coerceIn(0.55f, 1.85f)
+                                        )
+                                    },
+                                    onScaleEnd = {
+                                        latestOnUpdateDepth?.invoke(liveDepthSpec)
+                                        isTransformingSpecial = false
+                                        activeGestureTargetBadge = null
+                                    },
+                                    modifier = Modifier.zIndex(208f)
+                                )
+                            }
+                        }
+
+                        is CanvasInteractiveTarget.SubtitleTarget -> {
+                            val subStyle = liveSubtitleStyle
+                            val cx = subStyle.horizontalPosition.coerceIn(0.05f, 0.95f) * canvasWidthPx
+                            val cy = subStyle.verticalPosition.coerceIn(0.05f, 0.95f) * canvasHeightPx
+                            val measured = measuredNodeSizesPx["__SUBTITLE__"]
+                            val bw = (measured?.width?.toFloat() ?: (canvasWidthPx * 0.72f)).coerceAtLeast(110f)
+                            val bh = (measured?.height?.toFloat() ?: (canvasHeightPx * 0.11f)).coerceAtLeast(52f)
+                            SelectedLayerCornerHandles(
+                                centerXPx = cx,
+                                centerYPx = cy,
+                                boxWidthPx = bw,
+                                boxHeightPx = bh,
+                                rotationDegrees = subStyle.rotationDegrees,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                hapticsEnabled = hapticsEnabled,
+                                onDelete = if (matchingSubtitleClip != null) {
+                                    {
+                                        latestOnDeleteAsset(
+                                            subtitleTrackForCanvas?.id ?: "track_subtitle",
+                                            matchingSubtitleClip.id
+                                        )
+                                        specialCanvasSelection = null
+                                    }
+                                } else null,
+                                onRotateStart = {
+                                    handleBaseRot = subStyle.rotationDegrees
+                                    isTransformingSpecial = true
+                                    activeGestureTargetBadge = "CAPTION"
+                                },
+                                onRotateDelta = { delta, snapped ->
+                                    val nextRot = (handleBaseRot + delta).coerceIn(-45f, 45f)
+                                    liveSubtitleStyle = subStyle.copy(
+                                        rotationDegrees = if (snapped && abs(nextRot) < 3f) 0f else nextRot
+                                    )
+                                },
+                                onRotateEnd = {
+                                    latestOnUpdateSubtitleStyle?.invoke(liveSubtitleStyle)
+                                    isTransformingSpecial = false
+                                    activeGestureTargetBadge = null
+                                },
+                                onScaleStart = {
+                                    handleBaseScale = subStyle.fontSizeSp
+                                    isTransformingSpecial = true
+                                    activeGestureTargetBadge = "CAPTION"
+                                },
+                                onScaleRatio = { ratio ->
+                                    liveSubtitleStyle = subStyle.copy(
+                                        fontSizeSp = (handleBaseScale * ratio).coerceIn(12f, 52f)
+                                    )
+                                },
+                                onScaleEnd = {
+                                    latestOnUpdateSubtitleStyle?.invoke(liveSubtitleStyle)
+                                    isTransformingSpecial = false
+                                    activeGestureTargetBadge = null
+                                },
+                                modifier = Modifier.zIndex(208f)
+                            )
+                        }
+
+                        is CanvasInteractiveTarget.TextTarget,
+                        is CanvasInteractiveTarget.OverlayTarget -> {
+                            val layer = when (handleTarget) {
+                                is CanvasInteractiveTarget.TextTarget -> handleTarget.layer
+                                is CanvasInteractiveTarget.OverlayTarget -> handleTarget.layer
+                                else -> null
+                            }
+                            if (layer != null && layer.trackType != TrackType.VIDEO) {
+                                val t = if (layer.clip.id == activeTransformClipId || layer.clip.id == selectedLayer?.clip?.id) {
+                                    liveTransform
+                                } else layer.clip.transform
+                                val cx = (0.5f + t.translateX * 0.5f) * canvasWidthPx
+                                val cy = (0.5f + t.translateY * 0.5f) * canvasHeightPx
+                                val measured = measuredNodeSizesPx[layer.clip.id]
+                                val baseW = measured?.width?.toFloat() ?: (canvasWidthPx * 0.42f)
+                                val baseH = measured?.height?.toFloat() ?: (canvasHeightPx * 0.22f)
+                                val bw = (baseW * abs(t.scaleX)).coerceAtLeast(80f)
+                                val bh = (baseH * abs(t.scaleY)).coerceAtLeast(56f)
+                                SelectedLayerCornerHandles(
+                                    centerXPx = cx,
+                                    centerYPx = cy,
+                                    boxWidthPx = bw,
+                                    boxHeightPx = bh,
+                                    rotationDegrees = t.rotationDegrees,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    hapticsEnabled = hapticsEnabled,
+                                    onDelete = {
+                                        latestOnDeleteAsset(layer.trackId, layer.clip.id)
+                                    },
+                                    onRotateStart = {
+                                        onBeginTransformEdit()
+                                        handleBaseRot = t.rotationDegrees
+                                        isTransforming = true
+                                        activeTransformClipId = layer.clip.id
+                                        activeGestureTargetBadge = layer.trackType.name
+                                    },
+                                    onRotateDelta = { delta, snapped ->
+                                        val nextRot = handleBaseRot + delta
+                                        val finalRot = if (snapped) (Math.round(nextRot / 90f) * 90f) else nextRot
+                                        val updated = t.copy(rotationDegrees = finalRot)
+                                        liveTransform = updated
+                                        rawTransform = updated
+                                        latestOnUpdateTransform(updated, false)
+                                    },
+                                    onRotateEnd = {
+                                        pendingClipTransformOverride = layer.clip.id to liveTransform
+                                        latestOnUpdateTransform(liveTransform, true)
+                                        isTransforming = false
+                                        activeGestureTargetBadge = null
+                                    },
+                                    onScaleStart = {
+                                        onBeginTransformEdit()
+                                        handleBaseScale = t.scaleX
+                                        isTransforming = true
+                                        activeTransformClipId = layer.clip.id
+                                        activeGestureTargetBadge = layer.trackType.name
+                                    },
+                                    onScaleRatio = { ratio ->
+                                        val nextScale = (handleBaseScale * ratio).coerceIn(0.20f, 3.5f)
+                                        val updated = t.copy(scaleX = nextScale, scaleY = nextScale)
+                                        liveTransform = updated
+                                        rawTransform = updated
+                                        latestOnUpdateTransform(updated, false)
+                                    },
+                                    onScaleEnd = {
+                                        pendingClipTransformOverride = layer.clip.id to liveTransform
+                                        latestOnUpdateTransform(liveTransform, true)
+                                        isTransforming = false
+                                        activeGestureTargetBadge = null
+                                    },
+                                    modifier = Modifier.zIndex(208f)
+                                )
+                            }
+                        }
+
+                        else -> Unit
+                    }
+                }
+
                 // Compact Canvas Layer Hierarchy Picker (lets users see & select exact layer in z-order: Caption -> Text -> Overlay -> Depth -> Video)
                 if (!isFullscreen && !isTransforming && !isTransformingSpecial && canvasLayerHierarchy.size > 1) {
                     val activeSelectedTarget = resolveCurrentlySelectedTarget()

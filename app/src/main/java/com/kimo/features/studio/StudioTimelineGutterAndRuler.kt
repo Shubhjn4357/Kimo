@@ -40,6 +40,7 @@ import com.kimo.core.model.EditorTrack
 import com.kimo.core.model.TrackType
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.visualelements.VisualElement
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
 
@@ -47,8 +48,10 @@ import com.kimo.design.tokens.KimoHaptics
 internal fun StudioTimelineTrackGutter(
     dynamicTracks: List<EditorTrack>,
     visualElementLanes: List<List<VisualElement>>,
+    depthTextLanes: List<List<com.kimo.core.model.DepthTypographySpec>> = emptyList(),
     showDepthTextLayer: Boolean,
     isDepthTextSelected: Boolean,
+    selectedDepthTextId: String? = null,
     selectedTrackId: String?,
     selectedVisualElementId: String?,
     pinnedTrackIds: Set<String>,
@@ -59,11 +62,13 @@ internal fun StudioTimelineTrackGutter(
     onSelectVisualElementLayer: ((VisualElement) -> Unit)?,
     onOpenPropsLayerDrawer: (() -> Unit)?,
     onSelectDepthTextLayer: (() -> Unit)?,
+    onSelectDepthTextItem: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
     onSelectClip: (trackId: String, clipId: String, seekStartUs: Long?) -> Unit,
     onTogglePinTrack: (String) -> Unit,
     onToggleTrackLock: (String) -> Unit,
     onToggleTrackVisibility: (String) -> Unit,
-    onToggleTrackMute: (String) -> Unit
+    onToggleTrackMute: (String) -> Unit,
+    onMoveTrackLayer: ((trackId: String, moveUp: Boolean) -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -94,7 +99,26 @@ internal fun StudioTimelineTrackGutter(
             )
         }
 
-        if (showDepthTextLayer) {
+        if (depthTextLanes.isNotEmpty()) {
+            depthTextLanes.forEachIndexed { laneIdx, laneItems ->
+                val laneSelected = isDepthTextSelected && laneItems.any {
+                    selectedDepthTextId == null || it.id == selectedDepthTextId
+                }
+                DepthTextTimelineLayerHeader(
+                    laneIndex = laneIdx,
+                    isSelected = laneSelected,
+                    hapticsEnabled = hapticsEnabled,
+                    onClick = {
+                        val first = laneItems.firstOrNull()
+                        if (first != null && onSelectDepthTextItem != null) {
+                            onSelectDepthTextItem(first)
+                        } else {
+                            onSelectDepthTextLayer?.invoke()
+                        }
+                    }
+                )
+            }
+        } else if (showDepthTextLayer) {
             DepthTextTimelineLayerHeader(
                 isSelected = isDepthTextSelected,
                 hapticsEnabled = hapticsEnabled,
@@ -124,7 +148,11 @@ internal fun StudioTimelineTrackGutter(
                     onTogglePin = { onTogglePinTrack(track.id) },
                     onToggleLock = { onToggleTrackLock(track.id) },
                     onToggleVis = { onToggleTrackVisibility(track.id) },
-                    onToggleMute = { onToggleTrackMute(track.id) }
+                    onToggleMute = { onToggleTrackMute(track.id) },
+                    canMoveUp = rowIdx > 0 && onMoveTrackLayer != null,
+                    canMoveDown = rowIdx < dynamicTracks.lastIndex && onMoveTrackLayer != null,
+                    onMoveUp = { onMoveTrackLayer?.invoke(track.id, true) },
+                    onMoveDown = { onMoveTrackLayer?.invoke(track.id, false) }
                 )
             }
         }
@@ -342,7 +370,7 @@ internal fun StudioTimelineDragFeedbackPill(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         shadowElevation = 0.dp,
-        border = BorderStroke(1.dp, KimoDesign.colors.info.copy(alpha = 0.72f)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, KimoDesign.colors.info.copy(alpha = 0.72f)),
         modifier = modifier
             .zIndex(98f)
             .fillMaxWidth()

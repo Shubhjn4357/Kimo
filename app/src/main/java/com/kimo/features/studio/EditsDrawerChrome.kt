@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.tokens.KimoHaptics
 
 internal data class EditsIconTabItem<T>(
@@ -189,8 +190,10 @@ internal fun EditsCleanGridCard(
         color = Color(0xFF1F2126),
         border = if (selected) {
             BorderStroke(2.dp, Color.White)
-        } else {
+        } else if (!LocalStudioBorderless.current) {
             BorderStroke(0.5.dp, Color.White.copy(alpha = 0.06f))
+        } else {
+            null
         },
         modifier = modifier
             .fillMaxWidth()

@@ -48,12 +48,37 @@ import com.kimo.core.model.DepthTypographySpec
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.visualelements.VisualElement
+import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.tokens.KimoHaptics
 import kotlin.math.roundToInt
 
 internal val OVERLAY_LAYER_TRACK_HEIGHT: Dp = 36.dp
 private const val MIN_DEPTH_DURATION_US: Long = 300_000L
 private const val MIN_PROP_DURATION_MS: Long = 300L
+
+/**
+ * Packs non-overlapping [DepthTypographySpec] items into compact horizontal timeline lanes so
+ * multiple Depth Text titles can coexist cleanly without visual collision.
+ */
+internal fun packDepthTextLanes(items: List<DepthTypographySpec>): List<List<DepthTypographySpec>> {
+    val enabled = items.filter { it.enabled && it.headline.isNotBlank() }
+    if (enabled.isEmpty()) return emptyList()
+    val sorted = enabled.sortedBy { it.startUs }
+    val lanes = mutableListOf<MutableList<DepthTypographySpec>>()
+    for (item in sorted) {
+        val start = item.startUs.coerceAtLeast(0L)
+        val targetLane = lanes.firstOrNull { lane ->
+            val lastEnd = lane.maxOf { maxOf(it.endUs, it.startUs + MIN_DEPTH_DURATION_US) }
+            start >= lastEnd
+        }
+        if (targetLane != null) {
+            targetLane.add(item)
+        } else {
+            lanes.add(mutableListOf(item))
+        }
+    }
+    return lanes
+}
 
 /**
  * Packs non-overlapping [VisualElement] items into compact horizontal timeline lanes.
@@ -86,9 +111,11 @@ internal fun DepthTextTimelineLayerHeader(
     isSelected: Boolean,
     hapticsEnabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    laneIndex: Int = 0
 ) {
     val view = LocalView.current
+    val tag = if (laneIndex == 0) "timeline_header_depth_text" else "timeline_header_depth_text_$laneIndex"
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -100,13 +127,13 @@ internal fun DepthTextTimelineLayerHeader(
                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                 onClick()
             }
-            .semantics { contentDescription = "Depth text layer" }
-            .testTag("timeline_header_depth_text"),
+            .semantics { contentDescription = "Depth text layer ${laneIndex + 1}" }
+            .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = EditorIcons.Text,
-            contentDescription = "Depth text layer",
+            contentDescription = "Depth text layer ${laneIndex + 1}",
             tint = if (isSelected) Color(0xFFA5B4FC) else Color(0xFF818CF8),
             modifier = Modifier.size(16.dp)
         )
@@ -148,7 +175,8 @@ internal fun VisualElementsTimelineLayerHeader(
 
 @Composable
 internal fun DepthTextTimelineLayerRow(
-    depthTypography: DepthTypographySpec,
+    laneItems: List<DepthTypographySpec>,
+    selectedDepthTextId: String?,
     totalDurationUs: Long,
     canvasWidth: Dp,
     leadOffsetDp: Dp,
@@ -159,23 +187,14 @@ internal fun DepthTextTimelineLayerRow(
     snapEnabled: Boolean = true,
     snapTargetsUs: List<Long> = emptyList(),
     onMagneticSnapChanged: (Long?) -> Unit = {},
-    onSelect: () -> Unit,
+    onSelect: (DepthTypographySpec) -> Unit,
     onUpdateDepthTypography: (DepthTypographySpec) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val borderless = LocalStudioBorderless.current
     val view = LocalView.current
     val density = LocalDensity.current
     val safeMaxUs = totalDurationUs.coerceAtLeast(MIN_DEPTH_DURATION_US)
-    val startUs = depthTypography.startUs.coerceIn(0L, safeMaxUs - MIN_DEPTH_DURATION_US)
-    val endUs = depthTypography.endUs.coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + MIN_DEPTH_DURATION_US))
-    val durationUs = (endUs - startUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
-
-    var moveDragPx by remember(startUs, endUs) { mutableFloatStateOf(0f) }
-    var trimStartDragPx by remember(startUs, endUs) { mutableFloatStateOf(0f) }
-    var trimEndDragPx by remember(startUs, endUs) { mutableFloatStateOf(0f) }
-    var lastSnappedLineUs by remember { mutableStateOf<Long?>(null) }
-
-    val latestSpec by rememberUpdatedState(depthTypography)
     val latestOnUpdate by rememberUpdatedState(onUpdateDepthTypography)
     val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
     val latestSnapTargets by rememberUpdatedState(snapTargetsUs)
@@ -183,70 +202,86 @@ internal fun DepthTextTimelineLayerRow(
     val latestOnSnapChanged by rememberUpdatedState(onMagneticSnapChanged)
     val snapThresholdUs = computeMagneticSnapThresholdUs(pxPerSecPx, density.density)
 
-    val rawMoveStartUs = (startUs + (moveDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
-        .coerceIn(0L, maxOf(0L, safeMaxUs - durationUs))
-    val snappedMoveStartUs = if (moveDragPx != 0f && snapEnabled) {
-        snapSpanMoveMagneticallyUs(rawMoveStartUs, durationUs, snapTargetsUs, snapThresholdUs).snappedUs
-    } else rawMoveStartUs
-    val effectiveStartUs = when {
-        trimStartDragPx != 0f -> {
-            val raw = (startUs + (trimStartDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
-                .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
-            if (snapEnabled) snapEdgeMagneticallyUs(raw, snapTargetsUs, snapThresholdUs).snappedUs
-                .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L)) else raw
-        }
-        moveDragPx != 0f -> snappedMoveStartUs
-        else -> startUs
-    }
-    val effectiveEndUs = when {
-        trimEndDragPx != 0f -> {
-            val raw = (endUs + (trimEndDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
-                .coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs))
-            if (snapEnabled) snapEdgeMagneticallyUs(raw, snapTargetsUs, snapThresholdUs).snappedUs
-                .coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs)) else raw
-        }
-        moveDragPx != 0f -> snappedMoveStartUs + durationUs
-        else -> endUs
-    }
-    val effectiveDurUs = (effectiveEndUs - effectiveStartUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
-
-    val leftDp = leadOffsetDp + pxPerSecDp * (effectiveStartUs / 1_000_000f)
-    val rawWidthDp = pxPerSecDp * (effectiveDurUs / 1_000_000f)
-    val widthDp = rawWidthDp.coerceAtLeast(56.dp)
-    val leftPx = with(density) { leftDp.roundToPx() }
-
     Box(
         modifier = modifier
             .width(canvasWidth)
             .height(OVERLAY_LAYER_TRACK_HEIGHT)
             .background(Color.White.copy(alpha = 0.02f))
     ) {
-        Surface(
-            shape = RoundedCornerShape(9.dp),
-            color = if (isSelected) Color(0xFF4338CA) else Color(0xFF312E81),
-            border = BorderStroke(
-                width = if (isSelected) 1.8.dp else 0.9.dp,
-                color = if (isSelected) Color(0xFFC7D2FE) else Color(0xFF818CF8).copy(alpha = 0.55f)
-            ),
-            modifier = Modifier
-                .offset { IntOffset(leftPx, 0) }
-                .width(widthDp)
-                .fillMaxHeight()
-                .padding(vertical = 2.dp)
-                .testTag("timeline_depth_text_clip")
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Draggable & tappable body
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+        laneItems.forEachIndexed { idx, depthTypography ->
+            key(depthTypography.id) {
+                val itemSelected = isSelected && (selectedDepthTextId == null || selectedDepthTextId == depthTypography.id)
+                val startUs = depthTypography.startUs.coerceIn(0L, safeMaxUs - MIN_DEPTH_DURATION_US)
+                val endUs = depthTypography.endUs.coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + MIN_DEPTH_DURATION_US))
+                val durationUs = (endUs - startUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
+
+                var moveDragPx by remember(depthTypography.id, startUs, endUs) { mutableFloatStateOf(0f) }
+                var trimStartDragPx by remember(depthTypography.id, startUs, endUs) { mutableFloatStateOf(0f) }
+                var trimEndDragPx by remember(depthTypography.id, startUs, endUs) { mutableFloatStateOf(0f) }
+                var lastSnappedLineUs by remember(depthTypography.id) { mutableStateOf<Long?>(null) }
+
+                val latestSpec by rememberUpdatedState(depthTypography)
+
+                val rawMoveStartUs = (startUs + (moveDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
+                    .coerceIn(0L, maxOf(0L, safeMaxUs - durationUs))
+                val snappedMoveStartUs = if (moveDragPx != 0f && snapEnabled) {
+                    snapSpanMoveMagneticallyUs(rawMoveStartUs, durationUs, snapTargetsUs, snapThresholdUs).snappedUs
+                } else rawMoveStartUs
+                val effectiveStartUs = when {
+                    trimStartDragPx != 0f -> {
+                        val raw = (startUs + (trimStartDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
+                            .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+                        if (snapEnabled) snapEdgeMagneticallyUs(raw, snapTargetsUs, snapThresholdUs).snappedUs
+                            .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L)) else raw
+                    }
+                    moveDragPx != 0f -> snappedMoveStartUs
+                    else -> startUs
+                }
+                val effectiveEndUs = when {
+                    trimEndDragPx != 0f -> {
+                        val raw = (endUs + (trimEndDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
+                            .coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs))
+                        if (snapEnabled) snapEdgeMagneticallyUs(raw, snapTargetsUs, snapThresholdUs).snappedUs
+                            .coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs)) else raw
+                    }
+                    moveDragPx != 0f -> snappedMoveStartUs + durationUs
+                    else -> endUs
+                }
+                val effectiveDurUs = (effectiveEndUs - effectiveStartUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
+
+                val leftDp = leadOffsetDp + pxPerSecDp * (effectiveStartUs / 1_000_000f)
+                val rawWidthDp = pxPerSecDp * (effectiveDurUs / 1_000_000f)
+                val widthDp = rawWidthDp.coerceAtLeast(56.dp)
+                val leftPx = with(density) { leftDp.roundToPx() }
+                val clipTag = if (idx == 0) "timeline_depth_text_clip" else "timeline_depth_text_clip_${depthTypography.id}"
+
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = if (itemSelected) Color(0xFF4338CA) else Color(0xFF312E81),
+                    border = when {
+                        itemSelected -> BorderStroke(1.8.dp, Color(0xFFC7D2FE))
+                        !borderless -> BorderStroke(0.9.dp, Color(0xFF818CF8).copy(alpha = 0.55f))
+                        else -> null
+                    },
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 12.dp)
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onSelect()
-                        }
+                        .offset { IntOffset(leftPx, 0) }
+                        .width(widthDp)
+                        .fillMaxHeight()
+                        .padding(vertical = 2.dp)
+                        .testTag(clipTag)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Draggable & tappable body
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp)
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    onSelect(depthTypography)
+                                }
                         .pointerInput(depthTypography.startUs, depthTypography.endUs, safeMaxUs) {
                             detectHorizontalDragGestures(
                                 onDragEnd = {
@@ -423,9 +458,11 @@ internal fun DepthTextTimelineLayerRow(
                             .width(2.5.dp)
                             .height(14.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
+                            .background(Color.White.copy(alpha = if (itemSelected) 0.92f else 0.45f))
                     )
                 }
+            }
+        }
             }
         }
     }
@@ -449,6 +486,7 @@ internal fun VisualElementTimelineLayerRow(
     onUpdateElements: (List<VisualElement>, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val borderless = LocalStudioBorderless.current
     val view = LocalView.current
     val density = LocalDensity.current
     val safeMaxMs = (totalDurationUs / 1_000L).coerceAtLeast(MIN_PROP_DURATION_MS)
@@ -518,10 +556,11 @@ internal fun VisualElementTimelineLayerRow(
             Surface(
                 shape = RoundedCornerShape(9.dp),
                 color = if (el.visible) bgColor else bgColor.copy(alpha = 0.50f),
-                border = BorderStroke(
-                    width = if (isSelected) 1.8.dp else 0.9.dp,
-                    color = if (isSelected) Color(0xFFBAE6FD) else accentColor.copy(alpha = 0.65f)
-                ),
+                border = when {
+                    isSelected -> BorderStroke(1.8.dp, Color(0xFFBAE6FD))
+                    !borderless -> BorderStroke(0.9.dp, accentColor.copy(alpha = 0.65f))
+                    else -> null
+                },
                 modifier = Modifier
                     .offset { IntOffset(leftPx, 0) }
                     .width(widthDp)

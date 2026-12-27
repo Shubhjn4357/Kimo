@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import com.kimo.design.components.StudioExpressiveSwitch
 import androidx.compose.material3.Text
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -193,10 +194,13 @@ internal fun StudioScreenDemoPanel(
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = Color.Transparent,
-                            border = BorderStroke(
-                                width = if (selected) 2.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                            ),
+                            border = if (selected) {
+                                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier.testTag("screen_demo_wallpaper_${preset.name.lowercase()}")
                         ) {
                             Column(
@@ -364,11 +368,13 @@ internal fun StudioScreenDemoPanel(
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerLowest
                             },
-                            border = BorderStroke(
-                                1.dp,
-                                if (isPlayheadInside) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
-                            ),
+                            border = if (isPlayheadInside) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.24f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -543,7 +549,7 @@ internal fun StudioScreenDemoPanel(
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)) else null
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
 
 private enum class DepthEditorMode(val label: String) {
     TEMPLATES("Templates"),
+    LAYERS("Layers"),
     TEXT("Text"),
     MASK_3D("Mask & 3D"),
     STYLE("Style"),
@@ -127,7 +128,13 @@ fun StudioDepthTypographyPanel(
     onAiStyleDepthTypography: () -> Unit,
     onSaveAsCustomTemplate: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
-    templateStore: DepthTextTemplateStore? = null
+    templateStore: DepthTextTemplateStore? = null,
+    depthTypographyItems: List<DepthTypographySpec> = emptyList(),
+    selectedDepthTextId: String? = null,
+    playheadUs: Long = 0L,
+    onSelectDepthText: ((String) -> Unit)? = null,
+    onAddDepthTypography: ((DepthTypographySpec) -> Unit)? = null,
+    onRemoveDepthTypography: ((String) -> Unit)? = null
 ) {
     val view = LocalView.current
     val context = LocalContext.current
@@ -222,8 +229,35 @@ fun StudioDepthTypographyPanel(
                 testTag = "depth_text_enable_switch"
             )
             Spacer(modifier = Modifier.width(6.dp))
+            if (onAddDepthTypography != null) {
+                StudioBorderlessButton(
+                    text = "+ New",
+                    leadingIcon = AppIcons.Add,
+                    onClick = {
+                        KimoHaptics.performConfirm(view, hapticsEnabled)
+                        val startUs = playheadUs.coerceAtLeast(0L)
+                        val maxEnd = projectDurationUs.coerceAtLeast(startUs + 3_000_000L)
+                        val endUs = (startUs + 3_500_000L).coerceAtMost(maxEnd)
+                        val starter = activeTemplate ?: DepthTextTemplateEngine.builtInTemplates.first()
+                        val newSpec = DepthTextTemplateEngine.applyTemplate(
+                            DepthTypographySpec(
+                                id = "depth_${System.currentTimeMillis()}_${depthTypographyItems.size + 1}",
+                                enabled = true,
+                                headline = "TITLE ${depthTypographyItems.size + 1}",
+                                startUs = startUs,
+                                endUs = endUs
+                            ),
+                            starter
+                        )
+                        onAddDepthTypography(newSpec)
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "depth_text_add_layer_button"
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+            }
             StudioBorderlessButton(
-                text = "AI Style",
+                text = "AI",
                 leadingIcon = AppIcons.Sparkle,
                 selected = true,
                 onClick = {
@@ -301,20 +335,15 @@ fun StudioDepthTypographyPanel(
             return
         }
 
-        // Show the compact live preview card only when fine-tuning (Templates grid already shows live previews + main canvas above)
-        if (editorMode != DepthEditorMode.TEMPLATES) {
-            DepthTextLivePreviewCard(
-                spec = depthTypography,
-                activeTemplateName = activeTemplate?.name ?: "Custom",
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        val depthIconTabs = remember {
+        val layerCount = depthTypographyItems.ifEmpty {
+            if (depthTypography.enabled) listOf(depthTypography) else emptyList()
+        }.size
+        val depthIconTabs = remember(layerCount) {
             listOf(
                 EditsIconTabItem(DepthEditorMode.TEMPLATES, "Templates", "depth_editor_mode_0", icon = EditorIcons.Layers),
+                EditsIconTabItem(DepthEditorMode.LAYERS, if (layerCount > 1) "Layers ($layerCount)" else "Layers", "depth_editor_mode_layers", icon = AppIcons.Copy),
                 EditsIconTabItem(DepthEditorMode.TEXT, "Text", "depth_editor_mode_1", textGlyph = "Aa"),
-                EditsIconTabItem(DepthEditorMode.MASK_3D, "Mask and 3D", "depth_editor_mode_2", icon = EditorIcons.Tune),
+                EditsIconTabItem(DepthEditorMode.MASK_3D, "3D", "depth_editor_mode_2", icon = EditorIcons.Tune),
                 EditsIconTabItem(DepthEditorMode.STYLE, "Style", "depth_editor_mode_3", isColorWheel = true),
                 EditsIconTabItem(DepthEditorMode.MOTION, "Motion", "depth_editor_mode_4", icon = EditorIcons.Motion)
             )
@@ -327,32 +356,134 @@ fun StudioDepthTypographyPanel(
         )
 
         when (editorMode) {
-            DepthEditorMode.TEMPLATES -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            DepthEditorMode.LAYERS -> {
+                val itemsList = depthTypographyItems.ifEmpty { listOf(depthTypography) }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("depth_layers_tab")
                 ) {
-                    Text(
-                        text = "${filteredTemplates.size} Templates",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (activeTemplate != null) {
+                    if (onAddDepthTypography != null) {
                         StudioBorderlessButton(
-                            text = "Reset",
-                            leadingIcon = AppIcons.Reset,
+                            text = "Add Depth Text at Playhead",
+                            leadingIcon = AppIcons.Add,
+                            selected = true,
                             onClick = {
-                                onUpdateDepthTypography(
-                                    DepthTextTemplateEngine.applyTemplate(depthTypography, activeTemplate)
+                                KimoHaptics.performConfirm(view, hapticsEnabled)
+                                val startUs = playheadUs.coerceAtLeast(0L)
+                                val maxEnd = projectDurationUs.coerceAtLeast(startUs + 3_000_000L)
+                                val endUs = (startUs + 3_500_000L).coerceAtMost(maxEnd)
+                                val starter = activeTemplate ?: DepthTextTemplateEngine.builtInTemplates.first()
+                                onAddDepthTypography(
+                                    DepthTextTemplateEngine.applyTemplate(
+                                        DepthTypographySpec(
+                                            id = "depth_${System.currentTimeMillis()}_${itemsList.size + 1}",
+                                            enabled = true,
+                                            headline = "TITLE ${itemsList.size + 1}",
+                                            startUs = startUs,
+                                            endUs = endUs
+                                        ),
+                                        starter
+                                    )
                                 )
                             },
                             hapticsEnabled = hapticsEnabled,
-                            testTag = "depth_template_reset_btn"
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "depth_layers_add_btn"
                         )
                     }
+                    itemsList.forEachIndexed { idx, item ->
+                        val isCurrent = item.id == (selectedDepthTextId ?: depthTypography.id)
+                        val startSec = item.startUs / 1_000_000f
+                        val endSec = item.endUs / 1_000_000f
+                        Surface(
+                            onClick = {
+                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                onSelectDepthText?.invoke(item.id)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("depth_layer_row_${item.id}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(item.accentColorHex))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.headline.ifBlank { "Depth Title ${idx + 1}" },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "%.1fs – %.1fs", startSec, endSec),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (onAddDepthTypography != null) {
+                                    IconButton(
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            onAddDepthTypography(
+                                                item.copy(
+                                                    id = "depth_${System.currentTimeMillis()}_${itemsList.size + 1}",
+                                                    startUs = (item.endUs + 100_000L).coerceAtMost((projectDurationUs - 1_000_000L).coerceAtLeast(0L)),
+                                                    endUs = (item.endUs + 100_000L + (item.endUs - item.startUs).coerceAtLeast(1_500_000L))
+                                                        .coerceAtMost(projectDurationUs.coerceAtLeast(item.endUs + 1_600_000L))
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("depth_layer_duplicate_${item.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Copy,
+                                            contentDescription = "Duplicate depth text layer",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                if (onRemoveDepthTypography != null) {
+                                    IconButton(
+                                        onClick = {
+                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            onRemoveDepthTypography(item.id)
+                                        },
+                                        modifier = Modifier.testTag("depth_layer_delete_${item.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Delete,
+                                            contentDescription = "Delete depth text layer",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+
+            DepthEditorMode.TEMPLATES -> {
 
                 EditsUnderlineTabRow(
                     items = DepthTextFilter.entries,

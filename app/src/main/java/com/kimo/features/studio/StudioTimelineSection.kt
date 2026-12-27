@@ -417,11 +417,14 @@ fun StudioTimelineSection(
             listOfNotNull(state.project.tracks.firstOrNull { it.type == TrackType.VIDEO } ?: state.project.tracks.firstOrNull())
         }
     }
-    val showDepthTextLayer = state.project.depthTypography.enabled
+    val depthTextLanes = remember(state.project.depthTypography, state.project.depthTypographyItems) {
+        packDepthTextLanes(state.project.effectiveDepthTypographyItems())
+    }
+    val showDepthTextLayer = depthTextLanes.isNotEmpty()
     val visualElementLanes = remember(state.project.visualElements) {
         packVisualElementLanes(state.project.visualElements)
     }
-    val extraOverlayLayerCount = (if (showDepthTextLayer) 1 else 0) + visualElementLanes.size
+    val extraOverlayLayerCount = depthTextLanes.size + visualElementLanes.size
     val extraOverlayLayersHeightDp = if (extraOverlayLayerCount > 0) {
         (OVERLAY_LAYER_TRACK_HEIGHT + TRACK_ROW_SPACING) * extraOverlayLayerCount
     } else {
@@ -653,8 +656,10 @@ fun StudioTimelineSection(
                         StudioTimelineTrackGutter(
                             dynamicTracks = dynamicTracks,
                             visualElementLanes = visualElementLanes,
+                            depthTextLanes = depthTextLanes,
                             showDepthTextLayer = showDepthTextLayer,
                             isDepthTextSelected = state.isDepthTextSelected,
+                            selectedDepthTextId = state.selectedDepthTextId,
                             selectedTrackId = state.selectedTrackId,
                             selectedVisualElementId = state.selectedVisualElementId,
                             pinnedTrackIds = pinnedTrackIds,
@@ -665,13 +670,15 @@ fun StudioTimelineSection(
                             onSelectVisualElementLayer = hostCallbacks.onSelectVisualElementLayer,
                             onOpenPropsLayerDrawer = hostCallbacks.onOpenPropsLayerDrawer,
                             onSelectDepthTextLayer = hostCallbacks.onSelectDepthTextLayer,
+                            onSelectDepthTextItem = hostCallbacks.onSelectDepthTextItem,
                             onSelectClip = clipCallbacks.onSelectClip,
                             onTogglePinTrack = { tid ->
                                 pinnedTrackIds = if (tid in pinnedTrackIds) pinnedTrackIds - tid else pinnedTrackIds + tid
                             },
                             onToggleTrackLock = hostCallbacks.onToggleTrackLock,
                             onToggleTrackVisibility = hostCallbacks.onToggleTrackVisibility,
-                            onToggleTrackMute = hostCallbacks.onToggleTrackMute
+                            onToggleTrackMute = hostCallbacks.onToggleTrackMute,
+                            onMoveTrackLayer = hostCallbacks.onMoveTrackLayer
                         )
 
                         Box(

@@ -2,20 +2,20 @@ package com.kimo.core.rendering
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Camera
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
-import android.graphics.BlurMaskFilter
-import android.graphics.Camera
-import android.graphics.Matrix
-import android.graphics.Path
-import android.graphics.PorterDuffColorFilter
 import androidx.annotation.OptIn
 import androidx.core.content.res.ResourcesCompat
 import androidx.media3.common.util.UnstableApi
@@ -30,6 +30,7 @@ import com.kimo.core.depth.DepthRenderModulePlan
 import com.kimo.core.depth.DepthTextTemplateEngine
 import com.kimo.core.model.DepthRevealAnimation
 import com.kimo.core.model.DepthTypographySpec
+import com.kimo.core.model.EditorClip
 import com.kimo.core.model.EditorProject
 import com.kimo.core.model.MediaType
 import com.kimo.core.timeline.TimelineEngine
@@ -40,9 +41,9 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Hardware-accelerated Media3 [BitmapOverlay] that bakes all 25 parameter-driven
- * Depth Typography templates AND ML Kit foreground subject alpha cutouts directly
- * into exported MP4 frames with parity to the live Studio preview.
+ * Hardware-accelerated Media3 [BitmapOverlay] that bakes **all** active parameter-driven
+ * Depth Typography layers AND ML Kit foreground subject alpha cutouts directly into exported
+ * MP4 frames at crisp resolution with 1:1 scaling parity to the live Studio preview.
  * Uses its own immutable Paint/Camera/Matrix instances — never sharing mutable shaders with preview.
  */
 @OptIn(UnstableApi::class)
@@ -54,18 +55,27 @@ class DepthTypographyBurnInOverlay(
     private val targetHeight: Int
 ) : BitmapOverlay() {
 
-    private val spec: DepthTypographySpec = project.depthTypography
-    private val plan: DepthRenderModulePlan = DepthTextTemplateEngine.resolveModulePlan(spec)
+    private data class CompiledDepthLayer(
+        val spec: DepthTypographySpec,
+        val plan: DepthRenderModulePlan
+    )
+
+    private val layers: List<CompiledDepthLayer> = project.effectiveDepthTypographyItems()
+        .filter { it.enabled && it.headline.isNotBlank() }
+        .map { CompiledDepthLayer(spec = it, plan = DepthTextTemplateEngine.resolveModulePlan(it)) }
+
     private val flattenedProject: EditorProject =
         TimelineEngine.flattenCompoundClipsForPlaybackAndExport(project)
     private val assetMap = flattenedProject.assets.associateBy { it.id }
 
-    private val overlayScale: Float = run {
-        val maxEdge = maxOf(targetWidth, targetHeight).coerceAtLeast(320)
-        if (maxEdge > 960) 960f / maxEdge.toFloat() else 1f
-    }
+    // Keep full crisp resolution up to 1080p (1920px max edge); cap 4K down to 1920px to stay OOM-safe.
+    private val overlayScale: Float = computeOverlayScale(targetWidth, targetHeight)
     private val renderWidth: Int = (targetWidth * overlayScale).roundToInt().coerceAtLeast(320)
     private val renderHeight: Int = (targetHeight * overlayScale).roundToInt().coerceAtLeast(320)
+
+    // Matches Compose preview's 360.dp baseline so shadows, blurs, bevels, and 3D camera distance scale 1:1.
+    private val uiScale: Float = (minOf(targetWidth, targetHeight).toFloat() / 360f).coerceAtLeast(0.5f)
+    private val cutoutMaxDimension: Int = maxOf(renderWidth, renderHeight).coerceIn(640, 1080)
 
     private val frameBitmap: Bitmap = Bitmap.createBitmap(
         renderWidth,
@@ -76,28 +86,12 @@ class DepthTypographyBurnInOverlay(
         scale(overlayScale, overlayScale)
     }
 
-    private val headlineTypeface: Typeface by lazy {
-        val resId = when (spec.fontId.lowercase()) {
-            "anton" -> R.font.anton
-            "oswald" -> R.font.oswald
-            "syne" -> R.font.syne
-            "playfair_display" -> R.font.playfair_display
-            "bebas_neue" -> R.font.bebas_neue
-            "instrument_serif" -> R.font.instrument_serif
-            "space_grotesk" -> R.font.space_grotesk
-            else -> R.font.anton
-        }
-        runCatching { ResourcesCompat.getFont(context, resId) }.getOrNull()
-            ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-    }
-
+    private val typefaceCache = mutableMapOf<String, Typeface>()
     private val headlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = headlineTypeface
     }
     private val layerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = headlineTypeface
     }
     private val rayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -113,12 +107,27 @@ class DepthTypographyBurnInOverlay(
 
     private var lastFrameSignature: String? = null
 
-    override fun getBitmap(presentationTimeUs: Long): Bitmap {
-        val activeWindow = spec.enabled &&
-            spec.headline.isNotBlank() &&
-            presentationTimeUs in spec.startUs..spec.endUs
+    private fun resolveTypeface(fontId: String): Typeface {
+        val key = fontId.lowercase()
+        return typefaceCache.getOrPut(key) {
+            val resId = when (key) {
+                "anton" -> R.font.anton
+                "oswald" -> R.font.oswald
+                "syne" -> R.font.syne
+                "playfair_display" -> R.font.playfair_display
+                "bebas_neue" -> R.font.bebas_neue
+                "instrument_serif" -> R.font.instrument_serif
+                "space_grotesk" -> R.font.space_grotesk
+                else -> R.font.anton
+            }
+            runCatching { ResourcesCompat.getFont(context, resId) }.getOrNull()
+                ?: Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+    }
 
-        if (!activeWindow) {
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        val activeLayers = layers.filter { presentationTimeUs in it.spec.startUs..it.spec.endUs }
+        if (activeLayers.isEmpty()) {
             if (lastFrameSignature != "EMPTY") {
                 canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                 lastFrameSignature = "EMPTY"
@@ -126,22 +135,27 @@ class DepthTypographyBurnInOverlay(
             return frameBitmap
         }
 
-        val revealSpeed = spec.revealSpeed.coerceIn(0.4f, 2.5f)
-        val revealDurationUs = (1_150_000f / revealSpeed).toLong().coerceAtLeast(250_000L)
-        val rawProgress = ((presentationTimeUs - spec.startUs).toFloat() / revealDurationUs.toFloat())
-            .coerceIn(0f, 1f)
-        val eased = 1f - (1f - rawProgress) * (1f - rawProgress) * (1f - rawProgress)
-
-        val quantizedAnimStep = (eased * 45f).roundToInt()
         val cutoutBucketMs = SubjectCutoutMaskEngine.quantizeTimestampBucketUs(
             presentationTimeUs,
             SubjectCutoutMaskEngine.EXPORT_BUCKET_INTERVAL_US
         ) / 1_000L
-        val signature = DepthTextTemplateEngine.specRenderSignature(
-            spec = spec,
-            quantizedAnimStep = quantizedAnimStep,
-            cutoutBucketMs = cutoutBucketMs
-        )
+
+        val signature = buildString {
+            activeLayers.forEach { layer ->
+                val eased = computeEasedProgress(layer.spec, presentationTimeUs).second
+                val quantizedAnimStep = (eased * 45f).roundToInt()
+                append(layer.spec.id)
+                append(':')
+                append(
+                    DepthTextTemplateEngine.specRenderSignature(
+                        spec = layer.spec,
+                        quantizedAnimStep = quantizedAnimStep,
+                        cutoutBucketMs = cutoutBucketMs
+                    )
+                )
+                append('|')
+            }
+        }
         if (signature == lastFrameSignature) {
             return frameBitmap
         }
@@ -149,32 +163,68 @@ class DepthTypographyBurnInOverlay(
 
         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
 
-        // Optional Volumetric light beams behind text
-        if (plan.lightingMode == DepthLightingMode.VOLUMETRIC) {
-            drawVolumetricRays(rawProgress)
-        }
-
-        // LAYER 2: Draw parameter-driven typography behind subject
-        drawEditorialTypography(rawProgress, eased)
-
-        // LAYER 3: Composite Subject Shadow, Rim Halo, and ML Kit foreground cutout
-        if (plan.requiresForegroundCutout) {
-            val cutout = extractActiveCutoutAt(presentationTimeUs)
-            if (cutout != null && !cutout.isRecycled) {
-                drawSubjectShadowAndRim(cutout)
-                drawCenterCropBitmap(cutout, cutoutPaint, 0f, 0f)
+        // LAYER 1: Optional volumetric light beams behind all active depth headlines
+        activeLayers.forEach { layer ->
+            if (layer.plan.lightingMode == DepthLightingMode.VOLUMETRIC) {
+                val (rawProgress, _) = computeEasedProgress(layer.spec, presentationTimeUs)
+                drawVolumetricRays(layer.spec, rawProgress)
             }
         }
 
-        // LAYER 4: SPLIT_SANDWICH front kicker floating in front of subject
-        if (plan.splitSandwich && spec.kicker.isNotBlank()) {
-            drawSplitSandwichFrontKicker(eased)
+        // LAYER 2: Draw every behind-subject depth text layer
+        val behindLayers = activeLayers.filter { it.plan.requiresForegroundCutout }
+        behindLayers.forEach { layer ->
+            val (rawProgress, eased) = computeEasedProgress(layer.spec, presentationTimeUs)
+            drawEditorialTypography(layer.spec, layer.plan, rawProgress, eased)
+        }
+
+        // LAYER 3: Single shared ML Kit foreground cutout composite per frame (with active clip transform parity!)
+        if (behindLayers.isNotEmpty()) {
+            val cutoutOwner = behindLayers.last()
+            val activeClip = resolveActiveVisualClip(presentationTimeUs)
+            val cutout = activeClip?.let {
+                extractActiveCutoutAt(
+                    clip = it,
+                    spec = cutoutOwner.spec,
+                    presentationTimeUs = presentationTimeUs
+                )
+            }
+            if (cutout != null && !cutout.isRecycled && activeClip != null) {
+                behindLayers.forEach { layer ->
+                    if (layer.plan.subjectShadowEnabled || layer.plan.subjectEdgeRimEnabled) {
+                        drawSubjectShadowAndRim(cutout, layer.spec, layer.plan, activeClip)
+                    }
+                }
+                drawTransformedCutoutBitmap(cutout, activeClip, cutoutPaint, 0f, 0f)
+            }
+        }
+
+        // LAYER 4: Draw foreground depth layers (no occlusion) and SPLIT_SANDWICH front kickers
+        val frontLayers = activeLayers.filter { !it.plan.requiresForegroundCutout }
+        frontLayers.forEach { layer ->
+            val (rawProgress, eased) = computeEasedProgress(layer.spec, presentationTimeUs)
+            drawEditorialTypography(layer.spec, layer.plan, rawProgress, eased)
+        }
+        activeLayers.forEach { layer ->
+            if (layer.plan.splitSandwich && layer.spec.kicker.isNotBlank()) {
+                val (_, eased) = computeEasedProgress(layer.spec, presentationTimeUs)
+                drawSplitSandwichFrontKicker(layer.spec, layer.plan, eased)
+            }
         }
 
         return frameBitmap
     }
 
-    private fun drawVolumetricRays(progress: Float) {
+    private fun computeEasedProgress(spec: DepthTypographySpec, presentationTimeUs: Long): Pair<Float, Float> {
+        val revealSpeed = spec.revealSpeed.coerceIn(0.4f, 2.5f)
+        val revealDurationUs = (1_150_000f / revealSpeed).toLong().coerceAtLeast(250_000L)
+        val rawProgress = ((presentationTimeUs - spec.startUs).toFloat() / revealDurationUs.toFloat())
+            .coerceIn(0f, 1f)
+        val eased = 1f - (1f - rawProgress) * (1f - rawProgress) * (1f - rawProgress)
+        return rawProgress to eased
+    }
+
+    private fun drawVolumetricRays(spec: DepthTypographySpec, progress: Float) {
         val w = targetWidth.toFloat()
         val h = targetHeight.toFloat()
         val accentArgb = spec.accentColorHex.toInt()
@@ -207,12 +257,17 @@ class DepthTypographyBurnInOverlay(
         }
     }
 
-    private fun drawSubjectShadowAndRim(cutout: Bitmap) {
+    private fun drawSubjectShadowAndRim(
+        cutout: Bitmap,
+        spec: DepthTypographySpec,
+        plan: DepthRenderModulePlan,
+        clip: EditorClip
+    ) {
         val accentArgb = spec.accentColorHex.toInt()
         if (plan.subjectShadowEnabled) {
             val alpha = ((0.35f + spec.shadowOpacity.coerceIn(0f, 1f) * 0.55f) * 255f).roundToInt().coerceIn(50, 225)
             shadowCutoutPaint.colorFilter = PorterDuffColorFilter(Color.argb(alpha, 0, 0, 0), PorterDuff.Mode.SRC_IN)
-            drawCenterCropBitmap(cutout, shadowCutoutPaint, 16f, 20f)
+            drawTransformedCutoutBitmap(cutout, clip, shadowCutoutPaint, 5.2f * uiScale, 6.5f * uiScale)
             shadowCutoutPaint.colorFilter = null
         }
         if (plan.subjectEdgeRimEnabled) {
@@ -221,36 +276,44 @@ class DepthTypographyBurnInOverlay(
                 Color.argb(rimAlpha, Color.red(accentArgb), Color.green(accentArgb), Color.blue(accentArgb)),
                 PorterDuff.Mode.SRC_IN
             )
-            drawCenterCropBitmap(cutout, shadowCutoutPaint, -6f, 0f)
-            drawCenterCropBitmap(cutout, shadowCutoutPaint, 6f, 0f)
+            val rimOffset = 2.0f * uiScale
+            drawTransformedCutoutBitmap(cutout, clip, shadowCutoutPaint, -rimOffset, 0f)
+            drawTransformedCutoutBitmap(cutout, clip, shadowCutoutPaint, rimOffset, 0f)
             shadowCutoutPaint.colorFilter = null
         }
     }
 
-    private fun drawSplitSandwichFrontKicker(eased: Float) {
+    private fun drawSplitSandwichFrontKicker(
+        spec: DepthTypographySpec,
+        plan: DepthRenderModulePlan,
+        eased: Float
+    ) {
         val w = targetWidth.toFloat()
         val h = targetHeight.toFloat()
-        val baseTextPx = (w * 0.21f * spec.scaleFactor.coerceIn(0.65f, 1.65f)).coerceIn(w * 0.09f, w * 0.34f)
-        val kickerPx = (baseTextPx * 0.28f).coerceIn(22f, baseTextPx * 0.34f)
+        val baseTextPx = computeExportHeadlinePx(w, h, spec, plan.giantBackground)
+        val kickerPx = (baseTextPx * 0.28f).coerceIn(10f * uiScale, 28f * uiScale)
         val centerX = w * spec.horizontalBias.coerceIn(0.05f, 0.95f)
         val frontY = h * (spec.verticalBias + 0.30f).coerceIn(0.05f, 0.95f)
+        kickerPaint.typeface = resolveTypeface(spec.fontId)
         kickerPaint.textSize = kickerPx
         kickerPaint.letterSpacing = 0.24f
         kickerPaint.color = spec.accentColorHex.toInt()
         kickerPaint.alpha = (eased * 255f).roundToInt().coerceIn(0, 255)
-        kickerPaint.setShadowLayer(14f, 0f, 4f, Color.argb(180, 0, 0, 0))
+        kickerPaint.setShadowLayer(4.5f * uiScale, 0f, 1.5f * uiScale, Color.argb(180, 0, 0, 0))
         val text = if (spec.uppercase) spec.kicker.trim().uppercase() else spec.kicker.trim()
         canvas.drawText(text, centerX, frontY, kickerPaint)
     }
 
-    private fun drawEditorialTypography(rawProgress: Float, eased: Float) {
+    private fun drawEditorialTypography(
+        spec: DepthTypographySpec,
+        plan: DepthRenderModulePlan,
+        rawProgress: Float,
+        eased: Float
+    ) {
         val w = targetWidth.toFloat()
         val h = targetHeight.toFloat()
-        val giantBoost = if (plan.giantBackground) 1.24f else 1f
-
-        val baseTextPx = (w * 0.21f * spec.scaleFactor.coerceIn(0.55f, 1.85f) * giantBoost)
-            .coerceIn(w * 0.09f, w * 0.42f)
-        val kickerPx = (baseTextPx * 0.24f).coerceIn(18f, baseTextPx * 0.30f)
+        val baseTextPx = computeExportHeadlinePx(w, h, spec, plan.giantBackground)
+        val kickerPx = (baseTextPx * 0.24f).coerceIn(10f * uiScale, 24f * uiScale)
 
         val centerX = w * spec.horizontalBias.coerceIn(0.05f, 0.95f)
         val centerY = h * spec.verticalBias.coerceIn(0.05f, 0.95f)
@@ -284,7 +347,7 @@ class DepthTypographyBurnInOverlay(
             animTy += (1f - eased) * spec.parallaxStrength * h * 0.04f
         }
         if (plan.distortionMode == DepthDistortionMode.LIQUID_MELT) {
-            animTy += sin(rawProgress * PI.toFloat() * 3f) * (spec.distortionAmount * 9f)
+            animTy += sin(rawProgress * PI.toFloat() * 3f) * (spec.distortionAmount * 3.0f * uiScale)
         }
 
         val pulseFactor = if (plan.lightingMode == DepthLightingMode.ELECTRIC_PULSE) {
@@ -318,6 +381,8 @@ class DepthTypographyBurnInOverlay(
             else -> intArrayOf(primaryArgb, accentArgb)
         }
 
+        val typeface = resolveTypeface(spec.fontId)
+        headlinePaint.typeface = typeface
         headlinePaint.textSize = baseTextPx
         headlinePaint.letterSpacing = spec.letterSpacingEm.coerceIn(-0.02f, 0.25f)
         headlinePaint.alpha = alphaInt
@@ -326,7 +391,7 @@ class DepthTypographyBurnInOverlay(
             0f, -baseTextPx, 0f, baseTextPx, gradColors, null, Shader.TileMode.CLAMP
         )
         headlinePaint.maskFilter = if (plan.depthBlurActive) {
-            BlurMaskFilter((spec.blurRadius * 14f).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
+            BlurMaskFilter((spec.blurRadius * 4.5f * uiScale).coerceAtLeast(1f), BlurMaskFilter.Blur.NORMAL)
         } else {
             null
         }
@@ -334,10 +399,10 @@ class DepthTypographyBurnInOverlay(
             val glowAlpha = ((0.38f + spec.glowIntensity.coerceIn(0f, 1f) * 0.55f) * pulseFactor * 255f)
                 .roundToInt().coerceIn(45, 240)
             val glowColor = Color.argb(glowAlpha, Color.red(accentArgb), Color.green(accentArgb), Color.blue(accentArgb))
-            headlinePaint.setShadowLayer(22f + spec.glowIntensity * 30f, 0f, 0f, glowColor)
+            headlinePaint.setShadowLayer((7f + spec.glowIntensity * 10f) * uiScale, 0f, 0f, glowColor)
         } else if (spec.shadowOpacity > 0.03f) {
             val shadowAlpha = (spec.shadowOpacity.coerceIn(0f, 1f) * 200f).roundToInt()
-            headlinePaint.setShadowLayer(16f + spec.shadowOpacity * 12f, 0f, 6f, Color.argb(shadowAlpha, 0, 0, 0))
+            headlinePaint.setShadowLayer((5f + spec.shadowOpacity * 4f) * uiScale, 0f, 2f * uiScale, Color.argb(shadowAlpha, 0, 0, 0))
         } else {
             headlinePaint.clearShadowLayer()
         }
@@ -346,9 +411,11 @@ class DepthTypographyBurnInOverlay(
         canvas.translate(centerX + animTx, centerY + animTy)
         canvas.rotate(spec.rotationDegrees + spec.perspectiveZ)
 
-        // Perspective 3D rotation via Android Camera Matrix (isometric / floor / wall)
+        // Perspective 3D rotation via Android Camera Matrix with camera distance scaled to canvas resolution
+        // so 1080p/4K exports don't over-foreshorten and shrink the headline.
         if (plan.perspectiveActive) {
             perspectiveCamera.save()
+            perspectiveCamera.setLocation(0f, 0f, -8f * uiScale)
             perspectiveCamera.rotateX(spec.perspectiveX.coerceIn(-45f, 45f))
             perspectiveCamera.rotateY(spec.perspectiveY.coerceIn(-45f, 45f))
             perspectiveCamera.getMatrix(perspectiveMatrix)
@@ -361,28 +428,20 @@ class DepthTypographyBurnInOverlay(
         canvas.scale(animScale * stretchX, animScale * stretchY)
 
         val formattedHeadline = if (spec.uppercase) spec.headline.trim().uppercase() else spec.headline.trim()
-        val words = formattedHeadline.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        val lines = when {
-            spec.revealAnimation == DepthRevealAnimation.SPLIT_HORIZON && words.size >= 2 -> {
-                val splitIdx = (words.size + 1) / 2
-                listOf(words.take(splitIdx).joinToString(" "), words.drop(splitIdx).joinToString(" "))
-            }
-            words.size >= 3 -> {
-                val splitIdx = (words.size + 1) / 2
-                listOf(words.take(splitIdx).joinToString(" "), words.drop(splitIdx).joinToString(" "))
-            }
-            else -> listOf(formattedHeadline)
-        }
+        val maxLineWidth = w * 0.90f
+        val lines = wrapHeadlineLines(formattedHeadline, spec.revealAnimation, maxLineWidth, headlinePaint)
 
-        val lineHeight = baseTextPx * 0.96f
+        val lineHeight = baseTextPx * 0.94f
         val totalTextH = lineHeight * lines.size
         var drawY = -totalTextH / 2f + baseTextPx * 0.78f
 
         if (spec.kicker.isNotBlank() && !plan.splitSandwich) {
+            kickerPaint.typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             kickerPaint.textSize = kickerPx
             kickerPaint.letterSpacing = 0.22f
             kickerPaint.color = accentArgb
             kickerPaint.alpha = alphaInt
+            kickerPaint.clearShadowLayer()
             val formattedKicker = if (spec.uppercase) spec.kicker.trim().uppercase() else spec.kicker.trim()
             canvas.drawText(formattedKicker, 0f, drawY - baseTextPx * 0.88f, kickerPaint)
         }
@@ -393,6 +452,7 @@ class DepthTypographyBurnInOverlay(
             0f
         }
 
+        layerPaint.typeface = typeface
         layerPaint.textSize = baseTextPx
         layerPaint.letterSpacing = headlinePaint.letterSpacing
         layerPaint.shader = null
@@ -411,13 +471,13 @@ class DepthTypographyBurnInOverlay(
                     val ratio = i.toFloat() / (plan.echoLayerCount + 1).toFloat()
                     layerPaint.color = accentArgb
                     layerPaint.alpha = ((0.34f * (1f - ratio * 0.72f)) * alphaInt).roundToInt().coerceIn(0, 255)
-                    canvas.drawText(line, lineOffsetX, drawY + i * 16f, layerPaint)
+                    canvas.drawText(line, lineOffsetX, drawY + i * 5.2f * uiScale, layerPaint)
                 }
             }
 
             // Glitch RGB split
             if (plan.distortionMode == DepthDistortionMode.GLITCH && spec.distortionAmount > 0.05f) {
-                val split = 12f * spec.distortionAmount.coerceIn(0.1f, 1f)
+                val split = 4.0f * uiScale * spec.distortionAmount.coerceIn(0.1f, 1f)
                 layerPaint.style = Paint.Style.FILL
                 layerPaint.color = 0xFFFF006E.toInt()
                 layerPaint.alpha = (alphaInt * 0.82f).roundToInt()
@@ -430,7 +490,7 @@ class DepthTypographyBurnInOverlay(
             // 3D Extrusion stack
             if (plan.extrusionActive && plan.extrusionLayerCount > 0) {
                 layerPaint.style = Paint.Style.FILL
-                val step = 3.2f * (0.5f + spec.extrusionDepth)
+                val step = 1.15f * uiScale * (0.5f + spec.extrusionDepth)
                 for (i in plan.extrusionLayerCount downTo 1) {
                     val shade = 0.55f + 0.45f * (1f - i.toFloat() / plan.extrusionLayerCount.toFloat())
                     layerPaint.color = Color.argb(
@@ -446,7 +506,7 @@ class DepthTypographyBurnInOverlay(
             // Bevel / Glass specular stroke
             if (spec.bevelSize > 0.08f || plan.materialMode == DepthMaterialMode.GLASS || plan.materialMode == DepthMaterialMode.BUBBLE) {
                 layerPaint.style = Paint.Style.STROKE
-                layerPaint.strokeWidth = 3f + spec.bevelSize * 5f
+                layerPaint.strokeWidth = (1.0f + spec.bevelSize * 1.6f) * uiScale
                 layerPaint.color = Color.WHITE
                 layerPaint.alpha = ((0.42f + spec.bevelSize * 0.35f) * alphaInt).roundToInt().coerceIn(0, 255)
                 canvas.drawText(line, lineOffsetX, drawY, layerPaint)
@@ -460,15 +520,48 @@ class DepthTypographyBurnInOverlay(
         canvas.restore()
     }
 
-    private fun extractActiveCutoutAt(presentationTimeUs: Long): Bitmap? {
+    private fun wrapHeadlineLines(
+        formattedHeadline: String,
+        revealAnimation: DepthRevealAnimation,
+        maxLineWidth: Float,
+        paint: Paint
+    ): List<String> {
+        val words = formattedHeadline.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return listOf(formattedHeadline)
+        if (revealAnimation == DepthRevealAnimation.SPLIT_HORIZON && words.size >= 2) {
+            val splitIdx = (words.size + 1) / 2
+            return listOf(words.take(splitIdx).joinToString(" "), words.drop(splitIdx).joinToString(" "))
+        }
+        val lines = mutableListOf<String>()
+        var current = StringBuilder()
+        words.forEach { word ->
+            val candidate = if (current.isEmpty()) word else "$current $word"
+            if (current.isEmpty() || paint.measureText(candidate) <= maxLineWidth) {
+                current = StringBuilder(candidate)
+            } else {
+                lines.add(current.toString())
+                current = StringBuilder(word)
+            }
+        }
+        if (current.isNotEmpty()) lines.add(current.toString())
+        return lines
+    }
+
+    private fun resolveActiveVisualClip(presentationTimeUs: Long): EditorClip? {
         val visualTrack = flattenedProject.tracks
             .firstOrNull { it.type.isVisualTrack && it.visible && it.clips.isNotEmpty() }
             ?: return null
-        val clip = visualTrack.clips.firstOrNull { clip ->
+        return visualTrack.clips.firstOrNull { clip ->
             val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
             presentationTimeUs in clip.timelineStartUs until end
-        } ?: visualTrack.clips.firstOrNull() ?: return null
+        } ?: visualTrack.clips.firstOrNull()
+    }
 
+    private fun extractActiveCutoutAt(
+        clip: EditorClip,
+        spec: DepthTypographySpec,
+        presentationTimeUs: Long
+    ): Bitmap? {
         val asset = assetMap[clip.assetId] ?: return null
         if (asset.mediaType == MediaType.AUDIO) return null
 
@@ -479,7 +572,9 @@ class DepthTypographyBurnInOverlay(
             clipSpeed = clip.speed,
             clipSourceEndUs = clip.sourceEndUs
         )
-        val preferredPath = asset.proxyPath?.takeIf { File(it).exists() } ?: asset.localPath
+        // Prefer original high-res localPath during export so the cutout edges match full video quality.
+        val preferredPath = asset.localPath?.takeIf { File(it).exists() }
+            ?: asset.proxyPath?.takeIf { File(it).exists() }
 
         val isManual = clip.cutout.enabled && clip.cutout.mode == com.kimo.core.model.CutoutMode.MANUAL_BRUSH
         return cutoutMaskEngine.extractForegroundCutoutBlocking(
@@ -489,15 +584,17 @@ class DepthTypographyBurnInOverlay(
             timestampUs = localSourceUs,
             confidenceThreshold = spec.confidenceThreshold,
             edgeFeather = spec.edgeFeather,
-            maxDimension = 420,
+            maxDimension = cutoutMaxDimension,
+            timeoutMs = 2500L,
             manualStrokes = if (isManual) clip.cutout.manualStrokes else emptyList(),
             baseOnAutoMask = if (isManual) clip.cutout.baseOnAutoMask else true,
             trackSubjectMotion = if (isManual) clip.cutout.trackSubjectMotion else false
         )
     }
 
-    private fun drawCenterCropBitmap(
+    private fun drawTransformedCutoutBitmap(
         src: Bitmap,
+        clip: EditorClip,
         paint: Paint = cutoutPaint,
         offsetX: Float = 0f,
         offsetY: Float = 0f
@@ -507,22 +604,73 @@ class DepthTypographyBurnInOverlay(
         val dstW = targetWidth.toFloat()
         val dstH = targetHeight.toFloat()
 
-        // Match Media3 Transformer's scale-to-fit presentation so cutout aligns 1:1 with video
+        // Match Media3 Transformer's scale-to-fit presentation AND mirror the active video clip's
+        // transform (zoom, pan, rotation, flip) so the cutout always aligns 1:1 with the exported frame.
         val scale = minOf(dstW / srcW, dstH / srcH)
         val fittedW = srcW * scale
         val fittedH = srcH * scale
-        val left = (dstW - fittedW) * 0.5f + offsetX
-        val top = (dstH - fittedH) * 0.5f + offsetY
+        val left = (dstW - fittedW) * 0.5f
+        val top = (dstH - fittedH) * 0.5f
 
+        val t = clip.transform
+        val hasTransform = t.scaleX != 1f || t.scaleY != 1f ||
+            t.translateX != 0f || t.translateY != 0f ||
+            t.rotationDegrees != 0f || t.flipHorizontal || t.flipVertical
+
+        canvas.save()
+        if (offsetX != 0f || offsetY != 0f) {
+            canvas.translate(offsetX, offsetY)
+        }
+        if (hasTransform) {
+            val pivotX = dstW * t.anchorX.coerceIn(0f, 1f)
+            val pivotY = dstH * t.anchorY.coerceIn(0f, 1f)
+            canvas.translate(t.translateX * dstW * 0.5f, t.translateY * dstH * 0.5f)
+            canvas.translate(pivotX, pivotY)
+            if (t.rotationDegrees != 0f) canvas.rotate(t.rotationDegrees)
+            val sx = t.scaleX * (if (t.flipHorizontal) -1f else 1f)
+            val sy = t.scaleY * (if (t.flipVertical) -1f else 1f)
+            canvas.scale(sx, sy)
+            canvas.translate(-pivotX, -pivotY)
+        }
         canvas.drawBitmap(
             src,
             Rect(0, 0, src.width, src.height),
             RectF(left, top, left + fittedW, top + fittedH),
             paint
         )
+        canvas.restore()
     }
 
     companion object {
+        /**
+         * Keeps export overlays at native 1:1 resolution up to 1080p (1920px max edge),
+         * downscaling only 4K/ultra-high-res exports to avoid excessive bitmap allocations.
+         */
+        fun computeOverlayScale(targetWidth: Int, targetHeight: Int): Float {
+            val maxEdge = maxOf(targetWidth, targetHeight).coerceAtLeast(320)
+            return if (maxEdge > 1920) 1920f / maxEdge.toFloat() else 1f
+        }
+
+        /**
+         * Matches the live Compose preview formula (`minOf(maxW*0.21, maxH*0.24) * scaleFactor * giantBoost`)
+         * so exported depth headlines render at the exact same relative size on portrait and landscape videos.
+         */
+        fun computeExportHeadlinePx(
+            targetWidth: Float,
+            targetHeight: Float,
+            spec: DepthTypographySpec,
+            giantBackground: Boolean
+        ): Float {
+            val minDim = minOf(targetWidth, targetHeight).coerceAtLeast(1f)
+            val giantBoost = if (giantBackground) 1.24f else 1f
+            val basePx = minOf(targetWidth * 0.21f, targetHeight * 0.24f) *
+                spec.scaleFactor.coerceIn(0.55f, 1.85f) *
+                giantBoost
+            val minPx = (20f / 360f) * minDim
+            val maxPx = (168f / 360f) * minDim
+            return basePx.coerceIn(minPx, maxPx)
+        }
+
         fun createOverlayEffect(
             context: Context,
             project: EditorProject,
@@ -530,8 +678,9 @@ class DepthTypographyBurnInOverlay(
             targetWidth: Int,
             targetHeight: Int
         ): OverlayEffect? {
-            val spec = project.depthTypography
-            if (!spec.enabled || spec.headline.isBlank()) return null
+            val activeSpecs = project.effectiveDepthTypographyItems()
+                .filter { it.enabled && it.headline.isNotBlank() }
+            if (activeSpecs.isEmpty()) return null
             val overlay = DepthTypographyBurnInOverlay(
                 context = context,
                 project = project,

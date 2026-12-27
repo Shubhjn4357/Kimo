@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -352,7 +353,7 @@ fun StudioCutoutsPanel(
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                border = if (!LocalStudioBorderless.current) BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)) else null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("cutout_manual_controls_card")
@@ -380,11 +381,13 @@ fun StudioCutoutsPanel(
                             shape = RoundedCornerShape(12.dp),
                             color = if (manualBrushIsAdd) Color(0xFF10B981).copy(alpha = 0.22f)
                             else MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(
-                                width = if (manualBrushIsAdd) 1.4.dp else 0.8.dp,
-                                color = if (manualBrushIsAdd) Color(0xFF34D399)
-                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
-                            ),
+                            border = if (manualBrushIsAdd) {
+                                BorderStroke(1.4.dp, Color(0xFF34D399))
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 48.dp)
@@ -419,11 +422,13 @@ fun StudioCutoutsPanel(
                             shape = RoundedCornerShape(12.dp),
                             color = if (!manualBrushIsAdd) Color(0xFFEF4444).copy(alpha = 0.22f)
                             else MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(
-                                width = if (!manualBrushIsAdd) 1.4.dp else 0.8.dp,
-                                color = if (!manualBrushIsAdd) Color(0xFFF87171)
-                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
-                            ),
+                            border = if (!manualBrushIsAdd) {
+                                BorderStroke(1.4.dp, Color(0xFFF87171))
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .defaultMinSize(minHeight = 48.dp)

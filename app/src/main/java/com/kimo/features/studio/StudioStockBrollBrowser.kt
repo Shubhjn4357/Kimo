@@ -127,10 +127,13 @@ fun StudioStockBrollBrowser(
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
-                    border = BorderStroke(
-                        1.dp,
-                        if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    ),
+                    border = if (active) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                    } else if (!LocalStudioBorderless.current) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    } else {
+                        null
+                    },
                     modifier = Modifier.testTag("stock_broll_topic_${topic.name.lowercase()}")
                 ) {
                     Text(
@@ -406,7 +409,7 @@ private fun StockBrollResultCard(
                         enabled = enabled,
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)) else null,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("stock_broll_pip_${item.id}")

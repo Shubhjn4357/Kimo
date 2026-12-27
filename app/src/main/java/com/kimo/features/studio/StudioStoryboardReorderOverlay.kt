@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,7 +111,7 @@ fun StudioStoryboardReorderBar(
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable {
@@ -159,10 +160,13 @@ fun StudioStoryboardReorderBar(
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = Color(0xFF171A21),
-                        border = BorderStroke(
-                            width = if (isSelected) 2.dp else 1.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.12f)
-                        ),
+                        border = if (isSelected) {
+                            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                        } else if (!LocalStudioBorderless.current) {
+                            BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                        } else {
+                            null
+                        },
                         modifier = Modifier
                             .width(126.dp)
                             .height(114.dp)

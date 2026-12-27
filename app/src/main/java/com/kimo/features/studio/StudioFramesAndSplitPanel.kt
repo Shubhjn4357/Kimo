@@ -158,10 +158,13 @@ fun StudioFramesAndSplitPanel(
                     },
                     shape = RoundedCornerShape(12.dp),
                     color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(
-                        1.dp,
-                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
-                    ),
+                    border = if (selected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                    } else if (!LocalStudioBorderless.current) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                    } else {
+                        null
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .testTag(if (idx == 0) "studio_frames_tab_frames" else "studio_frames_tab_split")
@@ -193,10 +196,13 @@ fun StudioFramesAndSplitPanel(
                         },
                         shape = RoundedCornerShape(10.dp),
                         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(
-                            0.8.dp,
-                            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
-                        ),
+                        border = if (active) {
+                            BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary)
+                        } else if (!LocalStudioBorderless.current) {
+                            BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.30f))
+                        } else {
+                            null
+                        },
                         modifier = Modifier.testTag("studio_frame_cat_${cat.name.lowercase()}")
                     ) {
                         Text(
@@ -415,7 +421,7 @@ fun StudioFramesAndSplitPanel(
                         },
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        border = if (!LocalStudioBorderless.current) BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)) else null,
                         modifier = Modifier.testTag("studio_split_gap_btn")
                     ) {
                         Text(
@@ -450,7 +456,7 @@ fun StudioFramesAndSplitPanel(
                         },
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                        border = if (!LocalStudioBorderless.current) BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)) else null,
                         modifier = Modifier.testTag("studio_split_even_btn")
                     ) {
                         Text(

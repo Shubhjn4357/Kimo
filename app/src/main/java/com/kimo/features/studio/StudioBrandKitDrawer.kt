@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -273,10 +274,13 @@ fun StudioBrandKitDrawer(
                             onClick = { loadIntoDraft(profile) },
                             shape = RoundedCornerShape(12.dp),
                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(
-                                width = if (isSelected) 1.3.dp else 1.dp,
-                                color = if (isSelected) Color(profile.primaryColorHex) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                            ),
+                            border = if (isSelected) {
+                                BorderStroke(1.3.dp, Color(profile.primaryColorHex))
+                            } else if (!LocalStudioBorderless.current) {
+                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            } else {
+                                null
+                            },
                             modifier = Modifier.testTag("brand_profile_chip_${profile.id}")
                         ) {
                             Row(
@@ -356,7 +360,7 @@ fun StudioBrandKitDrawer(
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = KimoDesign.colors.mediaStageBackground,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                    border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)) else null,
                     modifier = Modifier.size(56.dp)
                 ) {
                     if (logoFile != null) {

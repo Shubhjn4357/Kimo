@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -625,10 +626,13 @@ fun StudioMotionPanel(
                                             } else {
                                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                                             },
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isSelectedDiamond) KimoDesign.colors.keyframeActive else KimoDesign.colors.keyframeIdle
-                                            ),
+                                            border = if (isSelectedDiamond) {
+                                                BorderStroke(1.dp, KimoDesign.colors.keyframeActive)
+                                            } else if (!LocalStudioBorderless.current) {
+                                                BorderStroke(1.dp, KimoDesign.colors.keyframeIdle)
+                                            } else {
+                                                null
+                                            },
                                             modifier = Modifier.testTag("motion_kf_item_$idx")
                                         ) {
                                             Row(
@@ -1066,10 +1070,13 @@ private fun LiveMotionRecipeGridCard(
         interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
-        ),
+        border = if (selected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else if (!LocalStudioBorderless.current) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+        } else {
+            null
+        },
         modifier = modifier
             .fillMaxWidth()
             .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
@@ -1201,10 +1208,13 @@ private fun LiveMotionPresetPreviewTile(
         interactionSource = interactionSource,
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
-        ),
+        border = if (selected) {
+            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+        } else if (!LocalStudioBorderless.current) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
+        } else {
+            null
+        },
         modifier = modifier
             .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
             .testTag("motion_preset_${preset.label}")
