@@ -23,6 +23,7 @@ import com.kimo.core.model.MediaAsset
 import com.kimo.core.model.MediaType
 import com.kimo.core.model.TrackType
 import com.kimo.core.rendering.StudioEffectBuilder
+import com.kimo.core.rendering.TimedShaderEffect
 import com.kimo.core.timeline.TimelineEngine
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -46,6 +47,21 @@ data class CompositionPreviewSpec(
 object StudioCompositionFactory {
     private const val TAG = "KimoCompositionFactory"
     private val audioPresenceCache = ConcurrentHashMap<String, Boolean>()
+
+    @OptIn(UnstableApi::class)
+    fun buildBarsolShaderEffects(project: EditorProject): List<androidx.media3.common.Effect> {
+        return project.barsolShaderCues
+            .filter { it.enabled && it.endUs > it.startUs && it.intensity > 0.01f }
+            .sortedBy { it.startUs }
+            .map { cue ->
+                TimedShaderEffect(
+                    shaderType = cue.shaderType,
+                    startUs = cue.startUs,
+                    endUs = cue.endUs,
+                    intensity = cue.intensity
+                )
+            }
+    }
 
     fun resolveTimelineSnapshot(
         project: EditorProject,
@@ -320,8 +336,17 @@ object StudioCompositionFactory {
         if (toneMapHdrToSdr && hasAnyHdrVideo) {
             compositionBuilder.setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
         }
-        if (compositionEffects != null && !skipVideoEffects) {
-            compositionBuilder.setEffects(compositionEffects)
+        if (!skipVideoEffects) {
+            val resolvedCompEffects = when {
+                compositionEffects != null -> compositionEffects
+                else -> {
+                    val shaderEffects = buildBarsolShaderEffects(effectiveProject)
+                    if (shaderEffects.isNotEmpty()) Effects(emptyList(), shaderEffects) else null
+                }
+            }
+            if (resolvedCompEffects != null) {
+                compositionBuilder.setEffects(resolvedCompEffects)
+            }
         }
         val usesMultipleVideo = visualClipSequences.size > 1
         if (usesMultipleVideo) {

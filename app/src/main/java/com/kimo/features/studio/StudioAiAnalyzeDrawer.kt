@@ -78,6 +78,7 @@ fun StudioAiAnalyzeDrawer(
     onRunAiBeatSync: () -> Unit = {},
     onRunAiBrollPunchIn: () -> Unit = {},
     onOpenVisionModelDownload: () -> Unit = {},
+    onOpenCopilot: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var directorPrompt by rememberSaveable { mutableStateOf("") }
@@ -122,6 +123,17 @@ fun StudioAiAnalyzeDrawer(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StudioBorderlessButton(
+                        text = "Copilot",
+                        leadingIcon = AppIcons.Sparkle,
+                        selected = true,
+                        onClick = {
+                            onDismiss()
+                            onOpenCopilot()
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "ai_drawer_open_copilot_button"
+                    )
                     StudioBorderlessButton(
                         text = "Models",
                         leadingIcon = MediaIcons.Download,

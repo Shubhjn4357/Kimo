@@ -457,24 +457,12 @@ class SubjectCutoutMaskEngine(
                         autoCentroidY = (sumY / sumW) / maskH.toFloat()
                     }
 
-                    // Fast 3x3 cross-weighted smoothing pass eliminates jagged edges & speckles
+                    // Fast 3x3 Gaussian smoothing + steep sigmoid sharpening eliminates background halo bleed
                     smoothConf = if (edgeFeather > 0.02f && maskW >= 3 && maskH >= 3) {
-                        val dst = scratchSmoothConf
-                        for (y in 0 until maskH) {
-                            val yUp = (y - 1).coerceAtLeast(0) * maskW
-                            val yMid = y * maskW
-                            val yDown = (y + 1).coerceAtMost(maskH - 1) * maskW
-                            for (x in 0 until maskW) {
-                                val xLeft = (x - 1).coerceAtLeast(0)
-                                val xRight = (x + 1).coerceAtMost(maskW - 1)
-                                val center = rawConf[yMid + x]
-                                val sum = center * 4f +
-                                    rawConf[yUp + x] + rawConf[yDown + x] +
-                                    rawConf[yMid + xLeft] + rawConf[yMid + xRight]
-                                dst[yMid + x] = sum * 0.125f
-                            }
-                        }
-                        dst
+                        val gaussian = SubjectDepthCompositeEffect.smoothMask3x3(rawConf, maskW, maskH)
+                        val sharpened = SubjectDepthCompositeEffect.applySteepSigmoid(gaussian, steepness = 12f)
+                        sharpened.copyInto(scratchSmoothConf, endIndex = maskCount)
+                        scratchSmoothConf
                     } else {
                         rawConf
                     }

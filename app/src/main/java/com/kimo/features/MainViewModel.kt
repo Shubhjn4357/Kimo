@@ -9315,6 +9315,233 @@ class MainViewModel(
         }
     }
 
+    private val _copilotState = MutableStateFlow(com.kimo.features.studio.StudioCopilotUiState())
+    val copilotState: StateFlow<com.kimo.features.studio.StudioCopilotUiState> = _copilotState.asStateFlow()
+    private var activeCopilotJob: Job? = null
+
+    fun sendCopilotPrompt(prompt: String) {
+        val cleanPrompt = prompt.trim()
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        if (cleanPrompt.isEmpty()) return
+
+        val userMsg = com.kimo.features.studio.StudioCopilotChatMessage(
+            id = "u_${System.currentTimeMillis()}",
+            role = com.kimo.features.studio.CopilotMessageRole.USER,
+            text = cleanPrompt
+        )
+        _copilotState.update { cur ->
+            cur.copy(
+                isWorking = true,
+                activeStatusText = "Inspecting frames & planning edits…",
+                messages = cur.messages + userMsg,
+                livePills = emptyList()
+            )
+        }
+
+        activeCopilotJob?.cancel()
+        activeCopilotJob = viewModelScope.launch {
+            try {
+                val outcome = withContext(container.dispatchers.default) {
+                    container.kimoCopilotOrchestrator.runCopilotTurn(
+                        userMessage = cleanPrompt,
+                        project = current,
+                        manifest = _copilotState.value.lastManifest,
+                        waveformsByKey = _waveformsByKey.value,
+                        onStatus = { status ->
+                            _copilotState.update { it.copy(activeStatusText = status) }
+                        },
+                        onToolPillEmitted = { pill ->
+                            _copilotState.update { it.copy(livePills = it.livePills + pill) }
+                        }
+                    )
+                }
+                if (outcome.updatedProject != current) {
+                    applySmartProjectEdit(outcome.updatedProject, "Copilot: ${cleanPrompt.take(28)}")
+                }
+                val replyMsg = com.kimo.features.studio.StudioCopilotChatMessage(
+                    id = "a_${System.currentTimeMillis()}",
+                    role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
+                    text = outcome.assistantMessage,
+                    pills = outcome.executedPills
+                )
+                _copilotState.update { cur ->
+                    cur.copy(
+                        isWorking = false,
+                        activeStatusText = "",
+                        messages = cur.messages + replyMsg,
+                        lastManifest = outcome.updatedManifest ?: cur.lastManifest,
+                        canRevertSnapshot = container.timelineSnapshotManager.canRollback(),
+                        livePills = emptyList()
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                _copilotState.update { cur ->
+                    cur.copy(
+                        isWorking = false,
+                        activeStatusText = "",
+                        livePills = emptyList(),
+                        messages = cur.messages + com.kimo.features.studio.StudioCopilotChatMessage(
+                            id = "err_${System.currentTimeMillis()}",
+                            role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
+                            text = "Copilot error: ${err.localizedMessage ?: "unknown failure"}"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyBarsolEditorialTemplate() {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        activeCopilotJob?.cancel()
+        _copilotState.update {
+            it.copy(
+                isWorking = true,
+                activeStatusText = "Applying Barsol Media Editorial template…"
+            )
+        }
+        activeCopilotJob = viewModelScope.launch {
+            try {
+                container.timelineSnapshotManager.createSnapshot(current, "Before Barsol Template")
+                val manifest = withContext(container.dispatchers.io) {
+                    _copilotState.value.lastManifest ?: runCatching {
+                        container.videoInspectorEngine.inspectProject(current, _waveformsByKey.value)
+                    }.getOrNull()
+                }
+                val styled = withContext(container.dispatchers.default) {
+                    com.kimo.ai.barsol.BarsolEditorialV1.applyEditorialPass(
+                        project = current,
+                        manifest = manifest,
+                        config = com.kimo.ai.barsol.BarsolEditorialConfig()
+                    )
+                }
+                if (styled != current) {
+                    applySmartProjectEdit(styled, "Applied Barsol Editorial Template")
+                }
+                val pill = com.kimo.ai.tools.ToolExecutionPill(
+                    id = "pill_barsol_${System.currentTimeMillis()}",
+                    toolName = "barsol_editorial_v1",
+                    label = "Barsol Editorial Pass",
+                    seekTimeUs = 0L,
+                    didMutate = true
+                )
+                val msg = com.kimo.features.studio.StudioCopilotChatMessage(
+                    id = "a_barsol_${System.currentTimeMillis()}",
+                    role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
+                    text = "Applied Barsol Media Editorial DNA: dead-air trim, behind-subject headlines, curved captions, 3D fanned cards, and whip/light-leak shaders.",
+                    pills = listOf(pill)
+                )
+                _copilotState.update { cur ->
+                    cur.copy(
+                        isWorking = false,
+                        activeStatusText = "",
+                        messages = cur.messages + msg,
+                        lastManifest = manifest ?: cur.lastManifest,
+                        canRevertSnapshot = container.timelineSnapshotManager.canRollback()
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                _copilotState.update { it.copy(isWorking = false, activeStatusText = "") }
+                showStudioNotification(err.localizedMessage ?: "Failed to apply Barsol template.", StudioNotificationType.WARNING)
+            }
+        }
+    }
+
+    fun runCopilotSelfGradeLoop() {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        activeCopilotJob?.cancel()
+        _copilotState.update {
+            it.copy(
+                isWorking = true,
+                activeStatusText = "Running 6-Axis Self-Grading Critic…"
+            )
+        }
+        activeCopilotJob = viewModelScope.launch {
+            try {
+                val loopResult = withContext(container.dispatchers.default) {
+                    container.selfGradingLoopController.runClosedLoopOptimization(
+                        initialProject = current,
+                        initialManifest = _copilotState.value.lastManifest,
+                        waveformsByKey = _waveformsByKey.value,
+                        maxIterations = 3,
+                        onProgress = { gradeState ->
+                            _copilotState.update { cur ->
+                                cur.copy(
+                                    selfGradingState = gradeState,
+                                    activeStatusText = gradeState.statusLabel
+                                )
+                            }
+                        }
+                    )
+                }
+                if (loopResult.finalProject != current) {
+                    applySmartProjectEdit(
+                        loopResult.finalProject,
+                        "Self-Grade Polish (${loopResult.finalReport.scores.totalScore}/100)"
+                    )
+                }
+                val summaryMsg = com.kimo.features.studio.StudioCopilotChatMessage(
+                    id = "a_grade_${System.currentTimeMillis()}",
+                    role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
+                    text = loopResult.finalReport.summary,
+                    pills = loopResult.appliedPatches,
+                    gradeReport = loopResult.finalReport
+                )
+                _copilotState.update { cur ->
+                    cur.copy(
+                        isWorking = false,
+                        activeStatusText = "",
+                        messages = cur.messages + summaryMsg,
+                        lastManifest = loopResult.finalManifest ?: cur.lastManifest,
+                        selfGradingState = com.kimo.ai.critic.SelfGradingUiState(
+                            isRunning = false,
+                            currentIteration = loopResult.reports.size,
+                            maxIterations = 3,
+                            iterationScores = loopResult.iterationScores,
+                            latestReport = loopResult.finalReport,
+                            appliedPatches = loopResult.appliedPatches,
+                            rolledBackDueToRegression = loopResult.rolledBackDueToRegression,
+                            statusLabel = "Score: ${loopResult.finalReport.scores.totalScore}/100"
+                        ),
+                        canRevertSnapshot = container.timelineSnapshotManager.canRollback()
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (err: Throwable) {
+                _copilotState.update { it.copy(isWorking = false, activeStatusText = "") }
+                showStudioNotification(err.localizedMessage ?: "Self-Grade loop failed.", StudioNotificationType.WARNING)
+            }
+        }
+    }
+
+    fun revertLastCopilotSnapshot() {
+        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val restored = container.timelineSnapshotManager.rollbackLatest()
+        if (restored != null) {
+            if (restored.project != current) {
+                applySmartProjectEdit(restored.project, "Reverted AI Pass (${restored.label})")
+            }
+            _copilotState.update { cur ->
+                cur.copy(
+                    canRevertSnapshot = container.timelineSnapshotManager.canRollback(),
+                    messages = cur.messages + com.kimo.features.studio.StudioCopilotChatMessage(
+                        id = "a_revert_${System.currentTimeMillis()}",
+                        role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
+                        text = "Reverted timeline to checkpoint: ${restored.label}."
+                    )
+                )
+            }
+        } else {
+            _copilotState.update { it.copy(canRevertSnapshot = false) }
+            showStudioNotification("No AI checkpoint left to revert.", StudioNotificationType.INFO)
+        }
+    }
+
     companion object {
         private const val MAX_SCRUB_CACHE_WINDOW = 16
         private const val AUTO_CHECKPOINT_EDIT_THRESHOLD = 6

@@ -115,7 +115,8 @@ class AutonomousAiEditPipeline(
     private val context: Context,
     private val geminiGateway: KimoGeminiGateway,
     private val localMediaAnalyzer: LocalMediaAnalyzer,
-    private val musicRepository: OpenSourceMusicRepository
+    private val musicRepository: OpenSourceMusicRepository,
+    private val videoInspectorEngine: com.kimo.ai.inspector.VideoInspectorEngine? = null
 ) {
 
     suspend fun executeFullPipeline(
@@ -143,33 +144,55 @@ class AutonomousAiEditPipeline(
             }
         }
 
-        // Stage 1B: Video, Motion, Silence & Beat Analysis
+        // Stage 1B: Video, Motion, Silence, Contact Sheet & Beat Analysis
         onStageUpdate("1/5 Analyzing video frames, motion & audio beats…")
+        val manifest = videoInspectorEngine?.let { inspector ->
+            runCatching {
+                inspector.inspectProject(
+                    project = workingProject,
+                    waveformsByKey = waveformsByKey
+                )
+            }.getOrNull()
+        }
         val sampledFrames = withContext(Dispatchers.IO) {
             extractContextKeyframes(workingProject, maxFrames = 4)
         }
         val digest = try {
-            buildVideoContextDigest(
+            val baseDigest = buildVideoContextDigest(
                 project = workingProject,
                 visualTrack = visualTrack,
                 sampledFrames = sampledFrames,
                 waveformsByKey = waveformsByKey
             )
+            if (manifest != null) {
+                val inspectedDigest = videoInspectorEngine.toVideoContextDigest(workingProject, manifest)
+                baseDigest.copy(
+                    safeOverlayAnchorX = inspectedDigest.safeOverlayAnchorX,
+                    safeOverlayAnchorY = inspectedDigest.safeOverlayAnchorY,
+                    silenceGapCount = maxOf(baseDigest.silenceGapCount, inspectedDigest.silenceGapCount),
+                    silenceDurationSec = maxOf(baseDigest.silenceDurationSec, inspectedDigest.silenceDurationSec),
+                    beatTimesSec = baseDigest.beatTimesSec.ifEmpty { inspectedDigest.beatTimesSec },
+                    transcriptExcerpt = baseDigest.transcriptExcerpt.ifBlank { inspectedDigest.transcriptExcerpt }
+                )
+            } else {
+                baseDigest
+            }
         } catch (e: Exception) {
             Log.w(PIPELINE_TAG, "Context analysis fallback used: ${e.localizedMessage}")
-            VideoContextDigest(
-                durationSec = (workingProject.durationUs.coerceAtLeast(3_000_000L)) / 1_000_000.0,
-                clipCount = visualTrack.clips.size,
-                avgMotionIntensity = 0.25f,
-                avgLuminance = 0.5f,
-                safeOverlayAnchorX = 0.78f,
-                safeOverlayAnchorY = 0.22f,
-                silenceGapCount = 0,
-                silenceDurationSec = 0.0,
-                beatTimesSec = emptyList(),
-                motionSegments = emptyList(),
-                transcriptExcerpt = workingProject.subtitles.take(12).joinToString(" ") { it.originalText }
-            )
+            manifest?.let { videoInspectorEngine.toVideoContextDigest(workingProject, it) }
+                ?: VideoContextDigest(
+                    durationSec = (workingProject.durationUs.coerceAtLeast(3_000_000L)) / 1_000_000.0,
+                    clipCount = visualTrack.clips.size,
+                    avgMotionIntensity = 0.25f,
+                    avgLuminance = 0.5f,
+                    safeOverlayAnchorX = 0.78f,
+                    safeOverlayAnchorY = 0.22f,
+                    silenceGapCount = 0,
+                    silenceDurationSec = 0.0,
+                    beatTimesSec = emptyList(),
+                    motionSegments = emptyList(),
+                    transcriptExcerpt = workingProject.subtitles.take(12).joinToString(" ") { it.originalText }
+                )
         }
 
         // Stage 2: Gemini Multimodal Autonomous Edit Director

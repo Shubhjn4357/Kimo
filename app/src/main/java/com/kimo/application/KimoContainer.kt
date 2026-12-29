@@ -208,12 +208,51 @@ class KimoContainer(context: Context) {
     val openSourceMusicRepository: com.kimo.core.audio.OpenSourceMusicRepository by lazy {
         com.kimo.core.audio.OpenSourceMusicRepository(appContext)
     }
+    val videoInspectorEngine: com.kimo.ai.inspector.VideoInspectorEngine by lazy {
+        com.kimo.ai.inspector.VideoInspectorEngine(
+            context = appContext,
+            localMediaAnalyzer = localMediaAnalyzer
+        )
+    }
+    val styleMemoryStore: com.kimo.ai.tools.StyleMemoryStore by lazy {
+        com.kimo.ai.tools.StyleMemoryStore(appContext)
+    }
+    val timelineSnapshotManager: com.kimo.ai.tools.TimelineSnapshotManager by lazy {
+        com.kimo.ai.tools.TimelineSnapshotManager()
+    }
+    val timelineToolExecutor: com.kimo.ai.tools.TimelineToolExecutor by lazy {
+        com.kimo.ai.tools.TimelineToolExecutor(
+            snapshotManager = timelineSnapshotManager,
+            styleMemoryStore = styleMemoryStore,
+            videoInspectorEngine = videoInspectorEngine
+        )
+    }
+    val kimoCopilotOrchestrator: com.kimo.ai.tools.KimoCopilotOrchestrator by lazy {
+        com.kimo.ai.tools.KimoCopilotOrchestrator(
+            geminiGateway = kimoGeminiGateway,
+            toolExecutor = timelineToolExecutor,
+            styleMemoryStore = styleMemoryStore,
+            snapshotManager = timelineSnapshotManager,
+            videoInspectorEngine = videoInspectorEngine
+        )
+    }
+    val selfGradingLoopController: com.kimo.ai.critic.SelfGradingLoopController by lazy {
+        com.kimo.ai.critic.SelfGradingLoopController(
+            context = appContext,
+            geminiGateway = kimoGeminiGateway,
+            toolExecutor = timelineToolExecutor,
+            snapshotManager = timelineSnapshotManager,
+            styleMemoryStore = styleMemoryStore,
+            videoInspectorEngine = videoInspectorEngine
+        )
+    }
     val autonomousAiEditPipeline: com.kimo.core.ai.AutonomousAiEditPipeline by lazy {
         com.kimo.core.ai.AutonomousAiEditPipeline(
             context = appContext,
             geminiGateway = kimoGeminiGateway,
             localMediaAnalyzer = localMediaAnalyzer,
-            musicRepository = openSourceMusicRepository
+            musicRepository = openSourceMusicRepository,
+            videoInspectorEngine = videoInspectorEngine
         )
     }
     val mediaSessionRepository: com.kimo.domain.repository.MediaSessionRepository by lazy {

@@ -113,7 +113,13 @@ object SoundLibraryCatalog {
             builtIn("snd_amb_pad", "Velvet Horizon Pad", SoundCategory.AMBIENT, 7000L),
             builtIn("snd_amb_glass", "Glass Shimmer Bed", SoundCategory.AMBIENT, 6000L),
             builtIn("snd_music_lofi", "Warm Lofi Chords", SoundCategory.MUSIC, 8000L),
-            builtIn("snd_music_pulse", "Creator Tech Groove", SoundCategory.MUSIC, 6500L)
+            builtIn("snd_music_pulse", "Creator Tech Groove", SoundCategory.MUSIC, 6500L),
+            builtIn("snd_barsol_whoosh_whip", "Barsol Whip Whoosh", SoundCategory.WHOOSHES, 520L),
+            builtIn("snd_barsol_sub_slam", "Barsol Sub Slam", SoundCategory.IMPACTS, 720L),
+            builtIn("snd_barsol_film_burn", "Barsol Film Burn", SoundCategory.TRANSITIONS, 780L),
+            builtIn("snd_barsol_card_fan", "Barsol Card Fan", SoundCategory.UI_SOUNDS, 640L),
+            builtIn("snd_barsol_fire_crackle", "Barsol Ember Burn", SoundCategory.CINEMATIC, 900L),
+            builtIn("snd_barsol_glitch_snap", "Barsol Glitch Snap", SoundCategory.UI_SOUNDS, 420L)
         )
     }
 
@@ -475,6 +481,40 @@ object SoundLibraryCatalog {
                     val crack = if (rng.nextFloat() < 0.004f) (rng.nextDouble() * 2.0 - 1.0) * 0.7 else 0.0
                     val warmth = sin(twoPi * 90.0 * t) * 0.05 + (rng.nextDouble() * 2.0 - 1.0) * 0.09
                     (crack + warmth) * baseEnv
+                }
+                "snd_barsol_whoosh_whip" -> {
+                    val bell = sin(PI * progress)
+                    val sweep = 180.0 + bell * 1350.0
+                    val wind = (rng.nextDouble() * 2.0 - 1.0) * 0.65
+                    (wind + sin(twoPi * sweep * t) * 0.35) * bell * bell
+                }
+                "snd_barsol_sub_slam" -> {
+                    val freq = 135.0 * exp(-t * 18.0) + 38.0
+                    val drop = sin(twoPi * freq * t) * exp(-t * 4.2)
+                    val transient = (rng.nextDouble() * 2.0 - 1.0) * 0.42 * exp(-t * 32.0)
+                    (drop * 0.85 + transient) * releaseFade
+                }
+                "snd_barsol_film_burn" -> {
+                    val sizzle = (rng.nextDouble() * 2.0 - 1.0) * 0.48 * (0.4 + 0.6 * progress)
+                    val hum = sin(twoPi * (220.0 + progress * 180.0) * t) * 0.25
+                    (sizzle + hum) * sin(PI * progress)
+                }
+                "snd_barsol_card_fan" -> {
+                    val tickPhase = (t * 22.0) % 1.0
+                    val tick = exp(-tickPhase * 34.0) * 0.75
+                    val click = (rng.nextDouble() * 2.0 - 1.0) * 0.55 + sin(twoPi * 960.0 * t) * 0.35
+                    click * tick * baseEnv
+                }
+                "snd_barsol_fire_crackle" -> {
+                    val pop = if (rng.nextFloat() < 0.015f) (rng.nextDouble() * 2.0 - 1.0) * 0.85 else 0.0
+                    val roar = (rng.nextDouble() * 2.0 - 1.0) * 0.25
+                    (pop + roar) * baseEnv
+                }
+                "snd_barsol_glitch_snap" -> {
+                    val bit = if (((t * 1400.0).toInt() % 3) == 0) 0.7f else -0.6f
+                    val snap = bit.toDouble() * exp(-t * 14.0)
+                    val burst = (rng.nextDouble() * 2.0 - 1.0) * 0.45 * exp(-t * 22.0)
+                    (snap * 0.65 + burst) * releaseFade
                 }
                 else -> {
                     (sin(twoPi * 120.0 * t) * 0.25 + (rng.nextDouble() * 2.0 - 1.0) * 0.14) * baseEnv

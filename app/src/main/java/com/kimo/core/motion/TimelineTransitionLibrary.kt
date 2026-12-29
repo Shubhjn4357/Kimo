@@ -96,7 +96,13 @@ enum class TimelineTransitionType(
     RGB_GLITCH("rgb_glitch", "Glitch", "Jitter snap", TransitionCategory.GLITCH),
 
     SPIN_IN("spin_in", "Swirl In", "Smooth spin", TransitionCategory.SPIN),
-    SPIN_OUT("spin_out", "Swirl Out", "Counter spin", TransitionCategory.SPIN);
+    SPIN_OUT("spin_out", "Swirl Out", "Counter spin", TransitionCategory.SPIN),
+
+    BARSOL_WHIP_PILLAR("barsol_whip_pillar", "Pillar Whip", "White whip bar wipe", TransitionCategory.MOVEMENT),
+    BARSOL_RED_LEAK("barsol_red_leak", "Red Film Leak", "Crimson flare wash", TransitionCategory.LIGHT),
+    BARSOL_IRIS_SLIT("barsol_iris_slit", "Iris Slit", "Horizontal tear open", TransitionCategory.BASIC),
+    BARSOL_PIXEL_REVEAL("barsol_pixel_reveal", "Mosaic Snap", "Pixel grid lock", TransitionCategory.GLITCH),
+    BARSOL_EMBER_BURN("barsol_ember_burn", "Ember Burn", "Fire edge dissolve", TransitionCategory.LIGHT);
 
     companion object {
         fun fromId(id: String?): TimelineTransitionType {
@@ -390,6 +396,53 @@ object TimelineTransitionLibrary {
                     translateXFraction = jitter * 0.12f,
                     scaleX = 1f + kotlin.math.abs(jitter) * 0.09f,
                     flashAlpha = kotlin.math.abs(jitter) * 0.35f
+                )
+            }
+            TimelineTransitionType.BARSOL_WHIP_PILLAR -> {
+                val e = easeInOutQuint(x)
+                val velocity = sin(x * PI).toFloat().coerceIn(0f, 1f)
+                TransitionFrameState(
+                    alpha = (x * 1.9f).coerceIn(0f, 1f),
+                    translateXFraction = (1f - e) * 0.85f * dir,
+                    scaleX = 1f + velocity * 0.18f,
+                    blurDp = velocity * 8.0f,
+                    flashAlpha = velocity * 0.45f
+                )
+            }
+            TimelineTransitionType.BARSOL_RED_LEAK -> {
+                val e = easeInOutQuint(x)
+                val glow = sin(x * PI).toFloat().coerceIn(0f, 1f)
+                TransitionFrameState(
+                    alpha = (0.30f + 0.70f * e).coerceIn(0f, 1f),
+                    scaleX = 1f + glow * 0.05f,
+                    scaleY = 1f + glow * 0.05f,
+                    flashAlpha = glow * 0.68f
+                )
+            }
+            TimelineTransitionType.BARSOL_IRIS_SLIT -> {
+                val e = easeOutExpo(x)
+                TransitionFrameState(
+                    alpha = (x * 1.6f).coerceIn(0f, 1f),
+                    scaleY = (0.08f + 0.92f * e).coerceIn(0.08f, 1f)
+                )
+            }
+            TimelineTransitionType.BARSOL_PIXEL_REVEAL -> {
+                val e = easeOutExpo(x)
+                val snap = (1f - e)
+                TransitionFrameState(
+                    alpha = (0.45f + 0.55f * e).coerceIn(0f, 1f),
+                    scaleX = 1f + snap * 0.06f,
+                    scaleY = 1f + snap * 0.06f,
+                    blurDp = snap * 4.0f
+                )
+            }
+            TimelineTransitionType.BARSOL_EMBER_BURN -> {
+                val e = easeInOutQuint(x)
+                val peak = sin(x * PI).toFloat().coerceIn(0f, 1f)
+                TransitionFrameState(
+                    alpha = (0.25f + 0.75f * e).coerceIn(0f, 1f),
+                    flashAlpha = peak * 0.52f,
+                    blurDp = peak * 2.5f
                 )
             }
         }

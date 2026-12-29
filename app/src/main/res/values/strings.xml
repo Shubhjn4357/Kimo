@@ -205,4 +205,16 @@
     <string name="legal_terms_title">Terms of Use</string>
     <string name="legal_third_party_title">Third-Party Notices</string>
     <string name="legal_privacy_title">Privacy Policy</string>
+
+    <!-- Kimo Copilot & Self-Grading UI (Phase 5) -->
+    <string name="studio_copilot_title">Kimo Copilot</string>
+    <string name="studio_copilot_badge">Barsol DNA</string>
+    <string name="studio_copilot_open_cta">Open Kimo Copilot</string>
+    <string name="studio_copilot_apply_barsol">Apply Barsol Template</string>
+    <string name="studio_copilot_self_grade">Self-Grade Edit</string>
+    <string name="studio_copilot_revert">Revert AI Pass</string>
+    <string name="studio_copilot_prompt_hint">Ask Copilot to cut pauses, add curves, or fix pacing…</string>
+    <string name="studio_copilot_send_cd">Send prompt to Kimo Copilot</string>
+    <string name="studio_copilot_close_cd">Close Kimo Copilot</string>
+    <string name="studio_copilot_scorecard_title">6-Axis Editorial Score</string>
 </resources>

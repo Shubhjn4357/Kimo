@@ -69,6 +69,7 @@ internal fun StudioRouteHost(
     val beatSnapEnabled by viewModel.beatSnapEnabled.collectAsStateWithLifecycle()
     val savedCameraLooks by viewModel.savedCameraLooks.collectAsStateWithLifecycle()
     val lastAutonomousAiReport by viewModel.lastAutonomousAiReport.collectAsStateWithLifecycle()
+    val copilotState by viewModel.copilotState.collectAsStateWithLifecycle()
 
     val timelineActions = remember(viewModel) { buildStudioTimelineActions(viewModel) }
     val projectActions = remember(viewModel, projectId, navController, onOpenUploadContext) {
@@ -145,7 +146,8 @@ internal fun StudioRouteHost(
             beatSnapEnabled = beatSnapEnabled,
             simpleStudioMode = settings.simpleStudioMode,
             studioCoachmarkCompleted = settings.studioCoachmarkCompleted,
-            savedCameraLooks = savedCameraLooks
+            savedCameraLooks = savedCameraLooks,
+            copilotState = copilotState
         ),
         timelineActions = timelineActions,
         projectActions = projectActions
@@ -347,6 +349,10 @@ private fun buildStudioProjectActions(
         onAiPolishCaptions = viewModel::aiPolishCaptions,
         onRunAiBeatSync = viewModel::runAiBeatSyncAutoPace,
         onRunAiBrollPunchIn = viewModel::runAiBrollAndPunchInDirector,
+        onSendCopilotPrompt = viewModel::sendCopilotPrompt,
+        onApplyBarsolEditorialTemplate = viewModel::applyBarsolEditorialTemplate,
+        onRunCopilotSelfGradeLoop = viewModel::runCopilotSelfGradeLoop,
+        onRevertCopilotSnapshot = viewModel::revertLastCopilotSnapshot,
         onSaveAsCustomTemplate = viewModel::saveActiveProjectAsCustomTemplate,
         onCancelCanvasAiJob = viewModel::cancelCanvasAiJob,
         onApplyAiSmartFraming = viewModel::applyAiSmartFramingAndMotion,

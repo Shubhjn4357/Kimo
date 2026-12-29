@@ -148,7 +148,8 @@ data class StudioShellState(
     val beatSnapEnabled: Boolean = true,
     val simpleStudioMode: Boolean = false,
     val studioCoachmarkCompleted: Boolean = true,
-    val savedCameraLooks: List<com.kimo.core.model.CustomColorPreset> = emptyList()
+    val savedCameraLooks: List<com.kimo.core.model.CustomColorPreset> = emptyList(),
+    val copilotState: StudioCopilotUiState = StudioCopilotUiState()
 )
 
 @Stable
@@ -333,6 +334,10 @@ data class StudioProjectActions(
     val onAiPolishCaptions: () -> Unit = {},
     val onRunAiBeatSync: () -> Unit = {},
     val onRunAiBrollPunchIn: () -> Unit = {},
+    val onSendCopilotPrompt: (String) -> Unit = {},
+    val onApplyBarsolEditorialTemplate: () -> Unit = {},
+    val onRunCopilotSelfGradeLoop: () -> Unit = {},
+    val onRevertCopilotSnapshot: () -> Unit = {},
     val onSaveAsCustomTemplate: (String) -> Unit = {},
     val onCancelCanvasAiJob: () -> Unit = {},
     val onApplyAiSmartFraming: (MediaAnalysisResult) -> Unit,
@@ -416,6 +421,7 @@ internal class StudioShellUiState {
     var showExportDrawer by mutableStateOf(false)
     var showBrandKitDrawer by mutableStateOf(false)
     var showAiAnalyzeDrawer by mutableStateOf(false)
+    var showCopilotDrawer by mutableStateOf(false)
     var showSubtitlesDrawer by mutableStateOf(false)
     var showFillerRemovalDrawer by mutableStateOf(false)
     var showSoundLibraryDrawer by mutableStateOf(false)

@@ -657,11 +657,38 @@ class BasicMediaExporter(private val context: Context) {
                 targetHeight = targetH
             )
         } else null
+        val barsolShaderEffects = StudioCompositionFactory.buildBarsolShaderEffects(project)
+        val primaryVisualClip = visualClips.firstOrNull()
+        val primaryVisualAsset = primaryVisualClip?.let { clip ->
+            project.assets.firstOrNull { it.id == clip.assetId }
+        }
+        val curvedCaptionOverlay = com.kimo.core.rendering.CurvedPathCaptionOverlay.createOverlayEffect(
+            context = context,
+            project = project,
+            cues = project.barsolCurvedCaptions,
+            safeZone = project.subjectSafeZone,
+            targetWidth = targetW,
+            targetHeight = targetH
+        )
+        val graphicCardsOverlay = com.kimo.core.rendering.BarsolGraphicCardsOverlay.createOverlayEffect(
+            context = context,
+            decks = project.barsolCardDecks,
+            silhouetteCards = project.barsolSilhouetteCards,
+            kineticCards = project.barsolKineticCards,
+            cutoutMaskEngine = cutoutMaskEngine,
+            primaryClipUri = primaryVisualAsset?.uri,
+            primaryClipPath = primaryVisualAsset?.localPath,
+            targetWidth = targetW,
+            targetHeight = targetH
+        )
         val singleClipIsPlainVideo = singleVideoAsset != null &&
             singleVideoAsset.mediaType == com.kimo.core.model.MediaType.VIDEO &&
             depthOverlay == null &&
             visualElementsOverlay == null &&
             burnIn == null &&
+            barsolShaderEffects.isEmpty() &&
+            curvedCaptionOverlay == null &&
+            graphicCardsOverlay == null &&
             !hasSplitCollage &&
             !hasActiveFrame &&
             !hasScreenDemo &&
@@ -688,6 +715,9 @@ class BasicMediaExporter(private val context: Context) {
                 com.kimo.feature.camera.effects.MultiPanelVideoGlEffect(splitCollage)
             )
         }
+        if (barsolShaderEffects.isNotEmpty()) {
+            compositionVideoEffects.addAll(barsolShaderEffects)
+        }
         if (hasScreenDemo) {
             compositionVideoEffects.add(
                 com.kimo.core.screendemo.ScreenDemoGlEffect(
@@ -703,8 +733,14 @@ class BasicMediaExporter(private val context: Context) {
         if (depthOverlay != null) {
             compositionVideoEffects.add(depthOverlay)
         }
+        if (graphicCardsOverlay != null) {
+            compositionVideoEffects.add(graphicCardsOverlay)
+        }
         if (visualElementsOverlay != null) {
             compositionVideoEffects.add(visualElementsOverlay)
+        }
+        if (curvedCaptionOverlay != null) {
+            compositionVideoEffects.add(curvedCaptionOverlay)
         }
         if (burnIn != null) {
             compositionVideoEffects.add(burnIn)

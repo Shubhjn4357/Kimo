@@ -1481,6 +1481,9 @@ fun StudioInteractiveCanvas(
                     Modifier.blur(screenDemoFrame.motionBlurDp.coerceAtMost(12f).dp)
                 } else Modifier
 
+                var liveCutoutForBarsol by remember {
+                    mutableStateOf<com.kimo.core.rendering.CutoutFrameResult?>(null)
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1610,7 +1613,12 @@ fun StudioInteractiveCanvas(
                     } else {
                         false
                     }
-                    val needsForegroundCutout = (isDepthTextActive && depthSpec.cutoutOcclusionEnabled) || isClipCutoutActive
+                    val hasActiveBarsolSilhouette = project.barsolSilhouetteCards.any {
+                        playheadUs in it.startUs..it.endUs && it.useCutoutSilhouette
+                    }
+                    val needsForegroundCutout = (isDepthTextActive && depthSpec.cutoutOcclusionEnabled) ||
+                        isClipCutoutActive ||
+                        hasActiveBarsolSilhouette
                     val cutoutSourceAsset = baseAsset ?: activeAsset
                     val preferredCutoutPath = remember(cutoutSourceAsset?.proxyPath, cutoutSourceAsset?.localPath) {
                         cutoutSourceAsset?.proxyPath?.takeIf { File(it).exists() }
@@ -1911,6 +1919,9 @@ fun StudioInteractiveCanvas(
                         )
 
                     val activeCutoutResult = syncedCutoutResult
+                    androidx.compose.runtime.SideEffect {
+                        liveCutoutForBarsol = activeCutoutResult
+                    }
                     val cutoutBitmapAspect = activeCutoutResult?.let {
                         it.width.toFloat() / it.height.toFloat().coerceAtLeast(1f)
                     }
@@ -3398,6 +3409,151 @@ fun StudioInteractiveCanvas(
                             )
                             .testTag("studio_live_subtitle_overlay")
                     )
+                }
+
+                // 5.1. Barsol Procedural Graphic Cards (Fanned 3D UI Decks, Silhouette Flip Cards, Kinetic Slams)
+                if (project.barsolCardDecks.isNotEmpty() ||
+                    project.barsolSilhouetteCards.isNotEmpty() ||
+                    project.barsolKineticCards.isNotEmpty()
+                ) {
+                    val activeSilSpec = remember(project.barsolSilhouetteCards, playheadUs) {
+                        project.barsolSilhouetteCards.firstOrNull { playheadUs in it.startUs..it.endUs }
+                    }
+                    val activeSilCutout = remember(activeSilSpec, liveCutoutForBarsol) {
+                        val bmp = liveCutoutForBarsol?.cutoutBitmap
+                        if (activeSilSpec != null && activeSilSpec.useCutoutSilhouette && bmp != null && !bmp.isRecycled) {
+                            val w = bmp.width
+                            val h = bmp.height
+                            val px = IntArray(w * h)
+                            bmp.getPixels(px, 0, w, 0, 0, w, h)
+                            val alpha = FloatArray(w * h) { i -> ((px[i] ushr 24) and 0xFF) / 255f }
+                            com.kimo.core.rendering.SubjectDepthCompositeEffect.buildSilhouetteBitmap(
+                                width = w,
+                                height = h,
+                                maskAlpha = com.kimo.core.rendering.SubjectDepthCompositeEffect.applySteepSigmoid(alpha),
+                                silhouetteColorArgb = activeSilSpec.theme.subjectHex.toInt()
+                            )
+                        } else null
+                    }
+                    DisposableEffect(activeSilCutout) {
+                        onDispose {
+                            if (activeSilCutout != null && !activeSilCutout.isRecycled) {
+                                activeSilCutout.recycle()
+                            }
+                        }
+                    }
+                    val barsolCardsTypefaceCache = remember { mutableMapOf<com.kimo.core.rendering.BarsolFontRole, android.graphics.Typeface>() }
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(166f)
+                            .testTag("studio_barsol_graphic_cards_overlay")
+                    ) {
+                        drawIntoCanvas { composeCanvas ->
+                            com.kimo.core.rendering.ProceduralGraphicCardsRenderer.drawAllAt(
+                                context = canvasContext,
+                                canvas = composeCanvas.nativeCanvas,
+                                widthPx = size.width,
+                                heightPx = size.height,
+                                decks = project.barsolCardDecks,
+                                silhouetteCards = project.barsolSilhouetteCards,
+                                kineticCards = project.barsolKineticCards,
+                                silhouetteCutout = activeSilCutout,
+                                presentationTimeUs = playheadUs,
+                                typefaceCache = barsolCardsTypefaceCache
+                            )
+                        }
+                    }
+                }
+
+                // 5.2. Barsol Vector Curved-Path Captions (Arc Under Shoulders, Overhead & 360° Orbit)
+                if (project.barsolCurvedCaptions.isNotEmpty()) {
+                    val curvedTypefaceCache = remember { mutableMapOf<com.kimo.core.rendering.BarsolFontRole, android.graphics.Typeface>() }
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(168f)
+                            .testTag("studio_barsol_curved_captions_overlay")
+                    ) {
+                        drawIntoCanvas { composeCanvas ->
+                            com.kimo.core.rendering.CurvedPathCaptionRenderer.drawCurvedCaptionsAt(
+                                context = canvasContext,
+                                canvas = composeCanvas.nativeCanvas,
+                                widthPx = size.width,
+                                heightPx = size.height,
+                                cues = project.barsolCurvedCaptions,
+                                safeZone = project.subjectSafeZone,
+                                presentationTimeUs = playheadUs,
+                                typefaceCache = curvedTypefaceCache
+                            )
+                        }
+                    }
+                }
+
+                // 5.3. Barsol Live Shader Transition Cue Overlay (1:1 timed visual feedback matching GL export)
+                val activeBarsolShaderCue = remember(project.barsolShaderCues, playheadUs) {
+                    project.barsolShaderCues.firstOrNull { it.enabled && playheadUs in it.startUs..it.endUs }
+                }
+                if (activeBarsolShaderCue != null) {
+                    val shaderProgress = com.kimo.core.rendering.TimedShaderMath.evaluateTimedProgress(
+                        startUs = activeBarsolShaderCue.startUs,
+                        endUs = activeBarsolShaderCue.endUs,
+                        presentationTimeUs = playheadUs
+                    )
+                    val shaderIntensity = activeBarsolShaderCue.intensity.coerceIn(0f, 1.5f)
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(172f)
+                            .testTag("studio_barsol_shader_preview_overlay")
+                    ) {
+                        val pulse = kotlin.math.sin(shaderProgress * Math.PI).toFloat().coerceIn(0f, 1f)
+                        when (activeBarsolShaderCue.shaderType) {
+                            com.kimo.core.rendering.BarsolShaderType.WHIP_PAN_PILLAR_WIPE -> {
+                                val pillarW = size.width * 0.14f
+                                val xCenter = shaderProgress * (size.width + pillarW * 2f) - pillarW
+                                drawRect(
+                                    color = Color.White.copy(alpha = (0.94f * shaderIntensity).coerceIn(0f, 1f)),
+                                    topLeft = Offset(xCenter - pillarW * 0.5f, 0f),
+                                    size = androidx.compose.ui.geometry.Size(pillarW, size.height)
+                                )
+                            }
+                            com.kimo.core.rendering.BarsolShaderType.ANAMORPHIC_RED_LIGHT_LEAK -> {
+                                val flareAlpha = (pulse * 0.62f * shaderIntensity).coerceIn(0f, 0.85f)
+                                drawRect(
+                                    brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color(0xFFC81912).copy(alpha = flareAlpha),
+                                            Color(0xFFC81912).copy(alpha = flareAlpha * 0.25f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
+                            }
+                            com.kimo.core.rendering.BarsolShaderType.IRIS_SLIT_SPLIT -> {
+                                val slitH = (size.height * 0.5f * (1f - pulse)).coerceAtLeast(0f)
+                                if (slitH > 2f) {
+                                    drawRect(color = Color(0xFF0A0A0A), topLeft = Offset.Zero, size = androidx.compose.ui.geometry.Size(size.width, slitH))
+                                    drawRect(color = Color(0xFF0A0A0A), topLeft = Offset(0f, size.height - slitH), size = androidx.compose.ui.geometry.Size(size.width, slitH))
+                                }
+                            }
+                            com.kimo.core.rendering.BarsolShaderType.EMBER_BURN_DISSOLVE -> {
+                                val burnAlpha = (pulse * 0.55f * shaderIntensity).coerceIn(0f, 0.78f)
+                                drawCircle(
+                                    color = Color(0xFFFF6A1A).copy(alpha = burnAlpha),
+                                    radius = size.minDimension * (0.12f + shaderProgress * 0.42f),
+                                    center = Offset(size.width * 0.5f, size.height * 0.48f),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 16.dp.toPx())
+                                )
+                            }
+                            com.kimo.core.rendering.BarsolShaderType.PIXELATE_REVEAL -> {
+                                val snapAlpha = ((1f - shaderProgress) * 0.28f * shaderIntensity).coerceIn(0f, 0.4f)
+                                if (snapAlpha > 0.02f) {
+                                    drawRect(color = Color.White.copy(alpha = snapAlpha))
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // 5a. Luminous Gemini Dotted-Sheet AI Working Shimmer directly over the Video Canvas

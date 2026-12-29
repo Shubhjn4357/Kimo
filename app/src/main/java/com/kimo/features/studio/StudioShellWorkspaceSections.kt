@@ -1652,6 +1652,8 @@ internal fun StudioDialogsAndDrawersHost(
     showExportDrawer: Boolean,
     showBrandKitDrawer: Boolean,
     showAiAnalyzeDrawer: Boolean,
+    showCopilotDrawer: Boolean = false,
+    copilotState: StudioCopilotUiState = StudioCopilotUiState(),
     showCoverOptionsSheet: Boolean,
     showSubtitlesDrawer: Boolean,
     showFillerRemovalDrawer: Boolean,
@@ -1714,6 +1716,12 @@ internal fun StudioDialogsAndDrawersHost(
     onApplyAiSmartCut: (SmartClipSuggestion, (Long) -> Unit) -> Unit,
     onOpenVisionModelDownload: () -> Unit,
     onDismissAiAnalyzeDrawer: () -> Unit,
+    onOpenCopilotDrawer: () -> Unit = {},
+    onDismissCopilotDrawer: () -> Unit = {},
+    onSendCopilotPrompt: (String) -> Unit = {},
+    onApplyBarsolEditorialTemplate: () -> Unit = {},
+    onRunCopilotSelfGradeLoop: () -> Unit = {},
+    onRevertCopilotSnapshot: () -> Unit = {},
     onCaptureCoverAtPlayhead: (Long) -> Unit,
     onGenerateAiCutoutCover: (String?, Boolean) -> Unit = { _, _ -> },
     onLaunchGalleryCoverPicker: () -> Unit,
@@ -2001,7 +2009,24 @@ internal fun StudioDialogsAndDrawersHost(
                 onDismissAiAnalyzeDrawer()
                 onOpenVisionModelDownload()
             },
+            onOpenCopilot = onOpenCopilotDrawer,
             onDismiss = onDismissAiAnalyzeDrawer
+        )
+    }
+
+    if (showCopilotDrawer) {
+        StudioAiCopilotSheet(
+            state = copilotState,
+            hapticsEnabled = hapticsEnabled,
+            onSendPrompt = onSendCopilotPrompt,
+            onApplyBarsolTemplate = onApplyBarsolEditorialTemplate,
+            onRunSelfGrade = onRunCopilotSelfGradeLoop,
+            onRevertLastAiPass = onRevertCopilotSnapshot,
+            onSeekTimelineUs = { seekUs ->
+                onPausePlayback()
+                onSeekToUs(seekUs)
+            },
+            onDismiss = onDismissCopilotDrawer
         )
     }
 
