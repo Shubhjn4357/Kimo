@@ -66,6 +66,19 @@ data class SoundLibraryItem(
     val defaultFadeOutUs: Long = 0L
 )
 
+data class SoundAudioMeta(
+    val bpm: Int? = null,
+    val musicalKey: String? = null,
+    val moodTag: String,
+    val energyLabel: String
+) {
+    fun formatCompact(): String = buildList {
+        if (bpm != null) add("${bpm} BPM")
+        if (!musicalKey.isNullOrBlank()) add(musicalKey)
+        add(moodTag)
+    }.joinToString(" • ")
+}
+
 @Serializable
 data class SoundLibraryPrefsSnapshot(
     val favoriteIds: Set<String> = emptySet(),
@@ -112,8 +125,12 @@ object SoundLibraryCatalog {
             builtIn("snd_atm_neon", "Night City Hum", SoundCategory.ATMOSPHERE, 5000L),
             builtIn("snd_amb_pad", "Velvet Horizon Pad", SoundCategory.AMBIENT, 7000L),
             builtIn("snd_amb_glass", "Glass Shimmer Bed", SoundCategory.AMBIENT, 6000L),
-            builtIn("snd_music_lofi", "Warm Lofi Chords", SoundCategory.MUSIC, 8000L),
-            builtIn("snd_music_pulse", "Creator Tech Groove", SoundCategory.MUSIC, 6500L),
+            builtIn("snd_music_lofi", "Warm Lofi Chords", SoundCategory.MUSIC, 32000L),
+            builtIn("snd_music_pulse", "Creator Tech Groove", SoundCategory.MUSIC, 32000L),
+            builtIn("snd_music_sunrise", "Sunrise Warm Loop", SoundCategory.MUSIC, 32000L),
+            builtIn("snd_music_cinema_bed", "Midnight Cinema Bed", SoundCategory.MUSIC, 32000L),
+            builtIn("snd_music_editorial_pulse", "Editorial Dark Pulse", SoundCategory.MUSIC, 32000L),
+            builtIn("snd_music_acoustic_focus", "Acoustic Doc Focus", SoundCategory.MUSIC, 32000L),
             builtIn("snd_barsol_whoosh_whip", "Barsol Whip Whoosh", SoundCategory.WHOOSHES, 520L),
             builtIn("snd_barsol_sub_slam", "Barsol Sub Slam", SoundCategory.IMPACTS, 720L),
             builtIn("snd_barsol_film_burn", "Barsol Film Burn", SoundCategory.TRANSITIONS, 780L),
@@ -122,6 +139,47 @@ object SoundLibraryCatalog {
             builtIn("snd_barsol_glitch_snap", "Barsol Glitch Snap", SoundCategory.UI_SOUNDS, 420L)
         )
     }
+
+    val audioMetadataById: Map<String, SoundAudioMeta> = mapOf(
+        "snd_music_lofi" to SoundAudioMeta(bpm = 78, musicalKey = "A min", moodTag = "Chill", energyLabel = "Low"),
+        "snd_music_pulse" to SoundAudioMeta(bpm = 120, musicalKey = "A min", moodTag = "Tech", energyLabel = "High"),
+        "snd_music_sunrise" to SoundAudioMeta(bpm = 92, musicalKey = "C maj", moodTag = "Uplifting", energyLabel = "Medium"),
+        "snd_music_cinema_bed" to SoundAudioMeta(bpm = 72, musicalKey = "D min", moodTag = "Cinematic", energyLabel = "Low"),
+        "snd_music_editorial_pulse" to SoundAudioMeta(bpm = 110, musicalKey = "F min", moodTag = "Editorial", energyLabel = "Medium"),
+        "snd_music_acoustic_focus" to SoundAudioMeta(bpm = 84, musicalKey = "G maj", moodTag = "Documentary", energyLabel = "Low"),
+        "snd_cine_timer" to SoundAudioMeta(moodTag = "Suspense", energyLabel = "High"),
+        "snd_cine_sub" to SoundAudioMeta(moodTag = "Trailer Hit", energyLabel = "High"),
+        "snd_cine_tension" to SoundAudioMeta(moodTag = "Build-Up", energyLabel = "Medium"),
+        "snd_trans_riser" to SoundAudioMeta(moodTag = "Cut Build", energyLabel = "High"),
+        "snd_trans_reverse" to SoundAudioMeta(moodTag = "Reveal", energyLabel = "Medium"),
+        "snd_imp_boom" to SoundAudioMeta(moodTag = "Punch", energyLabel = "High"),
+        "snd_imp_metal" to SoundAudioMeta(moodTag = "Accent", energyLabel = "High"),
+        "snd_whoosh_air" to SoundAudioMeta(moodTag = "Smooth Cut", energyLabel = "Medium"),
+        "snd_whoosh_swipe" to SoundAudioMeta(moodTag = "Fast Cut", energyLabel = "High"),
+        "snd_ui_pop" to SoundAudioMeta(moodTag = "Callout", energyLabel = "Medium"),
+        "snd_ui_chime" to SoundAudioMeta(moodTag = "Alert", energyLabel = "Low"),
+        "snd_ui_shutter" to SoundAudioMeta(moodTag = "Freeze Frame", energyLabel = "Medium"),
+        "snd_act_pageflip" to SoundAudioMeta(moodTag = "Chapter Cut", energyLabel = "Low"),
+        "snd_com_dizzy" to SoundAudioMeta(moodTag = "Playful", energyLabel = "Medium"),
+        "snd_game_jump" to SoundAudioMeta(moodTag = "Retro", energyLabel = "High"),
+        "snd_nat_crickets" to SoundAudioMeta(moodTag = "Night Ambience", energyLabel = "Low"),
+        "snd_nat_rain" to SoundAudioMeta(moodTag = "Cozy Bed", energyLabel = "Low"),
+        "snd_nat_wind" to SoundAudioMeta(moodTag = "Outdoor Bed", energyLabel = "Low"),
+        "snd_hum_heartbeat" to SoundAudioMeta(moodTag = "Tension", energyLabel = "Medium"),
+        "snd_hum_clap" to SoundAudioMeta(moodTag = "Celebration", energyLabel = "High"),
+        "snd_atm_vinyl" to SoundAudioMeta(moodTag = "Retro Texture", energyLabel = "Low"),
+        "snd_atm_neon" to SoundAudioMeta(moodTag = "Urban Night", energyLabel = "Low"),
+        "snd_amb_pad" to SoundAudioMeta(moodTag = "Wide Bed", energyLabel = "Low"),
+        "snd_amb_glass" to SoundAudioMeta(moodTag = "Airy Bed", energyLabel = "Low"),
+        "snd_barsol_whoosh_whip" to SoundAudioMeta(moodTag = "Whip Wipe", energyLabel = "High"),
+        "snd_barsol_sub_slam" to SoundAudioMeta(moodTag = "Drop Hit", energyLabel = "High"),
+        "snd_barsol_film_burn" to SoundAudioMeta(moodTag = "Analog Burn", energyLabel = "Medium"),
+        "snd_barsol_card_fan" to SoundAudioMeta(moodTag = "List Reveal", energyLabel = "Medium"),
+        "snd_barsol_fire_crackle" to SoundAudioMeta(moodTag = "Ember Texture", energyLabel = "Medium"),
+        "snd_barsol_glitch_snap" to SoundAudioMeta(moodTag = "Digital Snap", energyLabel = "High")
+    )
+
+    fun metadataFor(id: String): SoundAudioMeta? = audioMetadataById[id]
 
     private fun builtIn(
         id: String,
@@ -136,7 +194,7 @@ object SoundLibraryCatalog {
             category = category,
             durationMs = durationMs,
             waveformBars = samples,
-            licenseAttribution = "Kimo Offline Synth • CC0 1.0 Public Domain",
+            licenseAttribution = "Kimo Studio Pack • CC0 1.0 Public Domain",
             targetTrackType = category.defaultTrackType,
             synthPresetKey = id
         )
@@ -171,6 +229,27 @@ object SoundLibraryCatalog {
             }
         }
         val dir = File(context.filesDir, "sound_library").apply { mkdirs() }
+        // Prefer studio-mastered bundled OGG asset from res/raw when available for instant zero-CPU offline playback.
+        val rawResName = "kimo_${item.synthPresetKey.lowercase()}"
+        val rawResId = context.resources.getIdentifier(rawResName, "raw", context.packageName)
+        if (rawResId != 0) {
+            val bundledTarget = File(dir, "${item.id}.ogg")
+            if (!bundledTarget.exists() || bundledTarget.length() < 256L) {
+                runCatching {
+                    context.resources.openRawResource(rawResId).use { input ->
+                        FileOutputStream(bundledTarget).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+            }
+            if (bundledTarget.exists() && bundledTarget.length() >= 256L) {
+                return@withContext item.copy(
+                    localPath = bundledTarget.absolutePath,
+                    uriString = Uri.fromFile(bundledTarget).toString()
+                )
+            }
+        }
         val targetFile = File(dir, "${item.id}.wav")
         if (!targetFile.exists() || targetFile.length() < 128L) {
             val pcm = synthesizePcm(item.synthPresetKey, item.durationMs)

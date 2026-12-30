@@ -114,7 +114,7 @@ fun StudioBeforeAfterWipeOverlay(
                     )
                 }
                 rawImageModel != null -> {
-                    AsyncImage(
+                    StudioPreviewModelImage(
                         model = rawImageModel,
                         contentDescription = "Original ungraded frame",
                         contentScale = contentScale,

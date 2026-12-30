@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +52,7 @@ import com.kimo.core.color.VideoScopesEngine
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -115,7 +117,7 @@ fun StudioFloatingScopesOverlay(
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = Color(0xD90A0D14),
+        color = KimoPalette.CameraTrayBackground.copy(alpha = 0.85f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
         shadowElevation = 6.dp,
         modifier = modifier
@@ -138,7 +140,7 @@ fun StudioFloatingScopesOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0x66161B26))
+                    .background(KimoPalette.CameraHudSurface.copy(alpha = 0.40f))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -157,8 +159,8 @@ fun StudioFloatingScopesOverlay(
                             .size(6.dp)
                             .clip(CircleShape)
                             .background(
-                                if (telemetry.clippedHighlightsPct > 3f) Color(0xFFFB7185)
-                                else Color(0xFF38BDF8)
+                                if (telemetry.clippedHighlightsPct > 3f) KimoPalette.ErrorCoral
+                                else KimoPalette.TimelineSlipCyan
                             )
                     )
                     Text(
@@ -170,21 +172,26 @@ fun StudioFloatingScopesOverlay(
                     Text(
                         text = "${telemetry.peakLumaIre} IRE",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (telemetry.clippedHighlightsPct > 3f) Color(0xFFFB7185) else Color.White.copy(alpha = 0.68f)
+                        color = if (telemetry.clippedHighlightsPct > 3f) KimoPalette.ErrorCoral else Color.White.copy(alpha = 0.68f)
                     )
                 }
-                Icon(
-                    imageVector = AppIcons.Close,
-                    contentDescription = "Close live scopes",
-                    tint = Color.White.copy(alpha = 0.72f),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(16.dp)
+                        .minimumInteractiveComponentSize()
                         .clickable {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                             onDismiss()
                         }
                         .testTag("floating_scopes_close_btn")
-                )
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Close,
+                        contentDescription = "Close live scopes",
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
 
             // Tap scope canvas to cycle modes seamlessly
@@ -248,9 +255,9 @@ private fun DrawScope.drawLumaWaveform(
             if (intensity > 0.04f) {
                 val y = top + height - (b + 1) * cellH
                 val tint = if (b == t.verticalBins - 1 && intensity > 0.35f) {
-                    Color(0xFFFB7185)
+                    KimoPalette.ErrorCoral
                 } else {
-                    Color(0xFF7DD3FC)
+                    KimoPalette.TimelineSlipCyan
                 }
                 drawRect(
                     color = tint.copy(alpha = (0.18f + intensity * 0.82f).coerceIn(0f, 1f)),
@@ -314,7 +321,7 @@ private fun DrawScope.drawVectorscope(
     drawLine(Color.White.copy(alpha = 0.10f), Offset(cx, cy - radius), Offset(cx, cy + radius), 0.7f)
     // Rec.709 Skin-Tone I-line (~123 deg)
     drawLine(
-        color = Color(0xFFF5C451).copy(alpha = 0.45f),
+        color = KimoPalette.TimelineMarkerGold.copy(alpha = 0.45f),
         start = Offset(cx, cy),
         end = Offset(cx - radius * 0.54f, cy - radius * 0.84f),
         strokeWidth = 1.1f

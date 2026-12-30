@@ -258,27 +258,12 @@ fun StudioSoundLibraryDrawer(
             EditsSheetHeader(
                 title = if (replaceTargetLabel != null) "Replace: $replaceTargetLabel" else "Sound effects",
                 trailingContent = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        StudioBorderlessButton(
-                            text = if (isExtractingAudio) "Extracting…" else "Extract",
-                            leadingIcon = MediaIcons.VideoFile,
-                            enabled = !isExtractingAudio,
-                            onClick = {
-                                extractVideoAudioLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "sound_library_extract_button"
-                        )
-                        StudioBorderlessButton(
-                            text = "Import",
-                            leadingIcon = MediaIcons.FolderOpen,
-                            onClick = { importSoundLauncher.launch(arrayOf("audio/*")) },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "sound_library_import_button"
-                        )
-                    }
+                    Text(
+                        text = "${filteredItems.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
                 },
                 confirmIcon = AppIcons.Close,
                 confirmContentDescription = "Close sound effects",
@@ -296,6 +281,32 @@ fun StudioSoundLibraryDrawer(
                 placeholder = if (selectedTab == SfxTab.FOLEY) "Search free CC0 Foley SFX…" else "Search sound effects",
                 testTag = "sound_library_search"
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioBorderlessButton(
+                    text = if (isExtractingAudio) "Extracting…" else "Extract from video",
+                    leadingIcon = MediaIcons.VideoFile,
+                    enabled = !isExtractingAudio,
+                    onClick = {
+                        extractVideoAudioLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                        )
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "sound_library_extract_button"
+                )
+                StudioBorderlessButton(
+                    text = "Import audio",
+                    leadingIcon = MediaIcons.FolderOpen,
+                    onClick = { importSoundLauncher.launch(arrayOf("audio/*")) },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "sound_library_import_button"
+                )
+            }
 
             EditsUnderlineTabRow(
                 items = SfxTab.entries,
@@ -343,9 +354,11 @@ fun StudioSoundLibraryDrawer(
                         val isSaved = item.id in prefs.favoriteIds
                         val isRecent = item.id in prefs.recentIds
                         val isPlayingItem = previewingSoundId == item.id
+                        val soundMeta = remember(item.id) { SoundLibraryCatalog.metadataFor(item.id) }
                         val metaLabel = when {
                             isRecent -> "${item.category.label} • Recents"
                             item.id.startsWith("foley_") -> item.licenseAttribution
+                            soundMeta != null -> "${item.category.label} • ${soundMeta.formatCompact()}"
                             else -> item.category.label
                         }
                         EditsMediaPreviewRow(

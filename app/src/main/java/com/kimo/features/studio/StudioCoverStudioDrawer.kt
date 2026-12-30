@@ -236,7 +236,7 @@ fun StudioCoverStudioDrawer(
                 contentAlignment = Alignment.Center
             ) {
                 if (activeFramePreview != null) {
-                    AsyncImage(
+                    StudioPreviewModelImage(
                         model = activeFramePreview,
                         contentDescription = "Cover preview",
                         contentScale = ContentScale.Crop,
@@ -437,7 +437,7 @@ fun StudioCoverStudioDrawer(
                             color = Color.White,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("cover_use_frame_btn")
                         ) {
                             Row(
@@ -470,7 +470,7 @@ fun StudioCoverStudioDrawer(
                             border = if (!LocalStudioBorderless.current) BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)) else null,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("cover_pick_gallery_btn")
                         ) {
                             Row(
@@ -544,7 +544,7 @@ fun StudioCoverStudioDrawer(
                                     color = Color(0xFF38BDF8),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(44.dp)
+                                        .height(48.dp)
                                         .testTag("cover_ai_cutout_generate_btn")
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -567,7 +567,7 @@ fun StudioCoverStudioDrawer(
                                     border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f)) else null,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(44.dp)
+                                        .height(48.dp)
                                         .testTag("cover_ai_cutout_gallery_btn")
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -648,7 +648,7 @@ fun StudioCoverStudioDrawer(
                                 shape = CircleShape,
                                 color = if (selected) Color.White else Color(0xFF1A1E27),
                                 modifier = Modifier
-                                    .height(38.dp)
+                                    .height(48.dp)
                                     .testTag("cover_style_${opt.id}")
                             ) {
                                 Box(
@@ -708,7 +708,7 @@ fun StudioCoverStudioDrawer(
                             color = if (!showProfileGridCrop) Color.White else Color(0xFF1A1E27),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("cover_grid_9_16_btn")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -731,7 +731,7 @@ fun StudioCoverStudioDrawer(
                             color = if (showProfileGridCrop) Color.White else Color(0xFF1A1E27),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("cover_grid_4_5_btn")
                         ) {
                             Box(contentAlignment = Alignment.Center) {

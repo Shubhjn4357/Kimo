@@ -560,7 +560,7 @@ object MotionPresetEngine {
             preserveBurnIn = true
         )
         val templateTransition = com.kimo.core.model.ClipTransitionSpec(
-            type = preset.transitionType.ifBlank { "dissolve" },
+            type = preset.transitionType.ifBlank { "cross_dissolve" },
             durationMs = 450L
         )
 

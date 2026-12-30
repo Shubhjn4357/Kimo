@@ -163,7 +163,7 @@ data class PreviewSelectionState(
 )
 
 class MainViewModel(
-    private val container: KimoContainer
+    internal val container: KimoContainer
 ) : ViewModel() {
 
     private val _settingsLoaded = MutableStateFlow(false)
@@ -186,7 +186,7 @@ class MainViewModel(
         .map { saved -> saved.map { it.preset } + templatePresets }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), templatePresets)
 
-    private val _activeProjectState = MutableStateFlow<ProjectLoadState>(ProjectLoadState.Idle)
+    internal val _activeProjectState = MutableStateFlow<ProjectLoadState>(ProjectLoadState.Idle)
     val activeProjectState: StateFlow<ProjectLoadState> = _activeProjectState.asStateFlow()
 
     private val _stagedMedia = MutableStateFlow<List<StagedMediaItem>>(emptyList())
@@ -204,77 +204,77 @@ class MainViewModel(
     private val _isScanningFolder = MutableStateFlow(false)
     val isScanningFolder: StateFlow<Boolean> = _isScanningFolder.asStateFlow()
 
-    private val _isImportingMedia = MutableStateFlow(false)
+    internal val _isImportingMedia = MutableStateFlow(false)
     val isImportingMedia: StateFlow<Boolean> = _isImportingMedia.asStateFlow()
 
     private val _uploadProcessingState = MutableStateFlow<UploadProcessingState>(UploadProcessingState.Idle)
     val uploadProcessingState: StateFlow<UploadProcessingState> = _uploadProcessingState.asStateFlow()
     private var activeUploadJob: Job? = null
 
-    private val _canvasAiOverlayState = MutableStateFlow(com.kimo.features.studio.CanvasAiOverlayState())
+    internal val _canvasAiOverlayState = MutableStateFlow(com.kimo.features.studio.CanvasAiOverlayState())
     val canvasAiOverlayState: StateFlow<com.kimo.features.studio.CanvasAiOverlayState> = _canvasAiOverlayState.asStateFlow()
-    private var activeCanvasAiJob: Job? = null
+    internal var activeCanvasAiJob: Job? = null
 
-    private val _thumbnailsByAssetId = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    internal val _thumbnailsByAssetId = MutableStateFlow<Map<String, List<String>>>(emptyMap())
     val thumbnailsByAssetId: StateFlow<Map<String, List<String>>> = _thumbnailsByAssetId.asStateFlow()
 
     private val _missingAssetIds = MutableStateFlow<Set<String>>(emptySet())
     val missingAssetIds: StateFlow<Set<String>> = _missingAssetIds.asStateFlow()
 
-    private val _waveformsByKey = MutableStateFlow<Map<String, List<Float>>>(emptyMap())
+    internal val _waveformsByKey = MutableStateFlow<Map<String, List<Float>>>(emptyMap())
     val waveformsByKey: StateFlow<Map<String, List<Float>>> = _waveformsByKey.asStateFlow()
 
     private val _audioExtractionErrors = MutableStateFlow<Map<String, String>>(emptyMap())
     val audioExtractionErrors: StateFlow<Map<String, String>> = _audioExtractionErrors.asStateFlow()
 
-    private val _reversingProgressByClipId = MutableStateFlow<Map<String, Float>>(emptyMap())
+    internal val _reversingProgressByClipId = MutableStateFlow<Map<String, Float>>(emptyMap())
     val reversingProgressByClipId: StateFlow<Map<String, Float>> = _reversingProgressByClipId.asStateFlow()
-    private val reverseJobs = mutableMapOf<String, Job>()
+    internal val reverseJobs = mutableMapOf<String, Job>()
 
-    private val _clipAttributeClipboard = MutableStateFlow<com.kimo.core.model.ClipAttributeClipboard?>(null)
+    internal val _clipAttributeClipboard = MutableStateFlow<com.kimo.core.model.ClipAttributeClipboard?>(null)
     val clipAttributeClipboard: StateFlow<com.kimo.core.model.ClipAttributeClipboard?> =
         _clipAttributeClipboard.asStateFlow()
 
-    private val _trackingProgressByClipId = MutableStateFlow<Map<String, Float>>(emptyMap())
+    internal val _trackingProgressByClipId = MutableStateFlow<Map<String, Float>>(emptyMap())
     val trackingProgressByClipId: StateFlow<Map<String, Float>> = _trackingProgressByClipId.asStateFlow()
 
-    private val _autoReframeProgress = MutableStateFlow<Float?>(null)
+    internal val _autoReframeProgress = MutableStateFlow<Float?>(null)
     val autoReframeProgress: StateFlow<Float?> = _autoReframeProgress.asStateFlow()
 
     // Phase 5: Compound / Nested Clips & Slip/Slide Precision Trimming
-    private val _timelineTrimMode = MutableStateFlow(com.kimo.core.model.TimelineTrimMode.NORMAL)
+    internal val _timelineTrimMode = MutableStateFlow(com.kimo.core.model.TimelineTrimMode.NORMAL)
     val timelineTrimMode: StateFlow<com.kimo.core.model.TimelineTrimMode> = _timelineTrimMode.asStateFlow()
 
-    private val _isCompoundMultiSelectMode = MutableStateFlow(false)
+    internal val _isCompoundMultiSelectMode = MutableStateFlow(false)
     val isCompoundMultiSelectMode: StateFlow<Boolean> = _isCompoundMultiSelectMode.asStateFlow()
 
-    private val _multiSelectedClipIds = MutableStateFlow<Set<String>>(emptySet())
+    internal val _multiSelectedClipIds = MutableStateFlow<Set<String>>(emptySet())
     val multiSelectedClipIds: StateFlow<Set<String>> = _multiSelectedClipIds.asStateFlow()
 
-    private val _compoundEditPath = MutableStateFlow<List<String>>(emptyList())
+    internal val _compoundEditPath = MutableStateFlow<List<String>>(emptyList())
     val compoundEditPath: StateFlow<List<String>> = _compoundEditPath.asStateFlow()
 
-    private val _slipPreviewState = MutableStateFlow<TimelineEngine.SlipPreviewState?>(null)
+    internal val _slipPreviewState = MutableStateFlow<TimelineEngine.SlipPreviewState?>(null)
     val slipPreviewState: StateFlow<TimelineEngine.SlipPreviewState?> = _slipPreviewState.asStateFlow()
 
-    private val _slidePreviewState = MutableStateFlow<TimelineEngine.SlidePreviewState?>(null)
+    internal val _slidePreviewState = MutableStateFlow<TimelineEngine.SlidePreviewState?>(null)
     val slidePreviewState: StateFlow<TimelineEngine.SlidePreviewState?> = _slidePreviewState.asStateFlow()
 
-    private var slideDragBaselineRoot: EditorProject? = null
-    private var slideDragBaselineScoped: EditorProject? = null
+    internal var slideDragBaselineRoot: EditorProject? = null
+    internal var slideDragBaselineScoped: EditorProject? = null
 
     private var audioExtractionJob: Job? = null
     private var thumbnailRefreshJob: Job? = null
-    private var proxyGenerationJob: Job? = null
+    internal var proxyGenerationJob: Job? = null
     private var loadProjectJob: Job? = null
 
-    private val _fillerRemovalUiState = MutableStateFlow(com.kimo.features.studio.FillerRemovalUiState())
+    internal val _fillerRemovalUiState = MutableStateFlow(com.kimo.features.studio.FillerRemovalUiState())
     val fillerRemovalUiState: StateFlow<com.kimo.features.studio.FillerRemovalUiState> =
         _fillerRemovalUiState.asStateFlow()
-    private var preFillerCutSnapshot: EditorProject? = null
+    internal var preFillerCutSnapshot: EditorProject? = null
 
     // M3 / Phase 18 Editing & Timeline Command Stack
-    private val commandStack = TimelineCommandStack(maxDepth = 60)
+    internal val commandStack = TimelineCommandStack(maxDepth = 60)
 
     private val _canUndo = MutableStateFlow(false)
     val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
@@ -298,7 +298,7 @@ class MainViewModel(
     @Volatile
     private var lastRecoveryDraftWriteMs: Long = 0L
 
-    private fun pushContinuousHistorySnapshot(current: EditorProject, label: String) {
+    internal fun pushContinuousHistorySnapshot(current: EditorProject, label: String) {
         val now = System.currentTimeMillis()
         if (lastContinuousEditLabel != label || (now - lastContinuousEditAtMs) > 650L) {
             commandStack.pushBeforeEdit(current, label)
@@ -322,10 +322,10 @@ class MainViewModel(
         _beatSnapEnabled.value = enabled
     }
 
-    private val _selectedTrackId = MutableStateFlow<String?>(null)
+    internal val _selectedTrackId = MutableStateFlow<String?>(null)
     val selectedTrackId: StateFlow<String?> = _selectedTrackId.asStateFlow()
 
-    private val _selectedClipId = MutableStateFlow<String?>(null)
+    internal val _selectedClipId = MutableStateFlow<String?>(null)
     val selectedClipId: StateFlow<String?> = _selectedClipId.asStateFlow()
 
     private val _selectedMediaAssetIds = MutableStateFlow<Set<String>>(emptySet())
@@ -364,7 +364,7 @@ class MainViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PreviewSelectionState())
 
     @Volatile
-    private var studioPlayheadUs: Long = 0L
+    internal var studioPlayheadUs: Long = 0L
 
     private var scrubWindowJob: Job? = null
     private var debouncedSaveJob: Job? = null
@@ -376,7 +376,7 @@ class MainViewModel(
     private var lastAutoCheckpointAtMs: Long = 0L
     private var autoCheckpointJob: Job? = null
 
-    private fun scheduleDebouncedProjectSave(
+    internal fun scheduleDebouncedProjectSave(
         project: EditorProject,
         delayMs: Long = 280L,
         actionLabel: String = "Edit"
@@ -428,7 +428,7 @@ class MainViewModel(
         }
     }
 
-    private fun persistProjectImmediately(project: EditorProject) {
+    internal fun persistProjectImmediately(project: EditorProject) {
         if (pendingDraftProject?.id == project.id) {
             pendingDraftProject = null
             debouncedSaveJob?.cancel()
@@ -493,46 +493,46 @@ class MainViewModel(
     // M5 Model Downloader & Hybrid AI Analysis State
     val modelDownloads: StateFlow<Map<String, ModelDownloadProgress>> = container.modelDownloadManager.downloads
 
-    private val _onDemandModelPrompt = MutableStateFlow<OnDemandModelPrompt?>(null)
+    internal val _onDemandModelPrompt = MutableStateFlow<OnDemandModelPrompt?>(null)
     val onDemandModelPrompt: StateFlow<OnDemandModelPrompt?> = _onDemandModelPrompt.asStateFlow()
 
     private val _modelStorageBytes = MutableStateFlow(0L)
     val modelStorageBytes: StateFlow<Long> = _modelStorageBytes.asStateFlow()
 
-    private val _aiAnalysisMode = MutableStateFlow(AiAnalysisMode.LOCAL_OFFLINE)
+    internal val _aiAnalysisMode = MutableStateFlow(AiAnalysisMode.LOCAL_OFFLINE)
     val aiAnalysisMode: StateFlow<AiAnalysisMode> = _aiAnalysisMode.asStateFlow()
 
-    private val _aiAnalysisState = MutableStateFlow<AiAnalysisUiState>(AiAnalysisUiState.Idle)
+    internal val _aiAnalysisState = MutableStateFlow<AiAnalysisUiState>(AiAnalysisUiState.Idle)
     val aiAnalysisState: StateFlow<AiAnalysisUiState> = _aiAnalysisState.asStateFlow()
 
     // M6 Shruti Offline ASR & Auto Subtitles State
     private val _asrMode = MutableStateFlow(AsrEngineMode.LOCAL_OFFLINE)
     val asrMode: StateFlow<AsrEngineMode> = _asrMode.asStateFlow()
 
-    private val _asrLanguage = MutableStateFlow(AsrLanguage.AUTO)
+    internal val _asrLanguage = MutableStateFlow(AsrLanguage.AUTO)
     val asrLanguage: StateFlow<AsrLanguage> = _asrLanguage.asStateFlow()
 
-    private val _captionConfig = MutableStateFlow(com.kimo.core.asr.CaptionGenerationConfig())
+    internal val _captionConfig = MutableStateFlow(com.kimo.core.asr.CaptionGenerationConfig())
     val captionConfig: StateFlow<com.kimo.core.asr.CaptionGenerationConfig> = _captionConfig.asStateFlow()
 
     private val _asrUiState = MutableStateFlow<AsrUiState>(AsrUiState.Idle)
     val asrUiState: StateFlow<AsrUiState> = _asrUiState.asStateFlow()
 
     // M7 Offline Translation & Bilingual Subtitle Sync State
-    private val _translationMode = MutableStateFlow(TranslationEngineMode.LOCAL_OFFLINE)
+    internal val _translationMode = MutableStateFlow(TranslationEngineMode.LOCAL_OFFLINE)
     val translationMode: StateFlow<TranslationEngineMode> = _translationMode.asStateFlow()
 
-    private val _targetTranslationLanguage = MutableStateFlow(TranslationLanguage.HINDI)
+    internal val _targetTranslationLanguage = MutableStateFlow(TranslationLanguage.HINDI)
     val targetTranslationLanguage: StateFlow<TranslationLanguage> = _targetTranslationLanguage.asStateFlow()
 
-    private val _subtitleDisplayMode = MutableStateFlow(SubtitleDisplayMode.BILINGUAL)
+    internal val _subtitleDisplayMode = MutableStateFlow(SubtitleDisplayMode.BILINGUAL)
     val subtitleDisplayMode: StateFlow<SubtitleDisplayMode> = _subtitleDisplayMode.asStateFlow()
 
-    private val _translationUiState = MutableStateFlow<TranslationUiState>(TranslationUiState.Idle)
+    internal val _translationUiState = MutableStateFlow<TranslationUiState>(TranslationUiState.Idle)
     val translationUiState: StateFlow<TranslationUiState> = _translationUiState.asStateFlow()
 
     // M9 Offline TTS & Live Mic Voiceover State
-    private val _voiceoverUiState = MutableStateFlow<VoiceoverUiState>(VoiceoverUiState.Idle)
+    internal val _voiceoverUiState = MutableStateFlow<VoiceoverUiState>(VoiceoverUiState.Idle)
     val voiceoverUiState: StateFlow<VoiceoverUiState> = _voiceoverUiState.asStateFlow()
     val voiceoverRecordingState: StateFlow<com.kimo.core.audio.VoiceoverRecordingSnapshot> =
         container.liveVoiceoverRecorder.state
@@ -757,7 +757,7 @@ class MainViewModel(
         showStudioNotification("Discarded recovery draft.", StudioNotificationType.INFO)
     }
 
-    private fun resetEditorSession(project: EditorProject) {
+    internal fun resetEditorSession(project: EditorProject) {
         audioExtractionJob?.cancel()
         audioExtractionJob = null
         thumbnailRefreshJob?.cancel()
@@ -852,15 +852,15 @@ class MainViewModel(
         _activeProjectState.value = ProjectLoadState.Idle
     }
 
-    private fun currentRootProject(): EditorProject? =
+    internal fun currentRootProject(): EditorProject? =
         (_activeProjectState.value as? ProjectLoadState.Ready)?.project
 
-    private fun currentScopedProject(): EditorProject? {
+    internal fun currentScopedProject(): EditorProject? {
         val root = currentRootProject() ?: return null
         return TimelineEngine.resolveScopedProjectForCompound(root, _compoundEditPath.value)
     }
 
-    private fun commitScopedMutation(
+    internal fun commitScopedMutation(
         rootBefore: EditorProject,
         updatedScoped: EditorProject,
         undoLabel: String? = null,
@@ -908,7 +908,7 @@ class MainViewModel(
         return valid
     }
 
-    private fun pruneStaleTimelineSelection(project: EditorProject) {
+    internal fun pruneStaleTimelineSelection(project: EditorProject) {
         val scopedProject = TimelineEngine.resolveScopedProjectForCompound(project, sanitizeCompoundEditPath(project))
         val currentTrackId = _selectedTrackId.value
         val currentClipId = _selectedClipId.value
@@ -926,7 +926,7 @@ class MainViewModel(
         }
     }
 
-    private fun syncUndoRedoFlags() {
+    internal fun syncUndoRedoFlags() {
         _canUndo.value = commandStack.canUndo
         _canRedo.value = commandStack.canRedo
         _editHistoryEntries.value = commandStack.historyEntries()
@@ -1971,7 +1971,7 @@ class MainViewModel(
         }
     }
 
-    private fun refreshAssetsAndThumbnails(
+    internal fun refreshAssetsAndThumbnails(
         project: EditorProject,
         playheadUs: Long = studioPlayheadUs
     ) {
@@ -2015,7 +2015,7 @@ class MainViewModel(
      * audio from video clips (prevents MediaCodec/ExoPlayer contention crashes on upload & reopen).
      * Users can extract audio from any video clip on demand via [extractAudioForSelectedVideoClip].
      */
-    private fun scheduleAudioExtractionAndWaveforms(projectId: String) {
+    internal fun scheduleAudioExtractionAndWaveforms(projectId: String) {
         audioExtractionJob?.cancel()
         audioExtractionJob = viewModelScope.launch(container.dispatchers.io) {
             val initialProject = (_activeProjectState.value as? ProjectLoadState.Ready)
@@ -3184,7 +3184,7 @@ class MainViewModel(
 
     // --- M4 OpenMotion Keyframes, GL Effects & Brand Kit ---
 
-    private fun resolveTargetVisualClip(
+    internal fun resolveTargetVisualClip(
         project: EditorProject,
         playheadUs: Long = studioPlayheadUs
     ): Pair<String, String>? {
@@ -4290,7 +4290,7 @@ class MainViewModel(
         commitScopedMutation(rootBefore, updated, undoLabel = "Toggle Track Mute", immediateSave = true)
     }
 
-    private inline fun updateActiveProject(
+    internal inline fun updateActiveProject(
         recordHistory: Boolean = false,
         transform: (EditorProject) -> EditorProject
     ) {
@@ -5179,1156 +5179,90 @@ class MainViewModel(
         return id?.let { selId -> speechSpecs.firstOrNull { it.id == selId } }
     }
 
-    fun selectedVisionModelSpec(): LocalModelSpec? {
-        val id = settings.value.selectedVisionModelId ?: return null
-        return modelCatalog.firstOrNull { it.id == id && it.category == ModelCategory.VISION }
-    }
+    fun selectedVisionModelSpec(): LocalModelSpec? = selectedVisionModelSpecImpl()
 
-    fun isSelectedAsrModelInstalled(): Boolean {
-        val resolved = selectedAsrModelSpec()
-        if (resolved != null && isModelInstalled(resolved.id)) return true
-        return container.resolveInstalledWhisperModelFiles(_asrLanguage.value, settings.value.selectedAsrModelId) != null
-    }
+    fun isSelectedAsrModelInstalled(): Boolean = isSelectedAsrModelInstalledImpl()
 
-    fun isSelectedVisionModelInstalled(): Boolean {
-        val id = settings.value.selectedVisionModelId ?: return false
-        return isModelInstalled(id)
-    }
+    fun isSelectedVisionModelInstalled(): Boolean = isSelectedVisionModelInstalledImpl()
 
-    fun hasAnyAsrModelInstalled(): Boolean {
-        if (isSelectedAsrModelInstalled()) return true
-        val asrIds = modelCatalog.filter { it.category == ModelCategory.SPEECH_TO_TEXT }.map { it.id }.toSet()
-        return modelStates.value.any {
-            it.id in asrIds && it.installStatus == ModelInstallStatus.INSTALLED.name
-        }
-    }
+    fun hasAnyAsrModelInstalled(): Boolean = hasAnyAsrModelInstalledImpl()
 
-    fun hasTranslationModelInstalled(): Boolean {
-        val trIds = modelCatalog.filter { it.category == ModelCategory.TRANSLATION }.map { it.id }.toSet()
-        return modelStates.value.any {
-            it.id in trIds && it.installStatus == ModelInstallStatus.INSTALLED.name
-        }
-    }
+    fun hasTranslationModelInstalled(): Boolean = hasTranslationModelInstalledImpl()
 
-    fun resolveAsrModelsForLanguage(language: AsrLanguage): List<LocalModelSpec> {
-        val allAsr = modelCatalog.filter { it.category == ModelCategory.SPEECH_TO_TEXT }
-        val preferredIds = when (language) {
-            AsrLanguage.ENGLISH -> listOf(
-                "oriserve_hinglish_swift_onnx",
-                "oriserve_hinglish_apex_onnx",
-                "whisper_tiny_en_onnx",
-                "whisper_tiny_multi_onnx",
-                "whisper_small_multi_onnx",
-                "shruti_hi_en"
-            )
-            AsrLanguage.TAMIL -> listOf(
-                "shruti_ta",
-                "oriserve_hinglish_apex_onnx",
-                "whisper_tiny_multi_onnx",
-                "whisper_small_multi_onnx",
-                "shruti_hi_en"
-            )
-            AsrLanguage.BENGALI -> listOf(
-                "shruti_bn",
-                "oriserve_hinglish_apex_onnx",
-                "whisper_tiny_multi_onnx",
-                "whisper_small_multi_onnx",
-                "shruti_hi_en"
-            )
-            else -> listOf(
-                "oriserve_hinglish_swift_onnx",
-                "oriserve_hinglish_apex_onnx",
-                "whisper_tiny_multi_onnx",
-                "whisper_small_multi_onnx",
-                "whisper_tiny_en_onnx",
-                "shruti_hi_en"
-            )
-        }
-        val byId = allAsr.associateBy { it.id }
-        val ordered = preferredIds.mapNotNull { byId[it] } + allAsr.filter { it.id !in preferredIds }
-        return ordered.distinctBy { it.id }
-    }
+    fun resolveAsrModelsForLanguage(language: AsrLanguage): List<LocalModelSpec> = resolveAsrModelsForLanguageImpl(language)
 
-    fun openOnDemandModelPromptForAsr() {
-        val lang = _asrLanguage.value
-        _onDemandModelPrompt.value = OnDemandModelPrompt(
-            title = "Speech Models",
-            description = "Choose an offline speech pack for ${lang.label} captions (none default).",
-            requiredModels = resolveAsrModelsForLanguage(lang),
-            selectedModelId = settings.value.selectedAsrModelId,
-            onSelectModel = ::setSelectedAsrModelId,
-            continueLabel = "Generate",
-            allowContinueWithoutModel = false,
-            onContinue = { generateAutoSubtitles(forceRefresh = true) }
-        )
-    }
+    fun openOnDemandModelPromptForAsr() = openOnDemandModelPromptForAsrImpl()
 
-    fun openOnDemandModelPromptForVision() {
-        val visionModels = modelCatalog.filter { it.category == ModelCategory.VISION }
-        _onDemandModelPrompt.value = OnDemandModelPrompt(
-            title = "Vision Models",
-            description = "Choose an on-device face, subject, or segmentation pack (none default).",
-            requiredModels = visionModels,
-            selectedModelId = settings.value.selectedVisionModelId,
-            onSelectModel = ::setSelectedVisionModelId,
-            continueLabel = "Scan Clip",
-            allowContinueWithoutModel = true,
-            skipActionLabel = "Done",
-            onContinue = { analyzeSelectedOrFirstAsset(forceRefresh = true) }
-        )
-    }
+    fun openOnDemandModelPromptForVision() = openOnDemandModelPromptForVisionImpl()
 
-    fun openOnDemandModelPromptForTranslation() {
-        val translationModels = modelCatalog.filter { it.category == ModelCategory.TRANSLATION }
-        _onDemandModelPrompt.value = OnDemandModelPrompt(
-            title = "Translation Pack",
-            description = "Offline English ↔ Hindi subtitle translation.",
-            requiredModels = translationModels,
-            selectedModelId = translationModels.firstOrNull { isModelInstalled(it.id) }?.id,
-            continueLabel = "Translate",
-            allowContinueWithoutModel = false,
-            onContinue = { translateProjectSubtitles(forceRefresh = true) }
-        )
-    }
+    fun openOnDemandModelPromptForTranslation() = openOnDemandModelPromptForTranslationImpl()
 
-    fun dismissOnDemandModelPrompt() {
-        _onDemandModelPrompt.value = null
-    }
+    fun dismissOnDemandModelPrompt() = dismissOnDemandModelPromptImpl()
 
-    fun verifyModel(spec: LocalModelSpec) {
-        viewModelScope.launch {
-            val (ok, message) = container.modelDownloadManager.verifyInstalledModel(spec)
-            showStudioNotification(
-                message = "${spec.name}: $message",
-                type = if (ok) StudioNotificationType.SUCCESS else StudioNotificationType.WARNING
-            )
-        }
-    }
+    fun verifyModel(spec: LocalModelSpec) = verifyModelImpl(spec)
 
     // --- M5 Hybrid Media Analysis (Local Offline + Optional Gemini 3.8 Flash Fallback) ---
 
-    fun setAiAnalysisMode(mode: AiAnalysisMode) {
-        _aiAnalysisMode.value = mode
-    }
+    fun setAiAnalysisMode(mode: AiAnalysisMode) = setAiAnalysisModeImpl(mode)
 
-    fun clearAiAnalysis() {
-        _aiAnalysisState.value = AiAnalysisUiState.Idle
-    }
+    fun clearAiAnalysis() = clearAiAnalysisImpl()
 
-    fun analyzeSelectedOrFirstAsset(forceRefresh: Boolean = false) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
-        if (current == null) {
-            _aiAnalysisState.value = AiAnalysisUiState.Error("Open a project before running AI analysis.")
-            return
-        }
+    fun analyzeSelectedOrFirstAsset(forceRefresh: Boolean = false) = analyzeSelectedOrFirstAssetImpl(forceRefresh)
 
-        val selectedClip = current.tracks
-            .firstOrNull { it.id == _selectedTrackId.value }
-            ?.clips?.firstOrNull { it.id == _selectedClipId.value }
+    fun cancelCanvasAiJob() = cancelCanvasAiJobImpl()
 
-        val targetAsset = selectedClip?.assetId?.let { id ->
-            current.assets.firstOrNull { it.id == id }
-        } ?: current.assets.firstOrNull { it.mediaType != MediaType.AUDIO }
-            ?: current.assets.firstOrNull()
+    fun updateProjectDepthTypography(spec: com.kimo.core.model.DepthTypographySpec) = updateProjectDepthTypographyImpl(spec)
 
-        if (targetAsset == null) {
-            _aiAnalysisState.value = AiAnalysisUiState.Error(
-                "Import at least one photo or video clip to analyze framing and highlight cuts."
-            )
-            return
-        }
+    fun addProjectDepthTypography(spec: com.kimo.core.model.DepthTypographySpec): String? = addProjectDepthTypographyImpl(spec)
 
-        val mode = _aiAnalysisMode.value
-        val mirageInstalled = isSelectedVisionModelInstalled()
-
-        activeCanvasAiJob?.cancel()
-        activeCanvasAiJob = viewModelScope.launch {
-            _aiAnalysisState.value = AiAnalysisUiState.Analyzing(
-                message = if (mode == AiAnalysisMode.GEMINI_WITH_LOCAL_FALLBACK) {
-                    "Analyzing \"${targetAsset.displayName}\" with Gemini AI (auto offline fallback)…"
-                } else {
-                    "Analyzing \"${targetAsset.displayName}\" offline on-device…"
-                }
-            )
-            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
-                isWorking = true,
-                title = if (mode == AiAnalysisMode.GEMINI_WITH_LOCAL_FALLBACK) "Gemini Vision" else "On-Device Vision",
-                statusHint = "Scanning framing & highlight moments…",
-                canCancel = true
-            )
-            try {
-                val result = container.hybridMediaAnalyzer.analyze(
-                    asset = targetAsset,
-                    mode = mode,
-                    promptNotes = current.notes,
-                    mirageInstalled = mirageInstalled,
-                    forceRefresh = forceRefresh
-                )
-                _aiAnalysisState.value = AiAnalysisUiState.Ready(result)
-            } catch (e: CancellationException) {
-                _aiAnalysisState.value = AiAnalysisUiState.Idle
-                throw e
-            } catch (e: Exception) {
-                _aiAnalysisState.value = AiAnalysisUiState.Error(
-                    e.localizedMessage ?: "Media analysis failed."
-                )
-            } finally {
-                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
-            }
-        }
-    }
-
-    fun cancelCanvasAiJob() {
-        activeCanvasAiJob?.cancel()
-        activeCanvasAiJob = null
-        _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
-        showStudioNotification("Stopped AI task.", StudioNotificationType.INFO)
-    }
-
-    fun updateProjectDepthTypography(spec: com.kimo.core.model.DepthTypographySpec) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        commandStack.pushBeforeEdit(current)
-        syncUndoRedoFlags()
-        val updated = current.withUpdatedDepthTypographyItem(spec)
-            .copy(updatedAt = System.currentTimeMillis())
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        persistProjectImmediately(updated)
-    }
-
-    fun addProjectDepthTypography(spec: com.kimo.core.model.DepthTypographySpec): String? {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return null
-        commandStack.pushBeforeEdit(current)
-        syncUndoRedoFlags()
-        val updated = current.withAddedDepthTypographyItem(spec)
-            .copy(updatedAt = System.currentTimeMillis())
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        persistProjectImmediately(updated)
-        return updated.depthTypographyItems.lastOrNull()?.id
-    }
-
-    fun removeProjectDepthTypography(id: String) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        commandStack.pushBeforeEdit(current)
-        syncUndoRedoFlags()
-        val updated = current.withRemovedDepthTypographyItem(id)
-            .copy(updatedAt = System.currentTimeMillis())
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        persistProjectImmediately(updated)
-    }
+    fun removeProjectDepthTypography(id: String) = removeProjectDepthTypographyImpl(id)
 
     fun updateProjectVisualElements(
         elements: List<com.kimo.core.visualelements.VisualElement>,
         label: String = "Updated props"
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        commandStack.pushBeforeEdit(current)
-        syncUndoRedoFlags()
-        val updated = current.copy(visualElements = elements, updatedAt = System.currentTimeMillis())
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        persistProjectImmediately(updated)
-    }
+    ) = updateProjectVisualElementsImpl(elements, label)
 
-    private val _lastAutonomousAiReport = MutableStateFlow<com.kimo.core.ai.AutonomousAiEditReport?>(null)
+    internal val _lastAutonomousAiReport = MutableStateFlow<com.kimo.core.ai.AutonomousAiEditReport?>(null)
     val lastAutonomousAiReport: StateFlow<com.kimo.core.ai.AutonomousAiEditReport?> = _lastAutonomousAiReport.asStateFlow()
 
-    fun runAutonomousAiEditPipeline(options: com.kimo.core.ai.AiAutoEditOptions) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        activeCanvasAiJob?.cancel()
-        activeCanvasAiJob = viewModelScope.launch {
-            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
-                isWorking = true,
-                title = "Autonomous AI Director",
-                statusHint = "1/5 Analyzing video context, motion & audio…",
-                canCancel = true
-            )
-            try {
-                // Ensure waveforms exist for primary audio/video clips so silence trim & beat detection are accurate
-                val primaryClip = current.tracks
-                    .firstOrNull { it.type.isVisualTrack && it.clips.isNotEmpty() }
-                    ?.clips?.firstOrNull()
-                if (primaryClip != null) {
-                    val asset = current.assets.firstOrNull { it.id == primaryClip.assetId }
-                    val wfKey = primaryClip.waveformCacheKey
-                    if (asset != null && _waveformsByKey.value[wfKey].isNullOrEmpty()) {
-                        val wf = kotlinx.coroutines.withTimeoutOrNull(3_500L) {
-                            withContext(Dispatchers.IO) {
-                                runCatching {
-                                    AudioExtractionManager.ensureWaveformForAsset(container.appContext, asset)
-                                }.getOrNull()
-                            }
-                        }
-                        if (wf != null && wf.second.isNotEmpty()) {
-                            _waveformsByKey.update { cur ->
-                                val extra = if (!wfKey.isNullOrBlank()) {
-                                    mapOf(wf.first to wf.second, wfKey to wf.second)
-                                } else {
-                                    mapOf(wf.first to wf.second)
-                                }
-                                cur + extra
-                            }
-                        }
-                    }
-                }
+    fun runAutonomousAiEditPipeline(options: com.kimo.core.ai.AiAutoEditOptions) = runAutonomousAiEditPipelineImpl(options)
 
-                val captionHook: (suspend (EditorProject) -> EditorProject)? = if (options.autoCaptions) {
-                    { proj ->
-                        val resolution = com.kimo.core.asr.MultiSourceCaptionEngine.resolveSources(
-                            project = proj,
-                            selectedTrackId = _selectedTrackId.value,
-                            selectedClipId = _selectedClipId.value,
-                            target = _captionConfig.value.sourceTarget
-                        )
-                        if (resolution is com.kimo.core.asr.CaptionSourceResolution.Resolved) {
-                            val asrMode = AsrEngineMode.GEMINI_ASSIST_WITH_LOCAL_FALLBACK
-                            val result = com.kimo.core.asr.MultiSourceCaptionEngine.generateMultiSourceCaptions(
-                                context = container.appContext,
-                                hybridAsrEngine = container.hybridAsrEngine,
-                                sources = resolution.sources,
-                                mode = asrMode,
-                                language = _asrLanguage.value,
-                                config = _captionConfig.value,
-                                scriptNotes = proj.notes,
-                                shrutiModelInstalled = isSelectedAsrModelInstalled(),
-                                preferredModelId = selectedAsrModelSpec()?.id ?: settings.value.selectedAsrModelId,
-                                forceRefresh = false
-                            )
-                            if (result.cues.isNotEmpty()) {
-                                SubtitleFormatter.syncSubtitlesToProject(proj, result.cues)
-                            } else proj
-                        } else proj
-                    }
-                } else null
+    fun runCanvasAiEditDirector(prompt: String) = runCanvasAiEditDirectorImpl(prompt)
 
-                val outcome = container.autonomousAiEditPipeline.executeFullPipeline(
-                    project = current,
-                    options = options,
-                    waveformsByKey = _waveformsByKey.value,
-                    onEnsureCaptions = captionHook,
-                    onStageUpdate = { stage ->
-                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = stage)
-                    }
-                )
-
-                when (outcome) {
-                    is com.kimo.core.ai.AutonomousAiPipelineOutcome.Success -> {
-                        val latestBefore = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-                        commandStack.pushBeforeEdit(latestBefore, "AI Auto-Edit (${options.vibe.label})")
-                        syncUndoRedoFlags()
-
-                        val finalProject = outcome.updatedProject
-                        _activeProjectState.value = ProjectLoadState.Ready(finalProject)
-                        _lastAutonomousAiReport.value = outcome.report
-                        persistProjectImmediately(finalProject)
-                        showStudioNotification(
-                            "AI Auto-Edit applied: ${outcome.report.toCompactBadgeSummary()}",
-                            StudioNotificationType.SUCCESS
-                        )
-                    }
-                    is com.kimo.core.ai.AutonomousAiPipelineOutcome.Failure -> {
-                        showStudioNotification(outcome.message, StudioNotificationType.WARNING)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showStudioNotification(
-                    e.localizedMessage ?: "Autonomous AI Edit failed.",
-                    StudioNotificationType.WARNING
-                )
-            } finally {
-                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
-            }
-        }
-    }
-
-    fun runCanvasAiEditDirector(prompt: String) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val cleanPrompt = prompt.trim().ifBlank {
-            "Enhance color, motion, voice clarity, and add a bold behind-subject hook title"
-        }
-        activeCanvasAiJob?.cancel()
-        activeCanvasAiJob = viewModelScope.launch {
-            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
-                isWorking = true,
-                title = "Gemini AI Director",
-                statusHint = "Reading your timeline & video frames…",
-                canCancel = true
-            )
-            try {
-                val previewBitmaps = withContext(Dispatchers.IO) {
-                    extractCanvasPreviewBitmaps(current, maxFrames = 2)
-                }
-                val subtitleSample = current.subtitles.take(8).joinToString(" ") { it.originalText }
-                val outcome = container.kimoGeminiGateway.planCanvasAiEdit(
-                    prompt = cleanPrompt,
-                    projectName = current.name,
-                    durationSec = (current.durationUs.coerceAtLeast(3_000_000L)) / 1_000_000.0,
-                    existingSubtitleSample = subtitleSample,
-                    previewFrames = previewBitmaps,
-                    onStatusUpdate = { status ->
-                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = status)
-                    }
-                )
-                previewBitmaps.forEach { if (!it.isRecycled) it.recycle() }
-
-                when (outcome) {
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
-                        val plan = outcome.data
-                        val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-                        commandStack.pushBeforeEdit(latest)
-                        syncUndoRedoFlags()
-
-                        var updated = latest
-                        val targetPair = resolveSelectedOrFirstVisualClip(updated, null)
-                        if (targetPair != null) {
-                            val (trackId, clipId) = targetPair
-                            val motionId = runCatching { MotionPresetId.valueOf(plan.motionPreset) }
-                                .getOrDefault(MotionPresetId.KEN_BURNS)
-                            updated = MotionPresetEngine.applyMotionPresetToClip(
-                                project = updated,
-                                trackId = trackId,
-                                clipId = clipId,
-                                presetId = motionId
-                            )
-                            val lookId = runCatching {
-                                if (plan.visualLook.equals("NONE", ignoreCase = true)) null
-                                else VisualEffectPresetId.valueOf(plan.visualLook)
-                            }.getOrNull()
-                            if (lookId != null) {
-                                updated = MotionPresetEngine.toggleEffectOnClip(
-                                    project = updated,
-                                    trackId = trackId,
-                                    clipId = clipId,
-                                    preset = lookId
-                                )
-                            }
-                            updated = updated.copy(
-                                tracks = updated.tracks.map { track ->
-                                    if (track.id != trackId) track
-                                    else track.copy(
-                                        clips = track.clips.map { clip ->
-                                            if (clip.id != clipId) clip
-                                            else {
-                                                val baseGrade = clip.colorGrade
-                                                clip.copy(
-                                                    speed = plan.targetSpeed.toFloat().coerceIn(0.75f, 1.35f),
-                                                    colorGrade = baseGrade.copy(
-                                                        enabled = true,
-                                                        exposure = (baseGrade.exposure + plan.exposureDelta.toFloat()).coerceIn(-0.4f, 0.45f),
-                                                        contrast = (baseGrade.contrast + plan.contrastDelta.toFloat()).coerceIn(-0.3f, 0.45f),
-                                                        saturation = (baseGrade.saturation + plan.saturationDelta.toFloat()).coerceIn(-0.35f, 0.45f),
-                                                        temperature = (baseGrade.temperature + plan.warmthDelta.toFloat()).coerceIn(-0.35f, 0.35f)
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    )
-                                }
-                            )
-                        }
-
-                        if (plan.enableVoiceDenoise) {
-                            val noisePreset = runCatching { NoiseCleanPreset.valueOf(plan.voiceDenoisePreset) }
-                                .getOrDefault(NoiseCleanPreset.STUDIO_SPEECH)
-                            updated = updated.copy(
-                                tracks = updated.tracks.map { track ->
-                                    if (track.type == TrackType.VIDEO || track.type == TrackType.AUDIO) {
-                                        track.copy(
-                                            clips = track.clips.map { clip ->
-                                                clip.copy(
-                                                    audioEnhancement = clip.audioEnhancement.copy(
-                                                        noiseCleanEnabled = true,
-                                                        preset = noisePreset
-                                                    )
-                                                )
-                                            }
-                                        )
-                                    } else track
-                                }
-                            )
-                        }
-
-                        val subPreset = SubtitleTemplatePreset.entries.firstOrNull {
-                            it.id.equals(plan.captionStyleId, ignoreCase = true)
-                        }
-                        if (subPreset != null) {
-                            updated = updated.copy(
-                                subtitleStyle = SubtitleStyleEngine.presetSpec(subPreset, updated.brandKit)
-                            )
-                        }
-
-                        if (plan.applyDepthTypography && plan.depthTypography != null) {
-                            updated = updated.copy(
-                                depthTypography = mapSuggestionToDepthTypographySpec(plan.depthTypography)
-                            )
-                        }
-
-                        updated = updated.copy(updatedAt = System.currentTimeMillis())
-                        _activeProjectState.value = ProjectLoadState.Ready(updated)
-                        persistProjectImmediately(updated)
-                        showStudioNotification(plan.summary, StudioNotificationType.SUCCESS)
-                    }
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
-                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showStudioNotification(
-                    e.localizedMessage ?: "AI Edit Director failed.",
-                    StudioNotificationType.WARNING
-                )
-            } finally {
-                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
-            }
-        }
-    }
-
-    fun aiStyleDepthTypography() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        activeCanvasAiJob?.cancel()
-        activeCanvasAiJob = viewModelScope.launch {
-            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
-                isWorking = true,
-                title = "Gemini Cutout Type",
-                statusHint = "Styling behind-subject typography…",
-                canCancel = true
-            )
-            try {
-                val frame = withContext(Dispatchers.IO) {
-                    extractCanvasPreviewBitmaps(current, maxFrames = 1).firstOrNull()
-                }
-                val contextHint = buildString {
-                    append(current.name)
-                    if (current.notes.isNotBlank()) append(" — ${current.notes.take(180)}")
-                    val firstSub = current.subtitles.firstOrNull()?.originalText
-                    if (!firstSub.isNullOrBlank()) append(" — $firstSub")
-                }
-                val outcome = container.kimoGeminiGateway.styleBehindSubjectTypography(
-                    topicOrNotes = contextHint,
-                    currentHeadline = current.depthTypography.headline,
-                    previewFrame = frame,
-                    onStatusUpdate = { status ->
-                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = status)
-                    }
-                )
-                frame?.let { if (!it.isRecycled) it.recycle() }
-
-                when (outcome) {
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
-                        val spec = mapSuggestionToDepthTypographySpec(outcome.data)
-                        val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-                        commandStack.pushBeforeEdit(latest)
-                        syncUndoRedoFlags()
-                        val updated = latest.copy(
-                            depthTypography = spec,
-                            updatedAt = System.currentTimeMillis()
-                        )
-                        _activeProjectState.value = ProjectLoadState.Ready(updated)
-                        persistProjectImmediately(updated)
-                        showStudioNotification(
-                            "Styled behind-subject title: \"${spec.headline}\"",
-                            StudioNotificationType.SUCCESS
-                        )
-                    }
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
-                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showStudioNotification(
-                    e.localizedMessage ?: "Failed to style behind-subject title.",
-                    StudioNotificationType.WARNING
-                )
-            } finally {
-                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
-            }
-        }
-    }
+    fun aiStyleDepthTypography() = aiStyleDepthTypographyImpl()
 
     /**
      * AI Beat-Sync & Auto-Pacing: extracts real audio beat peaks, asks Gemini to plan beat-aligned
      * transitions, speed ramp accents, motion preset, and behind-subject reveal timing, and commits
      * everything in one undoable snapshot while showing the Gemini Dotted-Sheet Shimmer overlay.
      */
-    fun runAiBeatSyncAutoPace() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val visualTrack = current.tracks.firstOrNull { it.type.isVisualTrack && it.clips.isNotEmpty() }
-        if (visualTrack == null) {
-            showStudioNotification("Add a video clip first before running AI Beat-Sync.", StudioNotificationType.WARNING)
-            return
-        }
-        activeCanvasAiJob?.cancel()
-        activeCanvasAiJob = viewModelScope.launch {
-            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
-                isWorking = true,
-                title = "Gemini Beat-Sync",
-                statusHint = "Detecting audio rhythm & beat drops…",
-                canCancel = true
-            )
-            try {
-                val audioClip = current.tracks.firstOrNull { it.type.isAudioTrack && it.clips.isNotEmpty() }
-                    ?.clips?.firstOrNull()
-                    ?: visualTrack.clips.first()
-                val audioAsset = current.assets.firstOrNull { it.id == audioClip.assetId }
-                val cacheKey = audioClip.waveformCacheKey ?: audioAsset?.let { "wf_${it.id}" } ?: ""
-                var peaks = _waveformsByKey.value[cacheKey].orEmpty()
-                if (peaks.isEmpty() && audioAsset != null) {
-                    val resolved = withContext(container.dispatchers.io) {
-                        runCatching {
-                            AudioExtractionManager.ensureWaveformForAsset(container.appContext, audioAsset)
-                        }.getOrNull()
-                    }
-                    if (resolved != null && resolved.second.isNotEmpty()) {
-                        peaks = resolved.second
-                        _waveformsByKey.update { cur -> cur + (resolved.first to resolved.second) }
-                    }
-                }
-                val totalDurUs = current.durationUs.coerceAtLeast(TimelineEngine.clipDurationUs(audioClip))
-                val effectivePeaks = if (peaks.isNotEmpty()) {
-                    peaks
-                } else {
-                    val count = ((totalDurUs / 500_000L).toInt() * 4).coerceIn(16, 96)
-                    List(count) { idx -> if (idx % 4 == 0) 0.94f else 0.26f }
-                }
-                val beatUs = AudioExtractionManager.detectBeatMarkersUs(
-                    peaks = effectivePeaks,
-                    durationUs = totalDurUs,
-                    sensitivity = 0.52f
-                )
-                val beatTimesSec = beatUs.map { it / 1_000_000.0 }
-                val outcome = container.kimoGeminiGateway.planBeatSyncedEdit(
-                    beatTimesSec = beatTimesSec,
-                    totalDurationSec = totalDurUs / 1_000_000.0,
-                    clipCount = visualTrack.clips.size,
-                    projectName = current.name,
-                    onStatusUpdate = { status ->
-                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = status)
-                    }
-                )
-                when (outcome) {
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
-                        val plan = outcome.data
-                        val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-                        commandStack.pushBeforeEdit(latest, "AI Beat-Sync")
-                        syncUndoRedoFlags()
-
-                        val rampPoints = when (plan.speedRampStyle.uppercase()) {
-                            "PULSE_DROP" -> listOf(
-                                com.kimo.core.model.SpeedRampPoint(0f, 1.0f),
-                                com.kimo.core.model.SpeedRampPoint(0.28f, 1.45f),
-                                com.kimo.core.model.SpeedRampPoint(0.45f, 0.72f),
-                                com.kimo.core.model.SpeedRampPoint(0.75f, 1.25f),
-                                com.kimo.core.model.SpeedRampPoint(1f, 1.0f)
-                            )
-                            "SMOOTH_SURGE" -> listOf(
-                                com.kimo.core.model.SpeedRampPoint(0f, 0.9f),
-                                com.kimo.core.model.SpeedRampPoint(0.5f, 1.35f),
-                                com.kimo.core.model.SpeedRampPoint(1f, 1.0f)
-                            )
-                            "HERO_SLOWMO" -> listOf(
-                                com.kimo.core.model.SpeedRampPoint(0f, 1.15f),
-                                com.kimo.core.model.SpeedRampPoint(0.35f, 0.6f),
-                                com.kimo.core.model.SpeedRampPoint(0.70f, 0.65f),
-                                com.kimo.core.model.SpeedRampPoint(1f, 1.1f)
-                            )
-                            else -> emptyList()
-                        }
-
-                        val transitionDurMs = plan.transitionDurationMs.toLong().coerceIn(180L, 520L)
-                        val motionId = runCatching { MotionPresetId.valueOf(plan.motionPreset) }
-                            .getOrDefault(MotionPresetId.KEN_BURNS)
-
-                        var updated = latest.copy(
-                            tracks = latest.tracks.map { track ->
-                                if (track.id != visualTrack.id) track
-                                else track.copy(
-                                    clips = track.clips.mapIndexed { idx, clip ->
-                                        val clipStartUs = clip.timelineStartUs
-                                        val clipEndUs = clipStartUs + TimelineEngine.clipDurationUs(clip)
-                                        val localBeats = beatUs.filter { it in clipStartUs..clipEndUs }
-                                            .map { it - clipStartUs }
-                                        clip.copy(
-                                            beatMarkersUs = if (localBeats.isNotEmpty()) localBeats else beatUs.take(12),
-                                            inTransition = if (idx > 0) {
-                                                ClipTransitionSpec(type = plan.transitionType, durationMs = transitionDurMs)
-                                            } else clip.inTransition,
-                                            speedRampPresetName = if (rampPoints.isNotEmpty() && idx == 0) plan.speedRampStyle else clip.speedRampPresetName,
-                                            speedRampPoints = if (rampPoints.isNotEmpty() && idx == 0) rampPoints else clip.speedRampPoints
-                                        )
-                                    }
-                                )
-                            }
-                        )
-
-                        visualTrack.clips.firstOrNull()?.let { firstClip ->
-                            updated = MotionPresetEngine.applyMotionPresetToClip(
-                                project = updated,
-                                trackId = visualTrack.id,
-                                clipId = firstClip.id,
-                                presetId = motionId
-                            )
-                        }
-
-                        if (updated.depthTypography.enabled) {
-                            val titleStartUs = (plan.depthTitleStartSec.coerceAtLeast(0.0) * 1_000_000.0).toLong()
-                                .coerceAtMost((totalDurUs - 1_500_000L).coerceAtLeast(0L))
-                            val spanUs = (updated.depthTypography.endUs - updated.depthTypography.startUs)
-                                .coerceIn(2_000_000L, 6_000_000L)
-                            updated = updated.copy(
-                                depthTypography = updated.depthTypography.copy(
-                                    startUs = titleStartUs,
-                                    endUs = (titleStartUs + spanUs).coerceAtMost(totalDurUs.coerceAtLeast(titleStartUs + 1_500_000L))
-                                )
-                            )
-                        }
-
-                        updated = updated.copy(updatedAt = System.currentTimeMillis())
-                        _activeProjectState.value = ProjectLoadState.Ready(updated)
-                        persistProjectImmediately(updated)
-                        showStudioNotification(
-                            "${plan.summary} (${beatUs.size} beats synced)",
-                            StudioNotificationType.SUCCESS
-                        )
-                    }
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
-                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showStudioNotification(
-                    e.localizedMessage ?: "AI Beat-Sync failed.",
-                    StudioNotificationType.WARNING
-                )
-            } finally {
-                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
-            }
-        }
-    }
+    fun runAiBeatSyncAutoPace() = runAiBeatSyncAutoPaceImpl()
 
     /**
      * Smart AI B-Roll & Punch-In Director: reads timed subtitles/notes and unused media library
      * assets, streams a Gemini retention plan, and inserts smooth zoom punch-in keyframes,
      * editorial text callout overlays, and B-roll cutaways in a single undoable snapshot.
      */
-    fun runAiBrollAndPunchInDirector() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val visualTrack = current.tracks.firstOrNull { it.type.isVisualTrack && it.clips.isNotEmpty() }
-        if (visualTrack == null) {
-            showStudioNotification("Add a video clip first before running AI Punch-Ins.", StudioNotificationType.WARNING)
-            return
-        }
-        activeCanvasAiJob?.cancel()
-        activeCanvasAiJob = viewModelScope.launch {
-            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
-                isWorking = true,
-                title = "Gemini B-Roll & Punch-In",
-                statusHint = "Analyzing spoken hooks & visual beats…",
-                canCancel = true
-            )
-            try {
-                val totalDurUs = current.durationUs.coerceAtLeast(3_000_000L)
-                val usedAssetIds = current.tracks.flatMap { it.clips }.map { it.assetId }.toSet()
-                val unusedBrollAssets = current.assets
-                    .filter { it.mediaType != MediaType.AUDIO && it.id !in usedAssetIds }
-                    .map { it.id to it.displayName }
-
-                val outcome = container.kimoGeminiGateway.planPunchInsAndCallouts(
-                    cues = current.subtitles,
-                    notes = current.notes,
-                    totalDurationSec = totalDurUs / 1_000_000.0,
-                    availableBrollAssets = unusedBrollAssets,
-                    projectName = current.name,
-                    onStatusUpdate = { status ->
-                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = status)
-                    }
-                )
-                when (outcome) {
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
-                        val plan = outcome.data
-                        val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-                        commandStack.pushBeforeEdit(latest, "AI Punch-Ins & Callouts")
-                        syncUndoRedoFlags()
-
-                        var updated = latest
-                        var punchInCount = 0
-                        var calloutCount = 0
-                        var brollCount = 0
-
-                        plan.items.take(6).forEach { item ->
-                            val startUs = (item.timeSec.coerceAtLeast(0.2) * 1_000_000.0).toLong()
-                                .coerceAtMost((totalDurUs - 600_000L).coerceAtLeast(0L))
-                            val durUs = (item.durationSec.coerceIn(0.9, 3.0) * 1_000_000.0).toLong()
-
-                            when (item.actionType.uppercase()) {
-                                "PUNCH_IN" -> {
-                                    val targetClip = updated.tracks
-                                        .firstOrNull { it.id == visualTrack.id }
-                                        ?.clips
-                                        ?.firstOrNull { clip ->
-                                            val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
-                                            startUs in clip.timelineStartUs..end
-                                        }
-                                        ?: updated.tracks.firstOrNull { it.id == visualTrack.id }?.clips?.firstOrNull()
-
-                                    if (targetClip != null) {
-                                        val localStart = (startUs - targetClip.timelineStartUs).coerceAtLeast(0L)
-                                        val clipDur = TimelineEngine.clipDurationUs(targetClip)
-                                        val rampIn = (localStart + 220_000L).coerceAtMost(clipDur)
-                                        val rampOut = (localStart + durUs).coerceAtMost(clipDur)
-                                        val zoom = item.zoomScale.toFloat().coerceIn(1.08f, 1.24f)
-                                        val kfPrefix = "ai_punch_${UUID.randomUUID().toString().take(6)}"
-                                        val newKfs = listOf(
-                                            Keyframe("${kfPrefix}_sx0", localStart, KeyframeProperty.SCALE_X, 1.0f),
-                                            Keyframe("${kfPrefix}_sy0", localStart, KeyframeProperty.SCALE_Y, 1.0f),
-                                            Keyframe("${kfPrefix}_sx1", rampIn, KeyframeProperty.SCALE_X, zoom),
-                                            Keyframe("${kfPrefix}_sy1", rampIn, KeyframeProperty.SCALE_Y, zoom),
-                                            Keyframe("${kfPrefix}_sx2", rampOut, KeyframeProperty.SCALE_X, 1.0f),
-                                            Keyframe("${kfPrefix}_sy2", rampOut, KeyframeProperty.SCALE_Y, 1.0f)
-                                        )
-                                        updated = updated.copy(
-                                            tracks = updated.tracks.map { track ->
-                                                if (track.id != visualTrack.id) track
-                                                else track.copy(
-                                                    clips = track.clips.map { clip ->
-                                                        if (clip.id != targetClip.id) clip
-                                                        else clip.copy(
-                                                            keyframes = (clip.keyframes + newKfs).sortedBy { it.timeOffsetUs }
-                                                        )
-                                                    }
-                                                )
-                                            }
-                                        )
-                                        punchInCount++
-                                    }
-                                }
-                                "CALLOUT" -> {
-                                    val text = item.calloutText.trim().take(28)
-                                    if (text.isNotBlank()) {
-                                        val style = TextOverlayStyleSpec(
-                                            fontSizeSp = 26f,
-                                            textColorHex = 0xFFFFFFFFL,
-                                            accentColorHex = 0xFF38BDF8L,
-                                            backgroundColorHex = 0xCC0F172AL,
-                                            backgroundAlpha = 0.85f,
-                                            cornerRadiusDp = 12f,
-                                            motion = TextOverlayMotion.POP_IN
-                                        )
-                                        val (withCallout, _) = TimelineEngine.addTextOverlayClip(
-                                            project = updated,
-                                            text = text.uppercase(),
-                                            startUs = startUs,
-                                            durationUs = durUs,
-                                            style = style
-                                        )
-                                        updated = withCallout
-                                        calloutCount++
-                                    }
-                                }
-                                "BROLL_CUTAWAY" -> {
-                                    val brollAsset = updated.assets.firstOrNull {
-                                        it.id == item.brollAssetId && it.mediaType != MediaType.AUDIO
-                                    }
-                                    if (brollAsset != null) {
-                                        val brollClip = EditorClip(
-                                            id = "broll_${UUID.randomUUID().toString().take(8)}",
-                                            assetId = brollAsset.id,
-                                            label = brollAsset.displayName,
-                                            timelineStartUs = startUs,
-                                            sourceStartUs = 0L,
-                                            sourceEndUs = durUs.coerceAtMost(brollAsset.durationUs ?: durUs),
-                                            transform = TransformSpec(scaleX = 0.92f, scaleY = 0.92f),
-                                            inTransition = ClipTransitionSpec(type = "cross_dissolve", durationMs = 240L)
-                                        )
-                                        val overlayTrack = updated.tracks.firstOrNull {
-                                            it.type == TrackType.OVERLAY && !it.locked
-                                        }
-                                        updated = updated.copy(
-                                            tracks = if (overlayTrack != null) {
-                                                updated.tracks.map { t ->
-                                                    if (t.id == overlayTrack.id) {
-                                                        t.copy(clips = (t.clips + brollClip).sortedBy { it.timelineStartUs })
-                                                    } else t
-                                                }
-                                            } else {
-                                                updated.tracks + EditorTrack(
-                                                    id = "track_overlay_${UUID.randomUUID().toString().take(6)}",
-                                                    name = "B-Roll Overlay",
-                                                    type = TrackType.OVERLAY,
-                                                    clips = listOf(brollClip),
-                                                    visible = true
-                                                )
-                                            }
-                                        )
-                                        brollCount++
-                                    }
-                                }
-                            }
-                        }
-
-                        updated = updated.copy(updatedAt = System.currentTimeMillis())
-                        _activeProjectState.value = ProjectLoadState.Ready(updated)
-                        persistProjectImmediately(updated)
-                        val parts = buildList {
-                            if (punchInCount > 0) add("$punchInCount punch-in(s)")
-                            if (calloutCount > 0) add("$calloutCount callout(s)")
-                            if (brollCount > 0) add("$brollCount B-roll cut(s)")
-                        }
-                        val msg = if (parts.isNotEmpty()) {
-                            "Inserted ${parts.joinToString(", ")}."
-                        } else {
-                            plan.summary
-                        }
-                        showStudioNotification(msg, StudioNotificationType.SUCCESS)
-                    }
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
-                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showStudioNotification(
-                    e.localizedMessage ?: "AI B-Roll & Punch-In Director failed.",
-                    StudioNotificationType.WARNING
-                )
-            } finally {
-                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
-            }
-        }
-    }
+    fun runAiBrollAndPunchInDirector() = runAiBrollAndPunchInDirectorImpl()
 
     /**
      * Saves the active project's behind-subject typography, color grade, motion look, and subtitle
      * style as a reusable custom template in the 9:16 stacked Templates carousel.
      */
-    fun saveActiveProjectAsCustomTemplate(name: String) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val cleanName = name.trim().ifBlank { current.name }.take(28)
-        viewModelScope.launch {
-            val firstVisualClip = current.tracks
-                .firstOrNull { it.type.isVisualTrack }
-                ?.clips?.firstOrNull()
-            val presetId = "custom_${UUID.randomUUID().toString().take(8)}"
-            val subtitlePresetId = current.subtitleStyle.templateId.ifBlank { "hormozi" }
-            val resolvedAspect = when {
-                current.width > current.height -> AspectRatioPreset.LANDSCAPE_16_9
-                current.width == current.height -> AspectRatioPreset.SQUARE_1_1
-                else -> AspectRatioPreset.PORTRAIT_9_16
-            }
-            val preset = MotionTemplatePreset(
-                id = presetId,
-                name = cleanName,
-                category = "Custom",
-                description = if (current.depthTypography.enabled) {
-                    "Saved look • \"${current.depthTypography.headline.ifBlank { cleanName }}\""
-                } else {
-                    "Saved custom Studio look & caption style"
-                },
-                defaultAspect = resolvedAspect,
-                defaultDurationSec = ((current.durationUs / 1_000_000L).toInt()).coerceIn(5, 60),
-                tags = listOf("custom", "cutout", "studio"),
-                motionPresetId = firstVisualClip?.motionRecipeId ?: MotionPresetId.KEN_BURNS.name,
-                subtitleTemplateId = subtitlePresetId,
-                accentHex = current.depthTypography.accentColorHex,
-                headlineSample = current.depthTypography.headline.ifBlank { cleanName.uppercase() }
-            )
-            val saved = com.kimo.core.storage.SavedCustomTemplate(
-                preset = preset,
-                depthTypography = current.depthTypography,
-                colorGrade = firstVisualClip?.colorGrade?.takeIf { it.enabled },
-                subtitleStyle = current.subtitleStyle,
-                createdAtMs = System.currentTimeMillis()
-            )
-            container.customTemplateRepository.saveTemplate(saved)
-            container.cloudSyncCoordinator.pushCustomTemplate(saved)
-            showStudioNotification(
-                "Saved \"$cleanName\" to your Templates deck.",
-                StudioNotificationType.SUCCESS
-            )
-        }
-    }
+    fun saveActiveProjectAsCustomTemplate(name: String) = saveActiveProjectAsCustomTemplateImpl(name)
 
-    fun deleteCustomTemplate(presetId: String) {
-        viewModelScope.launch {
-            container.customTemplateRepository.deleteTemplate(presetId)
-            container.cloudSyncCoordinator.deleteCloudCustomTemplate(presetId)
-            showStudioNotification("Removed custom template.", StudioNotificationType.INFO)
-        }
-    }
+    fun deleteCustomTemplate(presetId: String) = deleteCustomTemplateImpl(presetId)
 
-    fun aiPolishCaptions() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        if (current.subtitles.isEmpty()) {
-            showStudioNotification("Add or generate captions before running Gemini polish.", StudioNotificationType.INFO)
-            return
-        }
-        activeCanvasAiJob?.cancel()
-        activeCanvasAiJob = viewModelScope.launch {
-            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
-                isWorking = true,
-                title = "Gemini Caption Polish",
-                statusHint = "Tightening ${current.subtitles.size} caption cues…",
-                canCancel = true
-            )
-            try {
-                val outcome = container.kimoGeminiGateway.polishCaptions(
-                    cues = current.subtitles,
-                    onStatusUpdate = { status ->
-                        _canvasAiOverlayState.value = _canvasAiOverlayState.value.copy(statusHint = status)
-                    }
-                )
-                when (outcome) {
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
-                        val polishedById = outcome.data.items.associateBy { it.id }
-                        val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-                        val nextCues = latest.subtitles.map { cue ->
-                            val polished = polishedById[cue.id]
-                            if (polished != null && polished.text.isNotBlank()) {
-                                cue.copy(originalText = polished.text.trim())
-                            } else cue
-                        }
-                        commandStack.pushBeforeEdit(latest)
-                        syncUndoRedoFlags()
-                        val updated = SubtitleFormatter.syncSubtitlesToProject(latest, nextCues)
-                        _activeProjectState.value = ProjectLoadState.Ready(updated)
-                        persistProjectImmediately(updated)
-                        showStudioNotification(outcome.data.summary, StudioNotificationType.SUCCESS)
-                    }
-                    is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
-                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showStudioNotification(
-                    e.localizedMessage ?: "Caption polish failed.",
-                    StudioNotificationType.WARNING
-                )
-            } finally {
-                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
-            }
-        }
-    }
+    fun aiPolishCaptions() = aiPolishCaptionsImpl()
 
     fun generateScriptFromStickyNotes(
         notes: List<String>,
         onDone: (String?) -> Unit
-    ) {
-        viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                container.kimoGeminiGateway.generateScriptFromNotes(notes = notes)
-            }
-            when (outcome) {
-                is com.kimo.core.ai.GeminiGatewayOutcome.Success -> {
-                    val payload = outcome.data
-                    val scriptBody = buildString {
-                        if (payload.hookHeadline.isNotBlank()) {
-                            append("[HOOK TITLE: ${payload.hookHeadline.uppercase()}]\n\n")
-                        }
-                        if (payload.fullScript.isNotBlank()) {
-                            append(payload.fullScript.trim())
-                        } else {
-                            payload.scenes.forEach { scene ->
-                                append("[${scene.section} • ${scene.durationSec}s]\n")
-                                append("${scene.voiceover}\n\n")
-                            }
-                        }
-                    }.trim()
-                    val title = payload.title.ifBlank { "Gemini Creator Script" }
-                    val saved = container.cameraStudioRepository.upsertScript(
-                        com.kimo.feature.camera.domain.model.TeleprompterScript(
-                            id = "",
-                            title = title,
-                            body = scriptBody,
-                            category = "AI Script"
-                        )
-                    )
-                    showStudioNotification("Gemini created script \"$title\".", StudioNotificationType.SUCCESS)
-                    onDone(saved.id)
-                }
-                is com.kimo.core.ai.GeminiGatewayOutcome.Unavailable -> {
-                    val fallbackBody = notes.filter { it.isNotBlank() }.joinToString("\n\n")
-                    if (fallbackBody.isNotBlank()) {
-                        val saved = container.cameraStudioRepository.upsertScript(
-                            com.kimo.feature.camera.domain.model.TeleprompterScript(
-                                id = "",
-                                title = "Combined Notes Script",
-                                body = fallbackBody,
-                                category = "Notes"
-                            )
-                        )
-                        showStudioNotification(
-                            "${outcome.reason} Saved combined script offline.",
-                            StudioNotificationType.INFO
-                        )
-                        onDone(saved.id)
-                    } else {
-                        showStudioNotification(outcome.reason, StudioNotificationType.WARNING)
-                        onDone(null)
-                    }
-                }
-            }
-        }
-    }
+    ) = generateScriptFromStickyNotesImpl(notes, onDone)
 
-    private fun extractCanvasPreviewBitmaps(project: EditorProject, maxFrames: Int): List<android.graphics.Bitmap> {
-        val result = mutableListOf<android.graphics.Bitmap>()
-        val targetAsset = project.assets.firstOrNull { it.mediaType == MediaType.VIDEO }
-            ?: project.assets.firstOrNull { it.mediaType == MediaType.IMAGE }
-            ?: return result
-        val localPath = targetAsset.localPath
-        if (targetAsset.mediaType == MediaType.IMAGE) {
-            val bmp = if (localPath != null && File(localPath).exists()) {
-                android.graphics.BitmapFactory.decodeFile(localPath)
-            } else null
-            if (bmp != null) {
-                result.add(scaleBitmapForGemini(bmp))
-            }
-            return result
-        }
-        val retriever = android.media.MediaMetadataRetriever()
-        try {
-            if (localPath != null && File(localPath).exists()) {
-                retriever.setDataSource(localPath)
-            } else {
-                retriever.setDataSource(container.appContext, Uri.parse(targetAsset.uri))
-            }
-            val durationUs = (targetAsset.durationUs ?: 3_000_000L).coerceAtLeast(1_500_000L)
-            val timestamps = if (maxFrames <= 1) {
-                listOf((durationUs * 0.25).toLong())
-            } else {
-                listOf((durationUs * 0.18).toLong(), (durationUs * 0.62).toLong())
-            }
-            timestamps.forEach { tsUs ->
-                val raw = retriever.getFrameAtTime(tsUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                if (raw != null) {
-                    result.add(scaleBitmapForGemini(raw))
-                }
-            }
-        } catch (_: Throwable) {
-        } finally {
-            runCatching { retriever.release() }
-        }
-        return result
-    }
+    internal fun extractCanvasPreviewBitmaps(project: EditorProject, maxFrames: Int): List<android.graphics.Bitmap> = extractCanvasPreviewBitmapsImpl(project, maxFrames)
 
-    private fun scaleBitmapForGemini(src: android.graphics.Bitmap, maxEdge: Int = 512): android.graphics.Bitmap {
-        val largest = maxOf(src.width, src.height)
-        if (largest <= maxEdge) return src
-        val ratio = maxEdge.toFloat() / largest.toFloat()
-        val w = (src.width * ratio).toInt().coerceAtLeast(64)
-        val h = (src.height * ratio).toInt().coerceAtLeast(64)
-        val scaled = android.graphics.Bitmap.createScaledBitmap(src, w, h, true)
-        if (scaled != src) src.recycle()
-        return scaled
-    }
+    internal fun scaleBitmapForGemini(src: android.graphics.Bitmap, maxEdge: Int = 512): android.graphics.Bitmap = scaleBitmapForGeminiImpl(src, maxEdge)
 
     private fun parseHexColorOrDefault(hex: String, fallback: Long): Long {
         val clean = hex.trim().removePrefix("#")
@@ -6341,7 +5275,7 @@ class MainViewModel(
         }.getOrDefault(fallback)
     }
 
-    private fun mapSuggestionToDepthTypographySpec(
+    internal fun mapSuggestionToDepthTypographySpec(
         s: com.kimo.core.ai.DepthTypographySuggestion
     ): com.kimo.core.model.DepthTypographySpec {
         val anim = runCatching {
@@ -6482,7 +5416,7 @@ class MainViewModel(
         }
     }
 
-    private fun resolveSelectedOrFirstVisualClip(
+    internal fun resolveSelectedOrFirstVisualClip(
         project: EditorProject,
         preferredAssetId: String?
     ): Pair<String, String>? {
@@ -6671,650 +5605,82 @@ class MainViewModel(
         showStudioNotification("Subtitle cue added.", StudioNotificationType.SUCCESS)
     }
 
-    fun importSubtitleCues(imported: List<SubtitleCue>) {
-        if (imported.isEmpty()) return
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val subtitleTrack = current.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
-        if (subtitleTrack?.locked == true) {
-            showStudioNotification("Subtitle track is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val merged = (current.subtitles + imported).sortedBy { it.startUs }
-        val updated = SubtitleFormatter.syncSubtitlesToProject(current, merged)
-        commandStack.pushBeforeEdit(current)
-        syncUndoRedoFlags()
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        viewModelScope.launch { container.projectRepository.saveProject(updated) }
-        showStudioNotification("Imported ${imported.size} captions.", StudioNotificationType.SUCCESS)
-    }
+    fun importSubtitleCues(imported: List<SubtitleCue>) = importSubtitleCuesImpl(imported)
 
-    fun updateSubtitleCue(cueId: String, newText: String, startUs: Long, endUs: Long) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val subtitleTrack = current.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
-        if (subtitleTrack?.locked == true) {
-            showStudioNotification("Subtitle track is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val updatedCues = current.subtitles.map { cue ->
-            if (cue.id == cueId) {
-                cue.copy(
-                    originalText = newText.ifBlank { cue.originalText },
-                    startUs = startUs.coerceAtLeast(0L),
-                    endUs = endUs.coerceAtLeast(startUs + 350_000L)
-                )
-            } else {
-                cue
-            }
-        }
-        val updated = SubtitleFormatter.syncSubtitlesToProject(current, updatedCues)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            showStudioNotification("Subtitle cue updated.", StudioNotificationType.INFO)
-        }
-    }
+    fun updateSubtitleCue(cueId: String, newText: String, startUs: Long, endUs: Long) = updateSubtitleCueImpl(cueId, newText, startUs, endUs)
 
-    fun deleteSubtitleCue(cueId: String) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val subtitleTrack = current.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
-        if (subtitleTrack?.locked == true) {
-            showStudioNotification("Subtitle track is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val updatedCues = current.subtitles.filterNot { it.id == cueId }
-        val updated = SubtitleFormatter.syncSubtitlesToProject(current, updatedCues)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            showStudioNotification("Subtitle cue removed.", StudioNotificationType.INFO)
-        }
-    }
+    fun deleteSubtitleCue(cueId: String) = deleteSubtitleCueImpl(cueId)
 
-    fun autoCutSilenceGaps(gaps: List<com.kimo.core.audio.SilenceGapInterval>) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        if (gaps.isEmpty()) {
-            showStudioNotification("No silent pauses detected at this sensitivity.", StudioNotificationType.INFO)
-            return
-        }
-        val trimmed = com.kimo.core.audio.StudioSilenceTrimEngine.removeIntervalsRipple(current, gaps)
-        val synced = SubtitleFormatter.syncSubtitlesToProject(trimmed, trimmed.subtitles)
-        if (synced != current) {
-            commandStack.pushBeforeEdit(current)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(synced)
-            viewModelScope.launch { container.projectRepository.saveProject(synced) }
-            val savedSec = gaps.sumOf { it.durationUs } / 1_000_000f
-            showStudioNotification(
-                String.format(java.util.Locale.US, "Removed %d silent pauses • saved %.1fs", gaps.size, savedSec),
-                StudioNotificationType.SUCCESS
-            )
-        }
-    }
+    fun autoCutSilenceGaps(gaps: List<com.kimo.core.audio.SilenceGapInterval>) = autoCutSilenceGapsImpl(gaps)
 
-    fun applySmartProjectEdit(updated: EditorProject, label: String) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        if (updated == current) return
-        commandStack.pushBeforeEdit(current, label)
-        syncUndoRedoFlags()
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        viewModelScope.launch { container.projectRepository.saveProject(updated) }
-        showStudioNotification(label, StudioNotificationType.SUCCESS)
-    }
+    fun applySmartProjectEdit(updated: EditorProject, label: String) = applySmartProjectEditImpl(updated, label)
 
-    fun replaceClipWithPickedUri(trackId: String?, clipId: String, uri: Uri) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        viewModelScope.launch {
-            _isImportingMedia.value = true
-            try {
-                val imported = withContext(container.dispatchers.io) {
-                    runCatching {
-                        val staged = container.mediaImportEngine.inspectUriForStaging(uri)
-                            ?: return@runCatching null
-                        container.mediaImportEngine.materializeAsset(staged)
-                    }.getOrNull()
-                }
-                if (imported == null) {
-                    showStudioNotification("Could not load replacement media.", StudioNotificationType.WARNING)
-                    return@launch
-                }
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-                val updated = com.kimo.core.timeline.EditorSmartActionsEngine.replaceClipMediaAsset(
-                    project = latest,
-                    trackId = trackId,
-                    clipId = clipId,
-                    newAsset = imported
-                )
-                commandStack.pushBeforeEdit(latest, "Replaced clip media")
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                container.projectRepository.saveProject(updated)
-                refreshAssetsAndThumbnails(updated)
-                showStudioNotification("Clip replaced — all edits preserved.", StudioNotificationType.SUCCESS)
-            } finally {
-                _isImportingMedia.value = false
-            }
-        }
-    }
+    fun replaceClipWithPickedUri(trackId: String?, clipId: String, uri: Uri) = replaceClipWithPickedUriImpl(trackId, clipId, uri)
 
-    fun applyAutoEmojiToSubtitles(enable: Boolean) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val enrichedCues = com.kimo.core.subtitles.SubtitleEmojiEnricher.applyToCues(current.subtitles, enable)
-        val updatedStyle = current.subtitleStyle.copy(autoEmojiEnabled = enable)
-        val updated = SubtitleFormatter.syncSubtitlesToProject(
-            current.copy(subtitleStyle = updatedStyle),
-            enrichedCues
-        )
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            showStudioNotification(
-                if (enable) "Auto-emoji applied to ${enrichedCues.size} captions." else "Auto-emojis removed from captions.",
-                StudioNotificationType.SUCCESS
-            )
-        }
-    }
+    fun applyAutoEmojiToSubtitles(enable: Boolean) = applyAutoEmojiToSubtitlesImpl(enable)
 
     /**
      * Text-Based Video Editing: deleting a transcript sentence splits & ripple-removes that
      * exact [startUs, endUs] video & audio segment from the timeline and re-syncs all captions.
      */
-    fun cutVideoSegmentBySubtitleCue(cueId: String) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val cue = current.subtitles.firstOrNull { it.id == cueId } ?: return
-        val cutInterval = com.kimo.core.audio.SilenceGapInterval(
-            startUs = cue.startUs,
-            endUs = cue.endUs
-        )
-        val trimmed = com.kimo.core.audio.StudioSilenceTrimEngine.removeIntervalsRipple(
-            project = current,
-            rawIntervals = listOf(cutInterval)
-        )
-        val remainingCues = trimmed.subtitles.filterNot { it.id == cueId }
-        val updated = SubtitleFormatter.syncSubtitlesToProject(trimmed, remainingCues)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            val sec = ((cue.endUs - cue.startUs).coerceAtLeast(0L) / 1_000_000f)
-            showStudioNotification(
-                String.format(java.util.Locale.US, "Cut %.1fs video segment & ripple-closed timeline.", sec),
-                StudioNotificationType.SUCCESS
-            )
-        }
-    }
+    fun cutVideoSegmentBySubtitleCue(cueId: String) = cutVideoSegmentBySubtitleCueImpl(cueId)
 
     /**
      * Text-Based Video Editing: moving a sentence Up/Down reorders its video clip segment
      * with the neighboring sentence on the primary video track and updates cue timestamps cleanly.
      */
-    fun reorderVideoSegmentBySubtitleCue(cueId: String, moveUp: Boolean) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val sortedCues = current.subtitles.sortedBy { it.startUs }
-        val index = sortedCues.indexOfFirst { it.id == cueId }
-        if (index < 0) return
-        val targetIndex = if (moveUp) index - 1 else index + 1
-        if (targetIndex !in sortedCues.indices) return
-
-        val firstIdx = minOf(index, targetIndex)
-        val secondIdx = maxOf(index, targetIndex)
-        val cueA = sortedCues[firstIdx]
-        val cueB = sortedCues[secondIdx]
-        val durA = (cueA.endUs - cueA.startUs).coerceAtLeast(150_000L)
-        val durB = (cueB.endUs - cueB.startUs).coerceAtLeast(150_000L)
-        val gapBetween = (cueB.startUs - cueA.endUs).coerceAtLeast(0L)
-
-        // Swap the underlying video segments on the primary video track if clips overlap both cues
-        val updatedTracks = current.tracks.map { track ->
-            if (track.type != TrackType.VIDEO || track.clips.isEmpty()) {
-                track
-            } else {
-                val orderedClips = track.clips.sortedBy { it.timelineStartUs }
-                val clipIdxA = orderedClips.indexOfFirst { c ->
-                    val cEnd = c.timelineStartUs + TimelineEngine.clipDurationUs(c)
-                    cEnd > cueA.startUs && c.timelineStartUs < cueA.endUs
-                }
-                val clipIdxB = orderedClips.indexOfFirst { c ->
-                    val cEnd = c.timelineStartUs + TimelineEngine.clipDurationUs(c)
-                    cEnd > cueB.startUs && c.timelineStartUs < cueB.endUs
-                }
-                if (clipIdxA >= 0 && clipIdxB >= 0 && clipIdxA != clipIdxB) {
-                    val mutable = orderedClips.toMutableList()
-                    val temp = mutable[clipIdxA]
-                    mutable[clipIdxA] = mutable[clipIdxB]
-                    mutable[clipIdxB] = temp
-                    var cursorUs = 0L
-                    val tightened = mutable.map { c ->
-                        val d = TimelineEngine.clipDurationUs(c).coerceAtLeast(80_000L)
-                        val shifted = c.copy(timelineStartUs = cursorUs)
-                        cursorUs += d
-                        shifted
-                    }
-                    track.copy(clips = tightened)
-                } else if (clipIdxA >= 0 && clipIdxA == clipIdxB) {
-                    // Both sentences sit inside a single long clip — slice out A & B and swap them!
-                    val base = orderedClips[clipIdxA]
-                    val baseEndUs = base.timelineStartUs + TimelineEngine.clipDurationUs(base)
-                    val speed = base.speed.coerceIn(0.1f, 8.0f)
-                    val pieces = mutableListOf<EditorClip>()
-                    fun sliceRange(segStart: Long, segEnd: Long, suffix: String): EditorClip? {
-                        val d = segEnd - segStart
-                        if (d < 80_000L) return null
-                        val srcOff = ((segStart - base.timelineStartUs) * speed).toLong().coerceAtLeast(0L)
-                        val srcDur = (d * speed).toLong().coerceAtLeast(80_000L)
-                        val tStart = (base.sourceStartUs + srcOff).coerceAtLeast(0L)
-                        val tEnd = (tStart + srcDur).coerceAtMost(base.sourceEndUs.coerceAtLeast(tStart + 80_000L))
-                        return base.copy(
-                            id = "clip_${java.util.UUID.randomUUID().toString().take(8)}_$suffix",
-                            sourceStartUs = tStart,
-                            sourceEndUs = tEnd
-                        )
-                    }
-                    sliceRange(base.timelineStartUs, cueA.startUs, "pre")?.let { pieces += it }
-                    val segA = sliceRange(cueA.startUs, cueA.endUs, "a")
-                    val segMid = sliceRange(cueA.endUs, cueB.startUs, "mid")
-                    val segB = sliceRange(cueB.startUs, cueB.endUs, "b")
-                    val segPost = sliceRange(cueB.endUs, baseEndUs, "post")
-                    if (segB != null) pieces += segB
-                    if (segMid != null) pieces += segMid
-                    if (segA != null) pieces += segA
-                    if (segPost != null) pieces += segPost
-
-                    if (pieces.isNotEmpty()) {
-                        val rebuilt = orderedClips.toMutableList()
-                        rebuilt.removeAt(clipIdxA)
-                        rebuilt.addAll(clipIdxA, pieces)
-                        var cursorUs = 0L
-                        val tightened = rebuilt.map { c ->
-                            val d = TimelineEngine.clipDurationUs(c).coerceAtLeast(80_000L)
-                            val shifted = c.copy(timelineStartUs = cursorUs)
-                            cursorUs += d
-                            shifted
-                        }
-                        track.copy(clips = tightened)
-                    } else {
-                        track
-                    }
-                } else {
-                    track
-                }
-            }
-        }
-
-        val newCueB = cueB.copy(
-            startUs = cueA.startUs,
-            endUs = cueA.startUs + durB
-        )
-        val newCueA = cueA.copy(
-            startUs = newCueB.endUs + gapBetween,
-            endUs = newCueB.endUs + gapBetween + durA
-        )
-        val reorderedCues = sortedCues.toMutableList().apply {
-            this[firstIdx] = newCueB
-            this[secondIdx] = newCueA
-        }
-
-        val updated = SubtitleFormatter.syncSubtitlesToProject(
-            current.copy(tracks = updatedTracks),
-            reorderedCues
-        )
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            showStudioNotification("Reordered video segment by transcript.", StudioNotificationType.SUCCESS)
-        }
-    }
+    fun reorderVideoSegmentBySubtitleCue(cueId: String, moveUp: Boolean) = reorderVideoSegmentBySubtitleCueImpl(cueId, moveUp)
 
     // --- M7 Offline Translation & Bilingual Subtitle Sync ---
 
-    fun setTranslationMode(mode: TranslationEngineMode) {
-        _translationMode.value = mode
-    }
+    fun setTranslationMode(mode: TranslationEngineMode) = setTranslationModeImpl(mode)
 
-    fun setTargetTranslationLanguage(language: TranslationLanguage) {
-        _targetTranslationLanguage.value = language
-    }
+    fun setTargetTranslationLanguage(language: TranslationLanguage) = setTargetTranslationLanguageImpl(language)
 
-    fun setSubtitleDisplayMode(mode: SubtitleDisplayMode) {
-        _subtitleDisplayMode.value = mode
-    }
+    fun setSubtitleDisplayMode(mode: SubtitleDisplayMode) = setSubtitleDisplayModeImpl(mode)
 
-    fun translateProjectSubtitles(forceRefresh: Boolean = false) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
-        if (current == null) {
-            _translationUiState.value = TranslationUiState.Error("Open a project before translating subtitles.")
-            return
-        }
-        if (current.subtitles.isEmpty()) {
-            _translationUiState.value = TranslationUiState.Error("Generate or add at least one subtitle cue first.")
-            return
-        }
-        val subtitleTrack = current.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
-        if (subtitleTrack?.locked == true) {
-            _translationUiState.value = TranslationUiState.Error("Subtitle track is locked. Unlock it to translate cues.")
-            return
-        }
+    fun translateProjectSubtitles(forceRefresh: Boolean = false) = translateProjectSubtitlesImpl(forceRefresh)
 
-        val mode = _translationMode.value
-        val targetLanguage = _targetTranslationLanguage.value
-        val nmtPackInstalled = hasTranslationModelInstalled() || modelStates.value.any {
-            (it.id.contains("opus_mt", ignoreCase = true) ||
-                it.id.contains("nllb", ignoreCase = true) ||
-                it.id.contains("translate", ignoreCase = true)) &&
-                it.installStatus == ModelInstallStatus.INSTALLED.name
-        }
+    fun updateSubtitleCueTranslation(cueId: String, translatedText: String?) = updateSubtitleCueTranslationImpl(cueId, translatedText)
 
-        activeCanvasAiJob?.cancel()
-        activeCanvasAiJob = viewModelScope.launch {
-            _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState(
-                isWorking = true,
-                title = if (mode == TranslationEngineMode.GEMINI_ASSIST_WITH_LOCAL_FALLBACK) "Gemini Translate" else "Caption Translate",
-                statusHint = "Translating ${current.subtitles.size} cues into ${targetLanguage.label}…",
-                canCancel = true
-            )
-            _translationUiState.value = TranslationUiState.Translating(
-                if (mode == TranslationEngineMode.GEMINI_ASSIST_WITH_LOCAL_FALLBACK) {
-                    "Translating ${current.subtitles.size} cues into ${targetLanguage.label} with Gemini Assist (offline fallback ready)…"
-                } else {
-                    "Translating ${current.subtitles.size} cues into ${targetLanguage.label} offline…"
-                }
-            )
-            try {
-                val result = container.hybridSubtitleTranslationEngine.translate(
-                    cues = current.subtitles,
-                    mode = mode,
-                    targetLanguage = targetLanguage,
-                    nmtPackInstalled = nmtPackInstalled,
-                    forceRefresh = forceRefresh
-                )
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-                val updated = SubtitleFormatter.syncSubtitlesToProject(latest, result.translatedCues)
-                commandStack.pushBeforeEdit(latest)
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                container.projectRepository.saveProject(updated)
-                _translationUiState.value = TranslationUiState.Ready(result)
-                showStudioNotification(
-                    message = "Translated ${result.translatedCues.size} cues to ${targetLanguage.label}.",
-                    type = StudioNotificationType.SUCCESS
-                )
-            } catch (e: CancellationException) {
-                _translationUiState.value = TranslationUiState.Idle
-                throw e
-            } catch (e: Exception) {
-                _translationUiState.value = TranslationUiState.Error(
-                    e.localizedMessage ?: "Subtitle translation failed."
-                )
-            } finally {
-                _canvasAiOverlayState.value = com.kimo.features.studio.CanvasAiOverlayState()
-            }
-        }
-    }
-
-    fun updateSubtitleCueTranslation(cueId: String, translatedText: String?) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val subtitleTrack = current.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
-        if (subtitleTrack?.locked == true) {
-            showStudioNotification("Subtitle track is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val cleanTranslated = translatedText?.trim()?.takeIf { it.isNotEmpty() }
-        val updatedCues = current.subtitles.map { cue ->
-            if (cue.id == cueId) {
-                cue.copy(
-                    translatedText = cleanTranslated,
-                    targetLanguage = if (cleanTranslated != null) {
-                        cue.targetLanguage ?: _targetTranslationLanguage.value.code
-                    } else {
-                        null
-                    }
-                )
-            } else {
-                cue
-            }
-        }
-        val updated = SubtitleFormatter.syncSubtitlesToProject(current, updatedCues)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            showStudioNotification("Subtitle translation updated.", StudioNotificationType.INFO)
-        }
-    }
-
-    fun clearSubtitleTranslations() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val subtitleTrack = current.tracks.firstOrNull { it.type == TrackType.SUBTITLE }
-        if (subtitleTrack?.locked == true) {
-            showStudioNotification("Subtitle track is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val updatedCues = current.subtitles.map { cue ->
-            cue.copy(translatedText = null, targetLanguage = null)
-        }
-        val updated = SubtitleFormatter.syncSubtitlesToProject(current, updatedCues)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            _translationUiState.value = TranslationUiState.Idle
-            viewModelScope.launch { container.projectRepository.saveProject(updated) }
-            showStudioNotification("Cleared subtitle translations.", StudioNotificationType.INFO)
-        }
-    }
+    fun clearSubtitleTranslations() = clearSubtitleTranslationsImpl()
 
     // --- M8 Subtitle Studio Styling & Burn-in ---
 
-    fun updateSubtitleStyle(style: SubtitleStyleSpec) {
-        updateActiveProject(recordHistory = true) { project ->
-            project.copy(subtitleStyle = style)
-        }
-    }
+    fun updateSubtitleStyle(style: SubtitleStyleSpec) = updateSubtitleStyleImpl(style)
 
-    fun applySubtitlePreset(preset: SubtitleTemplatePreset) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val newStyle = SubtitleStyleEngine.presetSpec(
-            preset = preset,
-            brandKit = current.brandKit,
-            preserveBurnIn = current.subtitleStyle.burnInOnExport
-        )
-        updateActiveProject(recordHistory = true) { project ->
-            project.copy(subtitleStyle = newStyle)
-        }
-        showStudioNotification("Applied ${preset.label} subtitle style.", StudioNotificationType.SUCCESS)
-    }
+    fun applySubtitlePreset(preset: SubtitleTemplatePreset) = applySubtitlePresetImpl(preset)
 
     // --- M9 Auto Noise Clean DSP, Multi-Track Audio Mixer & Offline TTS Voiceover ---
 
     fun updateActiveProjectAudioEnhancement(
         spec: AudioEnhancementSpec,
         applyOnlyToSelectedClip: Boolean = true
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val targetClipId = _selectedClipId.value
-        pushContinuousHistorySnapshot(current, "Audio Mix & Cleanup")
-        val updatedTracks = current.tracks.map { track ->
-            track.copy(
-                clips = track.clips.map { clip ->
-                    if (applyOnlyToSelectedClip && targetClipId != null && clip.id != targetClipId) {
-                        clip
-                    } else {
-                        clip.copy(
-                            audioEnhancement = spec.copy(
-                                volume = spec.volume.coerceIn(0f, 1.5f),
-                                muted = spec.muted,
-                                fadeInUs = spec.fadeInUs.coerceAtLeast(0L),
-                                fadeOutUs = spec.fadeOutUs.coerceAtLeast(0L),
-                                suppressionStrength = spec.suppressionStrength.coerceIn(0f, 1f),
-                                voiceIsolationLevel = spec.voiceIsolationLevel.coerceIn(0f, 1f),
-                                voiceClarityBoost = spec.voiceClarityBoost.coerceIn(0f, 1f),
-                                loudnessTargetLufs = spec.loudnessTargetLufs.coerceIn(-24f, -10f),
-                                pitchFactor = spec.pitchFactor.coerceIn(0.65f, 1.45f),
-                                humReduction = spec.humReduction.coerceIn(0f, 1f),
-                                hissReduction = spec.hissReduction.coerceIn(0f, 1f),
-                                windReduction = spec.windReduction.coerceIn(0f, 1f),
-                                eqLowDb = spec.eqLowDb.coerceIn(-12f, 12f),
-                                eqMidDb = spec.eqMidDb.coerceIn(-12f, 12f),
-                                eqHighDb = spec.eqHighDb.coerceIn(-12f, 12f),
-                                compressionAmount = spec.compressionAmount.coerceIn(0f, 1f),
-                                reverbWetMix = spec.reverbWetMix.coerceIn(0f, 0.75f),
-                                pan = spec.pan.coerceIn(-1f, 1f)
-                            )
-                        )
-                    }
-                }
-            )
-        }
-        val updated = current.copy(tracks = updatedTracks)
-        if (updated != current) {
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(project = updated, actionLabel = "Audio Mix & Cleanup")
-        }
-    }
+    ) = updateActiveProjectAudioEnhancementImpl(spec, applyOnlyToSelectedClip)
 
-    fun startLiveVoiceoverRecording() {
-        container.liveVoiceoverRecorder.startRecording(viewModelScope)
-    }
+    fun startLiveVoiceoverRecording() = startLiveVoiceoverRecordingImpl()
 
-    fun pauseLiveVoiceoverRecording() {
-        container.liveVoiceoverRecorder.pauseRecording()
-    }
+    fun pauseLiveVoiceoverRecording() = pauseLiveVoiceoverRecordingImpl()
 
-    fun resumeLiveVoiceoverRecording() {
-        container.liveVoiceoverRecorder.resumeRecording()
-    }
+    fun resumeLiveVoiceoverRecording() = resumeLiveVoiceoverRecordingImpl()
 
-    fun stopLiveVoiceoverRecording() {
-        container.liveVoiceoverRecorder.stopRecording()
-    }
+    fun stopLiveVoiceoverRecording() = stopLiveVoiceoverRecordingImpl()
 
-    fun toggleLiveVoiceoverPreview() {
-        container.liveVoiceoverRecorder.togglePreviewPlayback()
-    }
+    fun toggleLiveVoiceoverPreview() = toggleLiveVoiceoverPreviewImpl()
 
-    fun discardLiveVoiceoverRecording() {
-        container.liveVoiceoverRecorder.discardTake()
-    }
+    fun discardLiveVoiceoverRecording() = discardLiveVoiceoverRecordingImpl()
 
     fun saveRecordedVoiceoverToTimeline(
         startUs: Long,
         autoDuckBackground: Boolean,
         enhancements: AudioEnhancementSpec
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val snapshot = container.liveVoiceoverRecorder.state.value
-        val filePath = snapshot.recordedFilePath ?: return
-        if (snapshot.recordedDurationUs <= 0L) return
-        val voiceTrack = current.tracks.firstOrNull { it.type == TrackType.VOICEOVER }
-        if (voiceTrack?.locked == true) {
-            showStudioNotification("Voiceover track is locked. Unlock it first.", StudioNotificationType.WARNING)
-            return
-        }
-        container.liveVoiceoverRecorder.stopPlayback()
-        val updated = com.kimo.core.audio.LiveVoiceoverRecorder.attachRecordedVoiceoverToProject(
-            project = current,
-            filePath = filePath,
-            durationUs = snapshot.recordedDurationUs,
-            startUs = startUs,
-            autoDuckBackground = autoDuckBackground,
-            enhancements = enhancements
-        )
-        commandStack.pushBeforeEdit(current)
-        syncUndoRedoFlags()
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        val newClip = updated.tracks.firstOrNull { it.type == TrackType.VOICEOVER }?.clips?.lastOrNull()
-        if (voiceTrack != null && newClip != null) {
-            selectClip(voiceTrack.id, newClip.id)
-        }
-        persistProjectImmediately(updated)
-        // Reset recorder state without deleting the attached WAV file
-        container.liveVoiceoverRecorder.discardTakeQuietResetOnly()
-        showStudioNotification("Saved mic voiceover to Voiceover track.", StudioNotificationType.SUCCESS)
-    }
+    ) = saveRecordedVoiceoverToTimelineImpl(startUs, autoDuckBackground, enhancements)
 
-    fun captureNoiseProfileForActiveAudio() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val selectedClipId = _selectedClipId.value
-        val clip = current.tracks.flatMap { it.clips }.firstOrNull { it.id == selectedClipId }
-            ?: current.tracks.flatMap { it.clips }.firstOrNull()
-        val asset = clip?.let { c -> current.assets.firstOrNull { it.id == c.assetId } }
-        if (asset == null) {
-            showStudioNotification("Add or select an audio/video clip first.", StudioNotificationType.WARNING)
-            return
-        }
-        viewModelScope.launch {
-            val floor = com.kimo.core.audio.LiveVoiceoverRecorder.captureNoiseFloorFromAsset(
-                context = container.appContext,
-                asset = asset
-            )
-            if (floor == null) {
-                showStudioNotification("No decoded audio found to sample room noise.", StudioNotificationType.WARNING)
-            } else {
-                val baseSpec = clip.audioEnhancement
-                val calibrated = baseSpec.copy(
-                    noiseCleanEnabled = true,
-                    denoiseModeAuto = false,
-                    capturedNoiseFloorRms = floor,
-                    suppressionStrength = (0.45f + floor * 3.5f).coerceIn(0.45f, 0.92f)
-                )
-                updateActiveProjectAudioEnhancement(calibrated)
-                showStudioNotification(
-                    "Captured noise floor profile (${String.format(java.util.Locale.US, "%.4f", floor)} RMS).",
-                    StudioNotificationType.SUCCESS
-                )
-            }
-        }
-    }
+    fun captureNoiseProfileForActiveAudio() = captureNoiseProfileForActiveAudioImpl()
 
-    fun resetAudioDenoiseSpec() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val selectedClipId = _selectedClipId.value
-        val existing = current.tracks.flatMap { it.clips }.firstOrNull { it.id == selectedClipId }?.audioEnhancement
-            ?: AudioEnhancementSpec()
-        updateActiveProjectAudioEnhancement(
-            existing.copy(
-                noiseCleanEnabled = false,
-                preset = NoiseCleanPreset.STUDIO_SPEECH,
-                denoiseModeAuto = true,
-                suppressionStrength = 0.0f,
-                voiceIsolationLevel = 0.0f,
-                voiceClarityBoost = 0.0f,
-                humReduction = 0.0f,
-                hissReduction = 0.0f,
-                windReduction = 0.0f,
-                capturedNoiseFloorRms = null
-            )
-        )
-        showStudioNotification("Reset denoise parameters to bypass.", StudioNotificationType.INFO)
-    }
+    fun resetAudioDenoiseSpec() = resetAudioDenoiseSpecImpl()
 
-    fun updateTrackVolume(trackId: String, volume: Float) {
-        val clamped = volume.coerceIn(0f, 1.5f)
-        updateActiveProject(recordHistory = false) { project ->
-            project.copy(
-                tracks = project.tracks.map { track ->
-                    if (track.id == trackId) {
-                        track.copy(
-                            clips = track.clips.map { clip ->
-                                clip.copy(audioEnhancement = clip.audioEnhancement.copy(volume = clamped))
-                            }
-                        )
-                    } else {
-                        track
-                    }
-                }
-            )
-        }
-    }
+    fun updateTrackVolume(trackId: String, volume: Float) = updateTrackVolumeImpl(trackId, volume)
 
     fun generateOfflineVoiceover(
         scriptText: String,
@@ -7324,250 +5690,32 @@ class MainViewModel(
         startUs: Long,
         autoDuckBackground: Boolean,
         voiceProfile: VoiceCharacterPreset = VoiceCharacterPreset.NATURAL
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project
-        if (current == null) {
-            _voiceoverUiState.value = VoiceoverUiState.Error("Open a project before generating a voiceover.")
-            return
-        }
-        val voiceTrack = current.tracks.firstOrNull { it.type == TrackType.VOICEOVER }
-        if (voiceTrack?.locked == true) {
-            _voiceoverUiState.value = VoiceoverUiState.Error("Voiceover track is locked. Unlock it first.")
-            return
-        }
-        if (scriptText.isBlank()) {
-            _voiceoverUiState.value = VoiceoverUiState.Error("Enter narration script text first.")
-            return
-        }
-
-        viewModelScope.launch {
-            _voiceoverUiState.value = VoiceoverUiState.Generating(
-                "Synthesizing ${language.label} voiceover offline on-device…"
-            )
-            try {
-                val result = container.offlineTtsVoiceoverEngine.synthesizeToWav(
-                    scriptText = scriptText,
-                    language = language,
-                    speechRate = speechRate,
-                    pitch = pitch
-                )
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-                val updated = OfflineTtsVoiceoverEngine.attachVoiceoverToProject(
-                    project = latest,
-                    scriptText = scriptText,
-                    result = result,
-                    startUs = startUs,
-                    autoDuckBackground = autoDuckBackground,
-                    pitchFactor = pitch,
-                    voiceProfile = voiceProfile
-                )
-                commandStack.pushBeforeEdit(latest)
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                container.projectRepository.saveProject(updated)
-                _voiceoverUiState.value = VoiceoverUiState.Ready(result)
-                showStudioNotification(
-                    message = "Added offline voiceover clip to Voiceover track.",
-                    type = StudioNotificationType.SUCCESS
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _voiceoverUiState.value = VoiceoverUiState.Error(
-                    e.localizedMessage ?: "Offline voiceover generation failed."
-                )
-            }
-        }
-    }
+    ) = generateOfflineVoiceoverImpl(scriptText, language, speechRate, pitch, startUs, autoDuckBackground, voiceProfile)
 
     fun analyzeFillersForProject(
         sourceTarget: com.kimo.core.asr.CaptionSourceTarget,
         mode: com.kimo.core.asr.FillerRemovalMode,
         customWordsRaw: String,
         minPauseMs: Long
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val resolution = com.kimo.core.asr.MultiSourceCaptionEngine.resolveSources(
-            project = current,
-            selectedTrackId = _selectedTrackId.value,
-            selectedClipId = _selectedClipId.value,
-            target = sourceTarget
-        )
-        val sources = when (resolution) {
-            is com.kimo.core.asr.CaptionSourceResolution.Empty -> {
-                _fillerRemovalUiState.value = _fillerRemovalUiState.value.copy(
-                    isAnalyzing = false,
-                    candidates = emptyList(),
-                    lastNotice = resolution.reason
-                )
-                return
-            }
-            is com.kimo.core.asr.CaptionSourceResolution.Resolved -> resolution.sources
-        }
-        viewModelScope.launch {
-            _fillerRemovalUiState.value = _fillerRemovalUiState.value.copy(
-                isAnalyzing = true,
-                lastNotice = null
-            )
-            try {
-                val summary = com.kimo.core.asr.FillerWordDetector.analyzeProject(
-                    context = container.appContext,
-                    project = current,
-                    sources = sources,
-                    mode = mode,
-                    customDictionaryRaw = customWordsRaw,
-                    minPauseMs = minPauseMs
-                )
-                val initialCandidates = if (mode == com.kimo.core.asr.FillerRemovalMode.MANUAL_REVIEW_ONLY) {
-                    summary.candidates.map { it.copy(accepted = false) }
-                } else {
-                    summary.candidates
-                }
-                _fillerRemovalUiState.value = _fillerRemovalUiState.value.copy(
-                    isAnalyzing = false,
-                    candidates = initialCandidates,
-                    lastNotice = summary.notice
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _fillerRemovalUiState.value = _fillerRemovalUiState.value.copy(
-                    isAnalyzing = false,
-                    lastNotice = e.localizedMessage ?: "Filler analysis failed."
-                )
-            }
-        }
-    }
+    ) = analyzeFillersForProjectImpl(sourceTarget, mode, customWordsRaw, minPauseMs)
 
-    fun toggleFillerCandidateAccepted(candidateId: String) {
-        val cur = _fillerRemovalUiState.value
-        _fillerRemovalUiState.value = cur.copy(
-            candidates = cur.candidates.map {
-                if (it.id == candidateId) it.copy(accepted = !it.accepted) else it
-            }
-        )
-    }
+    fun toggleFillerCandidateAccepted(candidateId: String) = toggleFillerCandidateAcceptedImpl(candidateId)
 
-    fun setAllFillerCandidatesAccepted(accepted: Boolean) {
-        val cur = _fillerRemovalUiState.value
-        _fillerRemovalUiState.value = cur.copy(
-            candidates = cur.candidates.map { it.copy(accepted = accepted) }
-        )
-    }
+    fun setAllFillerCandidatesAccepted(accepted: Boolean) = setAllFillerCandidatesAcceptedImpl(accepted)
 
-    fun setPreserveMusicAndVoiceoverForFillers(preserve: Boolean) {
-        _fillerRemovalUiState.value = _fillerRemovalUiState.value.copy(
-            preserveMusicAndVoiceover = preserve
-        )
-    }
+    fun setPreserveMusicAndVoiceoverForFillers(preserve: Boolean) = setPreserveMusicAndVoiceoverForFillersImpl(preserve)
 
-    fun applyAcceptedFillerCuts() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val ui = _fillerRemovalUiState.value
-        val accepted = ui.candidates.filter { it.accepted }
-        if (accepted.isEmpty()) {
-            showStudioNotification("Select at least one filler or pause to cut.", StudioNotificationType.INFO)
-            return
-        }
-        preFillerCutSnapshot = current
-        val next = com.kimo.core.asr.FillerCutEngine.applyAcceptedFillerCuts(
-            project = current,
-            candidates = accepted,
-            preserveIndependentMusicAndVoiceover = ui.preserveMusicAndVoiceover
-        )
-        commandStack.pushBeforeEdit(current, "Remove Fillers")
-        syncUndoRedoFlags()
-        _activeProjectState.value = ProjectLoadState.Ready(next)
-        pruneStaleTimelineSelection(next)
-        persistProjectImmediately(next)
-        val savedSec = (current.durationUs - next.durationUs).coerceAtLeast(0L) / 1_000_000f
-        _fillerRemovalUiState.value = ui.copy(
-            hasAppliedFillerCuts = true,
-            candidates = emptyList(),
-            lastNotice = "Applied ${accepted.size} clean cuts (saved ${String.format(java.util.Locale.US, "%.1f", savedSec)}s)."
-        )
-        showStudioNotification(
-            "Trimmed ${accepted.size} fillers cleanly without modifying original videos.",
-            StudioNotificationType.SUCCESS
-        )
-    }
+    fun applyAcceptedFillerCuts() = applyAcceptedFillerCutsImpl()
 
-    fun undoAllFillerCuts() {
-        val prev = preFillerCutSnapshot ?: return
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        commandStack.pushBeforeEdit(current)
-        syncUndoRedoFlags()
-        _activeProjectState.value = ProjectLoadState.Ready(prev)
-        pruneStaleTimelineSelection(prev)
-        persistProjectImmediately(prev)
-        preFillerCutSnapshot = null
-        _fillerRemovalUiState.value = _fillerRemovalUiState.value.copy(
-            hasAppliedFillerCuts = false,
-            lastNotice = "Restored timeline before filler cuts."
-        )
-        showStudioNotification("Restored pre-filler timeline.", StudioNotificationType.INFO)
-    }
+    fun undoAllFillerCuts() = undoAllFillerCutsImpl()
 
     fun addSoundLibraryItemToTimeline(
         item: com.kimo.core.audio.SoundLibraryItem,
         startUs: Long,
         replaceClipId: String? = null
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        viewModelScope.launch {
-            val readyItem = com.kimo.core.audio.SoundLibraryCatalog.ensureSoundFileReady(container.appContext, item)
-            val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-            val updated = com.kimo.core.audio.SoundLibraryCatalog.attachSoundToProject(
-                project = latest,
-                item = readyItem,
-                startUs = startUs,
-                targetClipIdToReplace = replaceClipId
-            )
-            commandStack.pushBeforeEdit(latest)
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            _waveformsByKey.value = _waveformsByKey.value + ("snd_${readyItem.id}" to readyItem.waveformBars)
-            persistProjectImmediately(updated)
-            scheduleAudioExtractionAndWaveforms(updated.id)
-            showStudioNotification(
-                if (replaceClipId != null) "Replaced clip audio with ${readyItem.name}." else "Added ${readyItem.name} to ${readyItem.targetTrackType.displayLabel}.",
-                StudioNotificationType.SUCCESS
-            )
-        }
-    }
+    ) = addSoundLibraryItemToTimelineImpl(item, startUs, replaceClipId)
 
-    fun updateSelectedClipImageDurationUs(newDurationUs: Long) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
-        val clampedDur = newDurationUs.coerceIn(500_000L, 20_000_000L)
-        commandStack.pushBeforeEdit(current, "Image Duration")
-        syncUndoRedoFlags()
-        val updatedTracks = current.tracks.map { track ->
-            if (track.id != trackId || track.locked) track
-            else track.copy(
-                clips = track.clips.map { clip ->
-                    if (clip.id != clipId) clip
-                    else {
-                        val nextEnd = clip.sourceStartUs + clampedDur
-                        val updatedKfs = if (clip.kenBurnsPreset != KenBurnsPreset.NONE) {
-                            MotionPresetEngine.generateKeyframesForKenBurns(clip.kenBurnsPreset, clampedDur)
-                        } else {
-                            clip.keyframes
-                        }
-                        clip.copy(sourceEndUs = nextEnd, keyframes = updatedKfs)
-                    }
-                }
-            )
-        }
-        val baseNext = current.copy(
-            tracks = updatedTracks,
-            updatedAt = System.currentTimeMillis()
-        )
-        val next = baseNext.copy(durationUs = TimelineEngine.computeProjectDurationUs(baseNext))
-        _activeProjectState.value = ProjectLoadState.Ready(next)
-        persistProjectImmediately(next)
-    }
+    fun updateSelectedClipImageDurationUs(newDurationUs: Long) = updateSelectedClipImageDurationUsImpl(newDurationUs)
 
     fun updateSelectedClipImageStyle(
         maskShape: ImageMaskShape,
@@ -7575,115 +5723,25 @@ class MainViewModel(
         borderColorHex: Long,
         backgroundColorHex: Long?,
         blendTintHex: Long?
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
-        commandStack.pushBeforeEdit(current, "Image Style & Mask")
-        syncUndoRedoFlags()
-        val updatedTracks = current.tracks.map { track ->
-            if (track.id != trackId || track.locked) track
-            else track.copy(
-                clips = track.clips.map { clip ->
-                    if (clip.id != clipId) clip
-                    else clip.copy(
-                        imageMaskShape = maskShape,
-                        borderWidthDp = borderWidthDp.coerceIn(0f, 16f),
-                        borderColorHex = borderColorHex,
-                        backgroundColorHex = backgroundColorHex,
-                        blendTintHex = blendTintHex
-                    )
-                }
-            )
-        }
-        val next = current.copy(tracks = updatedTracks, updatedAt = System.currentTimeMillis())
-        _activeProjectState.value = ProjectLoadState.Ready(next)
-        persistProjectImmediately(next)
-    }
+    ) = updateSelectedClipImageStyleImpl(maskShape, borderWidthDp, borderColorHex, backgroundColorHex, blendTintHex)
 
-    fun applyKenBurnsPresetToSelectedClip(preset: KenBurnsPreset) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
-        commandStack.pushBeforeEdit(current, "Ken Burns: ${preset.label}")
-        syncUndoRedoFlags()
-        val next = MotionPresetEngine.applyKenBurnsPresetToClip(current, trackId, clipId, preset)
-            .copy(updatedAt = System.currentTimeMillis())
-        _activeProjectState.value = ProjectLoadState.Ready(next)
-        persistProjectImmediately(next)
-        showStudioNotification("Applied Ken Burns: ${preset.label}.", StudioNotificationType.INFO)
-    }
+    fun applyKenBurnsPresetToSelectedClip(preset: KenBurnsPreset) = applyKenBurnsPresetToSelectedClipImpl(preset)
 
-    fun addStickerGraphicToTimeline(specId: String, insertAtUs: Long) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        viewModelScope.launch {
-            val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-            val (updated, sel) = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.kimo.core.media.LocalStickerGraphicPack.attachGraphicToProject(
-                    context = container.appContext,
-                    project = latest,
-                    specId = specId,
-                    insertAtUs = insertAtUs
-                )
-            }
-            commandStack.pushBeforeEdit(latest, "Add Graphic")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            _selectedTrackId.value = sel.first
-            _selectedClipId.value = sel.second
-            persistProjectImmediately(updated)
-            showStudioNotification("Added transparent graphic overlay to timeline.", StudioNotificationType.SUCCESS)
-        }
-    }
+    fun addStickerGraphicToTimeline(specId: String, insertAtUs: Long) = addStickerGraphicToTimelineImpl(specId, insertAtUs)
 
     fun addStudioAssetToTimeline(
         item: com.kimo.core.assets.StudioAssetItem,
         customization: com.kimo.core.assets.AssetStyleCustomization,
         insertAtUs: Long
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        viewModelScope.launch {
-            val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: current
-            val (updated, sel) = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.kimo.core.assets.AssetLibraryRepository.attachAssetToProject(
-                    context = container.appContext,
-                    project = latest,
-                    item = item,
-                    customization = customization,
-                    insertAtUs = insertAtUs
-                )
-            }
-            commandStack.pushBeforeEdit(latest, "Add ${item.title}")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            _selectedTrackId.value = sel.first
-            _selectedClipId.value = sel.second
-            persistProjectImmediately(updated)
-            showStudioNotification("Added ${item.title} to ${item.trackType.displayLabel}.", StudioNotificationType.SUCCESS)
-        }
-    }
+    ) = addStudioAssetToTimelineImpl(item, customization, insertAtUs)
 
     // Settings updates
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { container.settingsRepository.setThemeMode(mode) }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setDynamicColorEnabled(enabled) }
     fun setAccentPalette(palette: AccentPalette) = viewModelScope.launch { container.settingsRepository.setAccentPalette(palette) }
     fun setCustomAccentArgb(argb: Long?) = viewModelScope.launch { container.settingsRepository.setCustomAccentArgb(argb) }
-    fun setSelectedAsrModelId(modelId: String?) {
-        viewModelScope.launch { container.settingsRepository.setSelectedAsrModelId(modelId) }
-        _onDemandModelPrompt.update { prompt ->
-            if (prompt != null && prompt.requiredModels.any { it.category == ModelCategory.SPEECH_TO_TEXT }) {
-                prompt.copy(selectedModelId = modelId)
-            } else prompt
-        }
-    }
-    fun setSelectedVisionModelId(modelId: String?) {
-        viewModelScope.launch { container.settingsRepository.setSelectedVisionModelId(modelId) }
-        _onDemandModelPrompt.update { prompt ->
-            if (prompt != null && prompt.requiredModels.any { it.category == ModelCategory.VISION }) {
-                prompt.copy(selectedModelId = modelId)
-            } else prompt
-        }
-    }
+    fun setSelectedAsrModelId(modelId: String?) = setSelectedAsrModelIdImpl(modelId)
+    fun setSelectedVisionModelId(modelId: String?) = setSelectedVisionModelIdImpl(modelId)
     fun setDefaultAspectRatio(aspect: AspectRatioPreset) = viewModelScope.launch { container.settingsRepository.setDefaultAspectRatio(aspect) }
     fun setDefaultResolution(res: ExportResolution) = viewModelScope.launch { container.settingsRepository.setDefaultResolution(res) }
     fun setDefaultFps(fps: Int) = viewModelScope.launch { container.settingsRepository.setDefaultFps(fps) }
@@ -7699,80 +5757,16 @@ class MainViewModel(
     fun setCameraShutterSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraShutterSoundEnabled(enabled) }
     fun setCameraRecordSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraRecordSoundEnabled(enabled) }
     fun setCameraCountdownSoundEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setCameraCountdownSoundEnabled(enabled) }
-    fun setOptimizeForFasterEditing(enabled: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setOptimizeForFasterEditing(enabled) }
-        if (enabled) {
-            (_activeProjectState.value as? ProjectLoadState.Ready)?.project?.id?.let { projectId ->
-                enqueueProxyGenerationForProject(projectId)
-            }
-        }
-    }
+    fun setOptimizeForFasterEditing(enabled: Boolean) = setOptimizeForFasterEditingImpl(enabled)
     fun setAutoSaveExportsToGallery(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setAutoSaveExportsToGallery(enabled) }
     fun setShowTimelineWaveforms(enabled: Boolean) = viewModelScope.launch { container.settingsRepository.setShowTimelineWaveforms(enabled) }
     fun setPreviewFrameRateCap(fps: Int) = viewModelScope.launch { container.settingsRepository.setPreviewFrameRateCap(fps) }
-    fun setSimpleStudioMode(enabled: Boolean) {
-        viewModelScope.launch { container.settingsRepository.setSimpleStudioMode(enabled) }
-        if (enabled) {
-            _isCompoundMultiSelectMode.value = false
-            _multiSelectedClipIds.value = emptySet()
-            _timelineTrimMode.value = com.kimo.core.model.TimelineTrimMode.NORMAL
-        }
-        showStudioNotification(
-            message = if (enabled) "Simple Mode — focused tools for fast edits" else "Pro Mode — full timeline & grading suite",
-            type = StudioNotificationType.INFO
-        )
-    }
+    fun setSimpleStudioMode(enabled: Boolean) = setSimpleStudioModeImpl(enabled)
     fun setStudioCoachmarkCompleted(completed: Boolean) = viewModelScope.launch {
         container.settingsRepository.setStudioCoachmarkCompleted(completed)
     }
 
-    fun enqueueProxyGenerationForProject(projectId: String) {
-        if (!settings.value.optimizeForFasterEditing) return
-        proxyGenerationJob?.cancel()
-        proxyGenerationJob = viewModelScope.launch(container.dispatchers.io) {
-            val initialSnapshot = (_activeProjectState.value as? ProjectLoadState.Ready)
-                ?.project
-                ?.takeIf { it.id == projectId }
-            val has4kOrHighRes = initialSnapshot?.assets?.any {
-                maxOf(it.width ?: 0, it.height ?: 0) >= 1920
-            } == true
-            // Start faster for 4K / high-res projects so scrubbing switches to 540p proxies rapidly
-            delay(if (has4kOrHighRes) 600L else 1200L)
-            val snapshot = (_activeProjectState.value as? ProjectLoadState.Ready)
-                ?.project
-                ?.takeIf { it.id == projectId }
-                ?: return@launch
-
-            // Prioritize heaviest / 4K video clips first so scrubbing unlocks immediately
-            val prioritizedAssets = snapshot.assets.sortedByDescending {
-                (it.width ?: 0).toLong() * (it.height ?: 0).toLong()
-            }
-            for (asset in prioritizedAssets) {
-                ensureActive()
-                if (!settings.value.optimizeForFasterEditing) break
-                if (!container.proxyMediaManager.shouldGenerateProxy(asset)) continue
-                val generatedPath = runCatching {
-                    container.proxyMediaManager.ensureProxyGenerated(asset)
-                }.getOrNull() ?: continue
-
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: break
-                if (latest.id != projectId) break
-                val updated = latest.copy(
-                    assets = latest.assets.map { cur ->
-                        if (cur.id == asset.id && cur.proxyPath != generatedPath) {
-                            cur.copy(proxyPath = generatedPath)
-                        } else {
-                            cur
-                        }
-                    }
-                )
-                if (updated != latest) {
-                    _activeProjectState.value = ProjectLoadState.Ready(updated)
-                    runCatching { container.projectRepository.saveProject(updated) }
-                }
-            }
-        }
-    }
+    fun enqueueProxyGenerationForProject(projectId: String) = enqueueProxyGenerationForProjectImpl(projectId)
 
     val kimoContainer: KimoContainer get() = container
 
@@ -7919,168 +5913,18 @@ class MainViewModel(
     // Phase 2: Non-Destructive Hardware Reverse Clip, Markers & Smart Audio
     // =========================================================================
 
-    fun toggleReverseSelectedClip() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value
-        val clipId = _selectedClipId.value
-        val resolved = if (trackId != null && clipId != null) {
-            trackId to clipId
-        } else {
-            resolveTargetVisualClip(current) ?: run {
-                showStudioNotification("Select a video or audio clip to reverse.", StudioNotificationType.WARNING)
-                return
-            }
-        }
-        val (targetTrackId, targetClipId) = resolved
-        val targetTrack = current.tracks.firstOrNull { it.id == targetTrackId } ?: return
-        val clip = targetTrack.clips.firstOrNull { it.id == targetClipId } ?: return
-        val asset = current.assets.firstOrNull { it.id == clip.assetId }
-        if (asset == null || asset.mediaType == MediaType.IMAGE || clip.isFreezeFrame) {
-            showStudioNotification("Only video or audio clips can be reversed.", StudioNotificationType.WARNING)
-            return
-        }
+    fun toggleReverseSelectedClip() = toggleReverseSelectedClipImpl()
 
-        // If a background reverse job is already encoding this clip, tapping again cancels it cleanly.
-        val activeJob = reverseJobs[clip.id]
-        if (activeJob != null && activeJob.isActive) {
-            activeJob.cancel()
-            reverseJobs.remove(clip.id)
-            _reversingProgressByClipId.value = _reversingProgressByClipId.value - clip.id
-            showStudioNotification("Reverse cancelled.", StudioNotificationType.INFO)
-            return
-        }
-
-        // Fast non-destructive toggle back to forward playback
-        if (clip.isReversed) {
-            val updated = TimelineEngine.updateClipReverseState(
-                project = current,
-                trackId = targetTrackId,
-                clipId = clip.id,
-                isReversed = false,
-                reversedAssetPath = clip.reversedAssetPath
-            )
-            if (updated != current) {
-                commandStack.pushBeforeEdit(current, "Restore Forward Clip")
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                scheduleDebouncedProjectSave(updated, actionLabel = "Restore Forward Clip")
-                showStudioNotification("Clip restored to forward playback.", StudioNotificationType.INFO)
-            }
-            return
-        }
-
-        // Instant zero-wait re-enable if cached reversed file already exists on disk
-        val cachedPath = clip.reversedAssetPath
-        if (!cachedPath.isNullOrBlank() && File(cachedPath).let { it.exists() && it.length() > 1024L }) {
-            val updated = TimelineEngine.updateClipReverseState(
-                project = current,
-                trackId = targetTrackId,
-                clipId = clip.id,
-                isReversed = true,
-                reversedAssetPath = cachedPath
-            )
-            if (updated != current) {
-                commandStack.pushBeforeEdit(current, "Reverse Clip")
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                scheduleDebouncedProjectSave(updated, actionLabel = "Reverse Clip")
-                showStudioNotification("Clip reversed.", StudioNotificationType.SUCCESS)
-            }
-            return
-        }
-
-        // Run background hardware H.264 + reversed PCM AAC render with inline progress ring
-        _reversingProgressByClipId.value = _reversingProgressByClipId.value + (clip.id to 0.02f)
-        val job = viewModelScope.launch {
-            try {
-                val targetFps = (current.frameRateNumerator / current.frameRateDenominator.coerceAtLeast(1))
-                    .coerceIn(24, 30)
-                val result = com.kimo.core.media.ClipReverseEngine.buildReversedClipFile(
-                    context = container.appContext,
-                    clip = clip,
-                    asset = asset,
-                    targetFps = targetFps,
-                    onProgress = { pct ->
-                        _reversingProgressByClipId.value =
-                            _reversingProgressByClipId.value + (clip.id to pct.coerceIn(0.02f, 0.99f))
-                    }
-                )
-                result.onSuccess { outFile ->
-                    val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@onSuccess
-                    val updated = TimelineEngine.updateClipReverseState(
-                        project = latest,
-                        trackId = targetTrackId,
-                        clipId = clip.id,
-                        isReversed = true,
-                        reversedAssetPath = outFile.absolutePath
-                    )
-                    if (updated != latest) {
-                        commandStack.pushBeforeEdit(latest, "Reverse Clip")
-                        syncUndoRedoFlags()
-                        _activeProjectState.value = ProjectLoadState.Ready(updated)
-                        scheduleDebouncedProjectSave(updated, actionLabel = "Reverse Clip")
-                        showStudioNotification("Clip reversed — ready for live preview & export!", StudioNotificationType.SUCCESS)
-                    }
-                }.onFailure { err ->
-                    showStudioNotification(
-                        "Reverse failed: ${err.message ?: "codec error"}",
-                        StudioNotificationType.WARNING
-                    )
-                }
-            } finally {
-                reverseJobs.remove(clip.id)
-                _reversingProgressByClipId.value = _reversingProgressByClipId.value - clip.id
-            }
-        }
-        reverseJobs[clip.id] = job
-    }
-
-    fun addTimelineMarkerAt(timeUs: Long) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val nextIndex = current.markers.size + 1
-        val (updated, _) = TimelineEngine.addTimelineMarker(
-            project = current,
-            timeUs = timeUs.coerceAtLeast(0L),
-            label = "M$nextIndex"
-        )
-        commandStack.pushBeforeEdit(current, "Add Marker")
-        syncUndoRedoFlags()
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        scheduleDebouncedProjectSave(updated, actionLabel = "Add Marker")
-    }
+    fun addTimelineMarkerAt(timeUs: Long) = addTimelineMarkerAtImpl(timeUs)
 
     fun updateTimelineMarker(
         markerId: String,
         label: String,
         colorHex: Long,
         type: com.kimo.core.model.TimelineMarkerType
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val updated = TimelineEngine.updateTimelineMarker(
-            project = current,
-            markerId = markerId,
-            label = label,
-            colorHex = colorHex,
-            type = type
-        )
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Edit Marker")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(updated, actionLabel = "Edit Marker")
-        }
-    }
+    ) = updateTimelineMarkerImpl(markerId, label, colorHex, type)
 
-    fun deleteTimelineMarker(markerId: String) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val updated = TimelineEngine.deleteTimelineMarker(current, markerId)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Delete Marker")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(updated, actionLabel = "Delete Marker")
-        }
-    }
+    fun deleteTimelineMarker(markerId: String) = deleteTimelineMarkerImpl(markerId)
 
     fun upsertClipVolumeEnvelopePoint(
         trackId: String,
@@ -8089,239 +5933,24 @@ class MainViewModel(
         timeOffsetUs: Long,
         gainLinear: Float,
         recordUndo: Boolean
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val updated = TimelineEngine.upsertVolumeEnvelopePoint(
-            project = current,
-            trackId = trackId,
-            clipId = clipId,
-            pointId = pointId,
-            timeOffsetUs = timeOffsetUs,
-            gainLinear = gainLinear
-        )
-        if (updated != current) {
-            if (recordUndo) {
-                pushContinuousHistorySnapshot(current, "Audio Envelope")
-            }
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            if (recordUndo) {
-                scheduleDebouncedProjectSave(updated, actionLabel = "Audio Envelope")
-            }
-        }
-    }
+    ) = upsertClipVolumeEnvelopePointImpl(trackId, clipId, pointId, timeOffsetUs, gainLinear, recordUndo)
 
-    fun deleteClipVolumeEnvelopePoint(trackId: String, clipId: String, pointId: String) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val updated = TimelineEngine.deleteVolumeEnvelopePoint(current, trackId, clipId, pointId)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Remove Envelope Point")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(updated, actionLabel = "Remove Envelope Point")
-        }
-    }
+    fun deleteClipVolumeEnvelopePoint(trackId: String, clipId: String, pointId: String) = deleteClipVolumeEnvelopePointImpl(trackId, clipId, pointId)
 
-    fun applyAutoDuckingEnvelopeToSelectedClip(duckDepthDb: Float) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
-        val track = current.tracks.firstOrNull { it.id == trackId } ?: return
-        val targetClip = track.clips.firstOrNull { it.id == clipId } ?: return
-        val speechIntervals = com.kimo.core.audio.AudioDuckingEnvelopeEngine.detectSpeechIntervalsUs(
-            project = current,
-            targetClipId = targetClip.id,
-            waveformsByKey = _waveformsByKey.value
-        )
-        if (speechIntervals.isEmpty()) {
-            showStudioNotification(
-                "No voiceover, speech, or subtitle cues found to duck under.",
-                StudioNotificationType.WARNING
-            )
-            return
-        }
-        val keyframes = com.kimo.core.audio.AudioDuckingEnvelopeEngine.generateDuckingVolumeKeyframes(
-            targetClip = targetClip,
-            speechIntervals = speechIntervals,
-            duckDepthDb = duckDepthDb
-        )
-        if (keyframes.isEmpty()) {
-            showStudioNotification(
-                "No speech overlaps this clip's timeline range.",
-                StudioNotificationType.INFO
-            )
-            return
-        }
-        val withDuckFlag = current.copy(
-            tracks = current.tracks.map { t ->
-                if (t.id != trackId) t
-                else t.copy(
-                    clips = t.clips.map { c ->
-                        if (c.id != clipId) c
-                        else c.copy(
-                            audioEnhancement = c.audioEnhancement.copy(
-                                autoDuckEnabled = true,
-                                autoDuckDepthDb = duckDepthDb.coerceIn(-24f, -4f)
-                            )
-                        )
-                    }
-                )
-            }
-        )
-        val updated = TimelineEngine.replaceVolumeEnvelope(
-            project = withDuckFlag,
-            trackId = trackId,
-            clipId = clipId,
-            volumeKeyframes = keyframes
-        )
-        commandStack.pushBeforeEdit(current, "Speech Auto-Duck")
-        syncUndoRedoFlags()
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        scheduleDebouncedProjectSave(updated, actionLabel = "Speech Auto-Duck")
-        showStudioNotification(
-            "Ducked under ${speechIntervals.size} speech segment(s) (${duckDepthDb.toInt()} dB).",
-            StudioNotificationType.SUCCESS
-        )
-    }
+    fun applyAutoDuckingEnvelopeToSelectedClip(duckDepthDb: Float) = applyAutoDuckingEnvelopeToSelectedClipImpl(duckDepthDb)
 
-    fun clearSelectedClipVolumeEnvelope() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val trackId = _selectedTrackId.value ?: return
-        val clipId = _selectedClipId.value ?: return
-        val updated = TimelineEngine.replaceVolumeEnvelope(
-            project = current,
-            trackId = trackId,
-            clipId = clipId,
-            volumeKeyframes = emptyList()
-        )
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Clear Volume Envelope")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(updated, actionLabel = "Clear Volume Envelope")
-            showStudioNotification("Volume envelope cleared.", StudioNotificationType.INFO)
-        }
-    }
+    fun clearSelectedClipVolumeEnvelope() = clearSelectedClipVolumeEnvelopeImpl()
 
-    fun updateProjectCanvasBackground(background: com.kimo.core.model.CanvasBackgroundSpec) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val updated = TimelineEngine.updateCanvasBackground(current, background)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Canvas Fill")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(updated, actionLabel = "Canvas Fill")
-        }
-    }
+    fun updateProjectCanvasBackground(background: com.kimo.core.model.CanvasBackgroundSpec) = updateProjectCanvasBackgroundImpl(background)
 
-    fun matchCanvasBackgroundToDominantFrameColor(playheadUs: Long) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val baseVideoTrack = current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.visible }
-        val activeClip = baseVideoTrack?.clips?.firstOrNull { clip ->
-            playheadUs in clip.timelineStartUs..(clip.timelineStartUs + TimelineEngine.clipDurationUs(clip))
-        } ?: baseVideoTrack?.clips?.firstOrNull()
-        val asset = activeClip?.let { clip -> current.assets.firstOrNull { it.id == clip.assetId } }
-        if (activeClip == null || asset == null) {
-            showStudioNotification("Add a video or photo clip first to match its color.", StudioNotificationType.WARNING)
-            return
-        }
-        viewModelScope.launch {
-            val dominantHex = withContext(Dispatchers.IO) {
-                val thumbs = _thumbnailsByAssetId.value[activeClip.assetId].orEmpty()
-                val bitmap: android.graphics.Bitmap? = when {
-                    asset.mediaType == MediaType.IMAGE && !asset.localPath.isNullOrBlank() -> {
-                        val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }
-                        runCatching { android.graphics.BitmapFactory.decodeFile(asset.localPath, opts) }.getOrNull()
-                    }
-                    thumbs.isNotEmpty() -> {
-                        val dur = TimelineEngine.clipDurationUs(activeClip).coerceAtLeast(1L)
-                        val prog = ((playheadUs - activeClip.timelineStartUs).toFloat() / dur.toFloat()).coerceIn(0f, 0.999f)
-                        val thumbPath = thumbs[(prog * thumbs.size).toInt().coerceIn(0, thumbs.lastIndex)]
-                        runCatching { android.graphics.BitmapFactory.decodeFile(thumbPath) }.getOrNull()
-                    }
-                    else -> {
-                        runCatching {
-                            val retriever = android.media.MediaMetadataRetriever()
-                            try {
-                                val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() }
-                                if (localFile != null) {
-                                    retriever.setDataSource(localFile.absolutePath)
-                                } else {
-                                    retriever.setDataSource(container.appContext, android.net.Uri.parse(asset.uri))
-                                }
-                                val frameUs = (activeClip.sourceStartUs +
-                                    ((playheadUs - activeClip.timelineStartUs).coerceAtLeast(0L) * activeClip.speed).toLong())
-                                    .coerceAtLeast(0L)
-                                retriever.getFrameAtTime(frameUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                            } finally {
-                                runCatching { retriever.release() }
-                            }
-                        }.getOrNull()
-                    }
-                }
-                try {
-                    if (bitmap != null) {
-                        com.kimo.core.color.HslSecondaryShaderEngine.extractDominantColorHex(bitmap)
-                    } else null
-                } finally {
-                    runCatching { bitmap?.recycle() }
-                }
-            }
-            if (dominantHex != null) {
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
-                val nextBg = latest.canvasBackground.copy(
-                    mode = com.kimo.core.model.CanvasBackgroundMode.SOLID,
-                    primaryColorHex = dominantHex
-                )
-                updateProjectCanvasBackground(nextBg)
-                showStudioNotification("Matched canvas fill to active frame.", StudioNotificationType.SUCCESS)
-            } else {
-                showStudioNotification("Could not sample frame color.", StudioNotificationType.WARNING)
-            }
-        }
-    }
+    fun matchCanvasBackgroundToDominantFrameColor(playheadUs: Long) = matchCanvasBackgroundToDominantFrameColorImpl(playheadUs)
 
-    fun copySelectedClipAttributes() {
-        val current = currentScopedProject() ?: return
-        val tid = _selectedTrackId.value
-        val cid = _selectedClipId.value
-        val selected = (if (tid != null && cid != null) {
-            current.tracks.firstOrNull { it.id == tid }?.clips?.firstOrNull { it.id == cid }
-        } else null)
-            ?: current.tracks.firstOrNull { it.type == TrackType.VIDEO }?.clips?.firstOrNull()
-        if (selected == null) {
-            showStudioNotification("Select a clip to copy its attributes.", StudioNotificationType.WARNING)
-            return
-        }
-        _clipAttributeClipboard.value = TimelineEngine.copyClipAttributes(selected)
-        showStudioNotification("Copied FX from \"${selected.label}\".", StudioNotificationType.SUCCESS)
-    }
+    fun copySelectedClipAttributes() = copySelectedClipAttributesImpl()
 
     fun pasteClipAttributes(
         categories: Set<com.kimo.core.model.ClipAttributeCategory>,
         applyToAllClips: Boolean
-    ) {
-        val rootBefore = currentRootProject() ?: return
-        val current = currentScopedProject() ?: return
-        val clipboard = _clipAttributeClipboard.value ?: return
-        if (categories.isEmpty()) return
-        val updated = TimelineEngine.pasteClipAttributes(
-            project = current,
-            clipboard = clipboard,
-            categories = categories,
-            targetTrackId = _selectedTrackId.value,
-            targetClipId = _selectedClipId.value,
-            applyToAllClips = applyToAllClips
-        )
-        if (updated != current) {
-            val label = if (applyToAllClips) "Paste FX (All Clips)" else "Paste FX"
-            commitScopedMutation(rootBefore, updated, undoLabel = label)
-            val catSummary = categories.joinToString(", ") { it.label }
-            showStudioNotification(
-                if (applyToAllClips) "Applied $catSummary to all clips." else "Pasted $catSummary.",
-                StudioNotificationType.SUCCESS
-            )
-        }
-    }
+    ) = pasteClipAttributesImpl(categories, applyToAllClips)
 
     // -------------------------------------------------------------------------
     // Phase 4: 2D Motion Tracking, 1-Tap Auto-Reframe & Tracked Privacy Blur
@@ -8331,902 +5960,88 @@ class MainViewModel(
         targetType: com.kimo.core.model.TrackingTargetType,
         playheadUs: Long,
         onDetected: (com.kimo.domain.analysis.NormalizedRect) -> Unit
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val videoTrack = current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.visible }
-            ?: current.tracks.firstOrNull { it.type.isVisualTrack && it.visible && it.clips.isNotEmpty() }
-            ?: return
-        val videoClip = videoTrack.clips.firstOrNull { v ->
-            val end = v.timelineStartUs + TimelineEngine.clipDurationUs(v)
-            playheadUs in v.timelineStartUs..end
-        } ?: videoTrack.clips.firstOrNull() ?: return
-        val asset = current.assets.firstOrNull { it.id == videoClip.assetId } ?: return
-        val localUs = (playheadUs - videoClip.timelineStartUs).coerceAtLeast(0L)
-        viewModelScope.launch {
-            val detected = com.kimo.core.motion.MotionTrackerEngine.autoDetectTrackingTargetAtTime(
-                context = container.appContext,
-                clip = videoClip,
-                asset = asset,
-                localUs = localUs,
-                targetType = targetType
-            ) ?: if (targetType == com.kimo.core.model.TrackingTargetType.FACE) {
-                com.kimo.domain.analysis.NormalizedRect(0.34f, 0.24f, 0.66f, 0.60f)
-            } else {
-                com.kimo.domain.analysis.NormalizedRect(0.32f, 0.28f, 0.68f, 0.72f)
-            }
-            onDetected(detected)
-        }
-    }
+    ) = autoDetectTrackingTargetBoxImpl(targetType, playheadUs, onDetected)
 
     fun trackTargetFromTrackingTool(
         draft: com.kimo.features.studio.TrackingReticleDraft,
         playheadUs: Long
-    ) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val tid = _selectedTrackId.value
-        val cid = _selectedClipId.value
-        val selectedTrack = tid?.let { id -> current.tracks.firstOrNull { it.id == id } }
-        val selectedClip = cid?.let { id -> selectedTrack?.clips?.firstOrNull { it.id == id } }
+    ) = trackTargetFromTrackingToolImpl(draft, playheadUs)
 
-        if (selectedTrack != null && selectedClip != null &&
-            selectedTrack.type != TrackType.VIDEO && selectedTrack.type.isVisualTrack
-        ) {
-            val effectiveMode = if (draft.targetType == com.kimo.core.model.TrackingTargetType.FACE) {
-                com.kimo.core.model.TrackingMode.FACE_LOCK
-            } else {
-                com.kimo.core.model.TrackingMode.PATCH_2D
-            }
-            trackOverlayToVideoTarget(draft.copy(mode = effectiveMode))
-            return
-        }
+    fun trackOverlayToVideoTarget(draft: com.kimo.features.studio.TrackingReticleDraft) = trackOverlayToVideoTargetImpl(draft)
 
-        val targetPair = if (selectedTrack != null && selectedClip != null && selectedTrack.type == TrackType.VIDEO) {
-            selectedTrack.id to selectedClip.id
-        } else {
-            val videoTrack = current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.visible && it.clips.isNotEmpty() }
-                ?: current.tracks.firstOrNull { it.type.isVisualTrack && it.visible && it.clips.isNotEmpty() }
-                ?: run {
-                    showStudioNotification("Add a video clip on the timeline to track a face or subject.", StudioNotificationType.WARNING)
-                    return
-                }
-            val clipAtPlayhead = videoTrack.clips.firstOrNull { v ->
-                val end = v.timelineStartUs + TimelineEngine.clipDurationUs(v)
-                playheadUs in v.timelineStartUs..end
-            } ?: videoTrack.clips.firstOrNull() ?: return
-            videoTrack.id to clipAtPlayhead.id
-        }
+    fun updateMotionTrackSmoothness(smoothness: Float) = updateMotionTrackSmoothnessImpl(smoothness)
 
-        val (targetTrackId, targetClipId) = targetPair
-        val targetTrack = current.tracks.firstOrNull { it.id == targetTrackId } ?: return
-        if (targetTrack.locked) {
-            showStudioNotification("${targetTrack.name} is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val targetClip = targetTrack.clips.firstOrNull { it.id == targetClipId } ?: return
-        val targetAsset = current.assets.firstOrNull { it.id == targetClip.assetId } ?: return
+    fun clearClipMotionTrack() = clearClipMotionTrackImpl()
 
-        val effectiveMode = if (draft.targetType == com.kimo.core.model.TrackingTargetType.FACE) {
-            com.kimo.core.model.TrackingMode.FACE_LOCK
-        } else {
-            com.kimo.core.model.TrackingMode.PATCH_2D
-        }
-        val binding = com.kimo.core.model.MotionTrackBinding(
-            sourceVideoClipId = targetClip.id,
-            mode = effectiveMode,
-            targetBoxLeft = draft.left.coerceIn(0f, 0.94f),
-            targetBoxTop = draft.top.coerceIn(0f, 0.94f),
-            targetBoxRight = draft.right.coerceIn(0.06f, 1f),
-            targetBoxBottom = draft.bottom.coerceIn(0.06f, 1f),
-            smoothness = draft.smoothness.coerceIn(0f, 1f),
-            pinPosition = draft.pinPosition,
-            pinScale = draft.pinScale,
-            targetType = draft.targetType,
-            selectionMode = draft.selectionMode
-        )
+    fun runAutoReframeOnSelectedClip(pacing: com.kimo.core.model.AutoReframePacing) = runAutoReframeOnSelectedClipImpl(pacing)
 
-        _trackingProgressByClipId.value = _trackingProgressByClipId.value + (targetClip.id to 0.05f)
-        viewModelScope.launch {
-            try {
-                val trackedKfs = com.kimo.core.motion.MotionTrackerEngine.trackVideoSubjectFollowKeyframes(
-                    context = container.appContext,
-                    videoClip = targetClip,
-                    videoAsset = targetAsset,
-                    binding = binding,
-                    onProgress = { pct ->
-                        _trackingProgressByClipId.value =
-                            _trackingProgressByClipId.value + (targetClip.id to pct.coerceIn(0.05f, 0.99f))
-                    }
-                )
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
-                if (trackedKfs.isEmpty()) {
-                    showStudioNotification("Could not lock ${draft.targetType.label.lowercase()} across frames.", StudioNotificationType.WARNING)
-                    return@launch
-                }
-                val updated = TimelineEngine.applyMotionTrackedKeyframes(
-                    project = latest,
-                    trackId = targetTrackId,
-                    clipId = targetClipId,
-                    binding = binding,
-                    trackedKeyframes = trackedKfs
-                )
-                val label = "${draft.targetType.label} Track (${draft.selectionMode.label})"
-                commandStack.pushBeforeEdit(latest, label)
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                scheduleDebouncedProjectSave(updated, actionLabel = label)
-                val banner = if (draft.targetType == com.kimo.core.model.TrackingTargetType.FACE) {
-                    "Face Track locked onto subject."
-                } else {
-                    "Subject Track locked."
-                }
-                showStudioNotification(banner, StudioNotificationType.SUCCESS)
-            } finally {
-                _trackingProgressByClipId.value = _trackingProgressByClipId.value - targetClip.id
-            }
-        }
-    }
+    fun addPrivacyBlurBox(): String? = addPrivacyBlurBoxImpl()
 
-    fun trackOverlayToVideoTarget(draft: com.kimo.features.studio.TrackingReticleDraft) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val tid = _selectedTrackId.value ?: return
-        val cid = _selectedClipId.value ?: return
-        val overlayTrack = current.tracks.firstOrNull { it.id == tid } ?: return
-        val overlayClip = overlayTrack.clips.firstOrNull { it.id == cid } ?: return
-        if (overlayTrack.locked) {
-            showStudioNotification("${overlayTrack.name} is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val videoTrack = current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.visible }
-        val videoClip = videoTrack?.clips?.firstOrNull { v ->
-            val vEnd = v.timelineStartUs + TimelineEngine.clipDurationUs(v)
-            overlayClip.timelineStartUs < vEnd &&
-                (overlayClip.timelineStartUs + TimelineEngine.clipDurationUs(overlayClip)) > v.timelineStartUs
-        } ?: videoTrack?.clips?.firstOrNull()
-        val videoAsset = videoClip?.let { v -> current.assets.firstOrNull { it.id == v.assetId } }
-        if (videoClip == null || videoAsset == null) {
-            showStudioNotification("Add a video clip on the main track first to track a target.", StudioNotificationType.WARNING)
-            return
-        }
+    fun updatePrivacyBlurRegion(region: com.kimo.core.model.PrivacyBlurRegion, recordUndo: Boolean) = updatePrivacyBlurRegionImpl(region, recordUndo)
 
-        val binding = com.kimo.core.model.MotionTrackBinding(
-            sourceVideoClipId = videoClip.id,
-            mode = draft.mode,
-            targetBoxLeft = draft.left.coerceIn(0f, 0.94f),
-            targetBoxTop = draft.top.coerceIn(0f, 0.94f),
-            targetBoxRight = draft.right.coerceIn(0.06f, 1f),
-            targetBoxBottom = draft.bottom.coerceIn(0.06f, 1f),
-            smoothness = draft.smoothness.coerceIn(0f, 1f),
-            pinPosition = draft.pinPosition,
-            pinScale = draft.pinScale,
-            targetType = draft.targetType,
-            selectionMode = draft.selectionMode
-        )
-        _trackingProgressByClipId.value = _trackingProgressByClipId.value + (overlayClip.id to 0.05f)
-        viewModelScope.launch {
-            try {
-                val trackedKfs = com.kimo.core.motion.MotionTrackerEngine.trackOverlayTargetOnVideoClip(
-                    context = container.appContext,
-                    videoClip = videoClip,
-                    videoAsset = videoAsset,
-                    overlayClip = overlayClip,
-                    binding = binding,
-                    onProgress = { pct ->
-                        _trackingProgressByClipId.value =
-                            _trackingProgressByClipId.value + (overlayClip.id to pct.coerceIn(0.05f, 0.99f))
-                    }
-                )
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
-                if (trackedKfs.isEmpty()) {
-                    showStudioNotification("Could not lock target across frames.", StudioNotificationType.WARNING)
-                    return@launch
-                }
-                val updated = TimelineEngine.applyMotionTrackedKeyframes(
-                    project = latest,
-                    trackId = tid,
-                    clipId = cid,
-                    binding = binding,
-                    trackedKeyframes = trackedKfs
-                )
-                commandStack.pushBeforeEdit(latest, "2D Motion Track")
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                scheduleDebouncedProjectSave(updated, actionLabel = "2D Motion Track")
-                showStudioNotification("Locked \"${overlayClip.label}\" to tracked subject.", StudioNotificationType.SUCCESS)
-            } finally {
-                _trackingProgressByClipId.value = _trackingProgressByClipId.value - overlayClip.id
-            }
-        }
-    }
+    fun removePrivacyBlurRegion(regionId: String) = removePrivacyBlurRegionImpl(regionId)
 
-    fun updateMotionTrackSmoothness(smoothness: Float) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val tid = _selectedTrackId.value
-        val cid = _selectedClipId.value
-        val track = if (tid != null && cid != null) {
-            current.tracks.firstOrNull { it.id == tid }
-        } else {
-            current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.clips.any { c -> c.motionTrackBinding != null } }
-        } ?: return
-        val clip = (if (cid != null) track.clips.firstOrNull { it.id == cid } else null)
-            ?: track.clips.firstOrNull { it.motionTrackBinding != null }
-            ?: return
-        val binding = clip.motionTrackBinding ?: return
-        val draft = com.kimo.features.studio.TrackingReticleDraft(
-            left = binding.targetBoxLeft,
-            top = binding.targetBoxTop,
-            right = binding.targetBoxRight,
-            bottom = binding.targetBoxBottom,
-            mode = binding.mode,
-            pinPosition = binding.pinPosition,
-            pinScale = binding.pinScale,
-            smoothness = smoothness.coerceIn(0f, 1f),
-            targetType = binding.targetType,
-            selectionMode = binding.selectionMode
-        )
-        if (track.type == TrackType.VIDEO) {
-            trackTargetFromTrackingTool(draft, playheadUs = studioPlayheadUs)
-        } else {
-            trackOverlayToVideoTarget(draft)
-        }
-    }
+    fun autoDetectAndBlurFaces() = autoDetectAndBlurFacesImpl()
 
-    fun clearClipMotionTrack() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val tid = _selectedTrackId.value
-        val cid = _selectedClipId.value
-        val targetPair = if (tid != null && cid != null) {
-            tid to cid
-        } else {
-            val videoTrack = current.tracks.firstOrNull { it.type == TrackType.VIDEO && it.clips.any { c -> c.motionTrackBinding != null } }
-                ?: current.tracks.firstOrNull { it.type.isVisualTrack && it.clips.any { c -> c.motionTrackBinding != null } }
-                ?: return
-            val clip = videoTrack.clips.firstOrNull { it.motionTrackBinding != null } ?: return
-            videoTrack.id to clip.id
-        }
-        val updated = TimelineEngine.clearMotionTrackBinding(
-            current,
-            targetPair.first,
-            targetPair.second,
-            clearTrackedKeyframes = true
-        )
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Clear Motion Track")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(updated, actionLabel = "Clear Motion Track")
-            showStudioNotification("Motion track cleared.", StudioNotificationType.INFO)
-        }
-    }
-
-    fun runAutoReframeOnSelectedClip(pacing: com.kimo.core.model.AutoReframePacing) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val targetPair = resolveSelectedOrFirstVisualClip(current, null) ?: run {
-            showStudioNotification("Select a video or photo clip to auto-reframe.", StudioNotificationType.WARNING)
-            return
-        }
-        val (trackId, clipId) = targetPair
-        val track = current.tracks.firstOrNull { it.id == trackId } ?: return
-        if (track.locked) {
-            showStudioNotification("${track.name} is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val clip = track.clips.firstOrNull { it.id == clipId } ?: return
-        val asset = current.assets.firstOrNull { it.id == clip.assetId } ?: return
-
-        _autoReframeProgress.value = 0.04f
-        viewModelScope.launch {
-            try {
-                val res = com.kimo.core.motion.MotionTrackerEngine.runAutoReframeOnClip(
-                    context = container.appContext,
-                    clip = clip,
-                    asset = asset,
-                    targetAspect = current.aspectRatio,
-                    targetWidth = current.width,
-                    targetHeight = current.height,
-                    pacing = pacing,
-                    autoReframeEngine = container.autoReframeEngine,
-                    onProgress = { pct ->
-                        _autoReframeProgress.value = pct.coerceIn(0.04f, 0.99f)
-                    }
-                )
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
-                val updated = TimelineEngine.applyAutoReframeKeyframes(
-                    project = latest,
-                    trackId = trackId,
-                    clipId = clipId,
-                    baseTransform = res.baseTransform,
-                    reframeKeyframes = res.keyframes
-                )
-                commandStack.pushBeforeEdit(latest, "Auto-Reframe (${pacing.label})")
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                scheduleDebouncedProjectSave(updated, actionLabel = "Auto-Reframe")
-                showStudioNotification(
-                    if (res.detectedFacesCount > 0) "Auto-reframed onto speaker/face (${pacing.label})."
-                    else "Auto-reframed clip for ${current.aspectRatio.label}.",
-                    StudioNotificationType.SUCCESS
-                )
-            } finally {
-                _autoReframeProgress.value = null
-            }
-        }
-    }
-
-    fun addPrivacyBlurBox(): String? {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return null
-        val targetPair = resolveSelectedOrFirstVisualClip(current, null) ?: run {
-            showStudioNotification("Select a video or photo clip first.", StudioNotificationType.WARNING)
-            return null
-        }
-        val (trackId, clipId) = targetPair
-        val clip = current.tracks.firstOrNull { it.id == trackId }?.clips?.firstOrNull { it.id == clipId } ?: return null
-        val nextNum = clip.privacyBlurRegions.size + 1
-        val offset = ((nextNum - 1) % 3) * 0.06f
-        val newRegion = com.kimo.core.model.PrivacyBlurRegion(
-            id = "blur_${java.util.UUID.randomUUID().toString().take(8)}",
-            label = "Blur $nextNum",
-            centerX = (0.5f + offset).coerceIn(0.15f, 0.85f),
-            centerY = (0.45f + offset).coerceIn(0.15f, 0.85f)
-        )
-        val updated = TimelineEngine.upsertPrivacyBlurRegion(current, trackId, clipId, newRegion)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Add Privacy Blur")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(updated, actionLabel = "Add Privacy Blur")
-        }
-        return newRegion.id
-    }
-
-    fun updatePrivacyBlurRegion(region: com.kimo.core.model.PrivacyBlurRegion, recordUndo: Boolean) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val targetPair = resolveSelectedOrFirstVisualClip(current, null) ?: return
-        val (trackId, clipId) = targetPair
-        val updated = TimelineEngine.upsertPrivacyBlurRegion(current, trackId, clipId, region)
-        if (updated != current) {
-            if (recordUndo) {
-                commandStack.pushBeforeEdit(current, "Edit Privacy Blur")
-                syncUndoRedoFlags()
-                scheduleDebouncedProjectSave(updated, actionLabel = "Edit Privacy Blur")
-            }
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-        }
-    }
-
-    fun removePrivacyBlurRegion(regionId: String) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val targetPair = resolveSelectedOrFirstVisualClip(current, null) ?: return
-        val (trackId, clipId) = targetPair
-        val updated = TimelineEngine.removePrivacyBlurRegion(current, trackId, clipId, regionId)
-        if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Remove Privacy Blur")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            scheduleDebouncedProjectSave(updated, actionLabel = "Remove Privacy Blur")
-        }
-    }
-
-    fun autoDetectAndBlurFaces() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val targetPair = resolveSelectedOrFirstVisualClip(current, null) ?: run {
-            showStudioNotification("Select a video or photo clip first.", StudioNotificationType.WARNING)
-            return
-        }
-        val (trackId, clipId) = targetPair
-        val clip = current.tracks.firstOrNull { it.id == trackId }?.clips?.firstOrNull { it.id == clipId } ?: return
-        val asset = current.assets.firstOrNull { it.id == clip.assetId } ?: return
-
-        _trackingProgressByClipId.value = _trackingProgressByClipId.value + (clip.id to 0.05f)
-        viewModelScope.launch {
-            try {
-                val detected = com.kimo.core.motion.MotionTrackerEngine.autoDetectAndTrackFacesForBlur(
-                    context = container.appContext,
-                    clip = clip,
-                    asset = asset,
-                    onProgress = { pct ->
-                        _trackingProgressByClipId.value =
-                            _trackingProgressByClipId.value + (clip.id to pct.coerceIn(0.05f, 0.99f))
-                    }
-                )
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
-                if (detected.isEmpty()) {
-                    showStudioNotification("No faces detected — tap + Blur Box to place one manually.", StudioNotificationType.INFO)
-                    return@launch
-                }
-                val updated = TimelineEngine.replacePrivacyBlurRegions(latest, trackId, clipId, detected)
-                commandStack.pushBeforeEdit(latest, "Auto-Blur Faces")
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                scheduleDebouncedProjectSave(updated, actionLabel = "Auto-Blur Faces")
-                showStudioNotification("Auto-tracked ${detected.size} face blur box(es).", StudioNotificationType.SUCCESS)
-            } finally {
-                _trackingProgressByClipId.value = _trackingProgressByClipId.value - clip.id
-            }
-        }
-    }
-
-    fun trackPrivacyBlurRegion(region: com.kimo.core.model.PrivacyBlurRegion) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val targetPair = resolveSelectedOrFirstVisualClip(current, null) ?: return
-        val (trackId, clipId) = targetPair
-        val clip = current.tracks.firstOrNull { it.id == trackId }?.clips?.firstOrNull { it.id == clipId } ?: return
-        val asset = current.assets.firstOrNull { it.id == clip.assetId } ?: return
-
-        _trackingProgressByClipId.value = _trackingProgressByClipId.value + (clip.id to 0.05f)
-        viewModelScope.launch {
-            try {
-                val kfs = com.kimo.core.motion.MotionTrackerEngine.trackPrivacyBlurRegionOnClip(
-                    context = container.appContext,
-                    clip = clip,
-                    asset = asset,
-                    region = region,
-                    onProgress = { pct ->
-                        _trackingProgressByClipId.value =
-                            _trackingProgressByClipId.value + (clip.id to pct.coerceIn(0.05f, 0.99f))
-                    }
-                )
-                val latest = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return@launch
-                if (kfs.isEmpty()) {
-                    showStudioNotification("Could not track region across frames.", StudioNotificationType.WARNING)
-                    return@launch
-                }
-                val trackedRegion = region.copy(keyframes = kfs)
-                val updated = TimelineEngine.upsertPrivacyBlurRegion(latest, trackId, clipId, trackedRegion)
-                commandStack.pushBeforeEdit(latest, "Track Privacy Blur")
-                syncUndoRedoFlags()
-                _activeProjectState.value = ProjectLoadState.Ready(updated)
-                scheduleDebouncedProjectSave(updated, actionLabel = "Track Privacy Blur")
-                showStudioNotification("Tracked ${region.label} across frames.", StudioNotificationType.SUCCESS)
-            } finally {
-                _trackingProgressByClipId.value = _trackingProgressByClipId.value - clip.id
-            }
-        }
-    }
+    fun trackPrivacyBlurRegion(region: com.kimo.core.model.PrivacyBlurRegion) = trackPrivacyBlurRegionImpl(region)
 
     // =========================================================================
     // Phase 5: Compound / Nested Clips & Slip / Slide Precision Trimming
     // =========================================================================
 
-    fun setTimelineTrimMode(mode: com.kimo.core.model.TimelineTrimMode) {
-        if (_timelineTrimMode.value == mode) return
-        clearSlipPreview()
-        clearSlidePreview()
-        _timelineTrimMode.value = mode
-        val hint = when (mode) {
-            com.kimo.core.model.TimelineTrimMode.NORMAL -> "Normal trim & move mode"
-            com.kimo.core.model.TimelineTrimMode.SLIP -> "Slip mode — drag clip to shift in/out source frame"
-            com.kimo.core.model.TimelineTrimMode.SLIDE -> "Slide mode — drag clip between neighbors"
-        }
-        showStudioNotification(hint, StudioNotificationType.INFO)
-    }
+    fun setTimelineTrimMode(mode: com.kimo.core.model.TimelineTrimMode) = setTimelineTrimModeImpl(mode)
 
-    fun setCompoundMultiSelectMode(enabled: Boolean) {
-        _isCompoundMultiSelectMode.value = enabled
-        if (!enabled) {
-            _multiSelectedClipIds.value = emptySet()
-        } else {
-            val currentSel = _selectedClipId.value
-            if (currentSel != null) {
-                _multiSelectedClipIds.value = setOf(currentSel)
-            }
-        }
-    }
+    fun setCompoundMultiSelectMode(enabled: Boolean) = setCompoundMultiSelectModeImpl(enabled)
 
-    fun toggleMultiSelectClipId(clipId: String) {
-        val current = _multiSelectedClipIds.value
-        _multiSelectedClipIds.value = if (clipId in current) current - clipId else current + clipId
-    }
+    fun toggleMultiSelectClipId(clipId: String) = toggleMultiSelectClipIdImpl(clipId)
 
-    fun createCompoundFromMultiSelection(name: String? = null) {
-        val rootBefore = currentRootProject() ?: return
-        val current = currentScopedProject() ?: return
-        val selected = _multiSelectedClipIds.value.ifEmpty {
-            listOfNotNull(_selectedClipId.value).toSet()
-        }
-        if (selected.isEmpty()) {
-            showStudioNotification("Select at least 1 clip to create a Compound Clip.", StudioNotificationType.WARNING)
-            return
-        }
-        val result = TimelineEngine.createCompoundClip(
-            project = current,
-            selectedClipIds = selected,
-            name = name
-        )
-        if (result == null) {
-            showStudioNotification("Could not group selected clips into a Compound Clip.", StudioNotificationType.WARNING)
-            return
-        }
-        commitScopedMutation(
-            rootBefore = rootBefore,
-            updatedScoped = result.project,
-            undoLabel = "Create Compound Clip",
-            immediateSave = true
-        )
-        _isCompoundMultiSelectMode.value = false
-        _multiSelectedClipIds.value = emptySet()
-        _selectedTrackId.value = result.compoundTrackId
-        _selectedClipId.value = result.compoundClipId
-        val createdName = result.project.compoundClips
-            .firstOrNull { it.id == result.compoundSpecId }?.name ?: "Compound Clip"
-        showStudioNotification("Created \"$createdName\". Double-tap to edit inside.", StudioNotificationType.SUCCESS)
-    }
+    fun createCompoundFromMultiSelection(name: String? = null) = createCompoundFromMultiSelectionImpl(name)
 
-    fun enterCompoundClip(trackId: String, clipId: String) {
-        val root = currentRootProject() ?: return
-        val scoped = currentScopedProject() ?: return
-        val clip = scoped.tracks.firstOrNull { it.id == trackId }
-            ?.clips?.firstOrNull { it.id == clipId }
-            ?: return
-        val specId = clip.compoundSpecId ?: return
-        val spec = root.compoundClips.firstOrNull { it.id == specId } ?: return
-        clearSlipPreview()
-        clearSlidePreview()
-        _isCompoundMultiSelectMode.value = false
-        _multiSelectedClipIds.value = emptySet()
-        _selectedTrackId.value = null
-        _selectedClipId.value = null
-        _compoundEditPath.value = _compoundEditPath.value + specId
-        showStudioNotification("Editing inside \"${spec.name}\".", StudioNotificationType.INFO)
-    }
+    fun enterCompoundClip(trackId: String, clipId: String) = enterCompoundClipImpl(trackId, clipId)
 
-    fun popCompoundEditPath() {
-        val path = _compoundEditPath.value
-        if (path.isEmpty()) return
-        clearSlipPreview()
-        clearSlidePreview()
-        _isCompoundMultiSelectMode.value = false
-        _multiSelectedClipIds.value = emptySet()
-        _selectedTrackId.value = null
-        _selectedClipId.value = null
-        _compoundEditPath.value = path.dropLast(1)
-    }
+    fun popCompoundEditPath() = popCompoundEditPathImpl()
 
-    fun jumpToCompoundLevel(levelIndex: Int) {
-        val path = _compoundEditPath.value
-        if (path.isEmpty()) return
-        clearSlipPreview()
-        clearSlidePreview()
-        _isCompoundMultiSelectMode.value = false
-        _multiSelectedClipIds.value = emptySet()
-        _selectedTrackId.value = null
-        _selectedClipId.value = null
-        _compoundEditPath.value = if (levelIndex < 0) emptyList() else path.take(levelIndex + 1)
-    }
+    fun jumpToCompoundLevel(levelIndex: Int) = jumpToCompoundLevelImpl(levelIndex)
 
-    fun ungroupCompoundClip(trackId: String, clipId: String) {
-        val rootBefore = currentRootProject() ?: return
-        val current = currentScopedProject() ?: return
-        val track = current.tracks.firstOrNull { it.id == trackId } ?: return
-        if (track.locked) {
-            showStudioNotification("${track.name} is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val updated = TimelineEngine.ungroupCompoundClip(current, trackId, clipId)
-        if (updated == current) {
-            showStudioNotification("Select a Compound Clip to ungroup.", StudioNotificationType.INFO)
-            return
-        }
-        commitScopedMutation(
-            rootBefore = rootBefore,
-            updatedScoped = updated,
-            undoLabel = "Ungroup Compound Clip",
-            immediateSave = true
-        )
-        _selectedTrackId.value = null
-        _selectedClipId.value = null
-        showStudioNotification("Compound Clip ungrouped back to tracks.", StudioNotificationType.SUCCESS)
-    }
+    fun ungroupCompoundClip(trackId: String, clipId: String) = ungroupCompoundClipImpl(trackId, clipId)
 
-    fun ungroupActiveCompoundScope() {
-        val activeSpecId = _compoundEditPath.value.lastOrNull() ?: return
-        popCompoundEditPath()
-        val parentScoped = currentScopedProject() ?: return
-        var outerTrackId: String? = null
-        var outerClipId: String? = null
-        for (track in parentScoped.tracks) {
-            val match = track.clips.firstOrNull { it.compoundSpecId == activeSpecId }
-            if (match != null) {
-                outerTrackId = track.id
-                outerClipId = match.id
-                break
-            }
-        }
-        if (outerTrackId != null && outerClipId != null) {
-            ungroupCompoundClip(outerTrackId, outerClipId)
-        }
-    }
+    fun ungroupActiveCompoundScope() = ungroupActiveCompoundScopeImpl()
 
-    fun previewSlipClipWindow(trackId: String, clipId: String, deltaUs: Long) {
-        val scoped = currentScopedProject() ?: return
-        val preview = TimelineEngine.computeSlipWindowPreview(
-            project = scoped,
-            trackId = trackId,
-            clipId = clipId,
-            rawDeltaUs = deltaUs
-        )
-        _slipPreviewState.value = preview
-    }
+    fun previewSlipClipWindow(trackId: String, clipId: String, deltaUs: Long) = previewSlipClipWindowImpl(trackId, clipId, deltaUs)
 
-    fun commitSlipClipWindow(trackId: String, clipId: String, deltaUs: Long) {
-        val preview = _slipPreviewState.value
-        _slipPreviewState.value = null
-        val rootBefore = currentRootProject() ?: return
-        val scoped = currentScopedProject() ?: return
-        val track = scoped.tracks.firstOrNull { it.id == trackId } ?: return
-        if (track.locked) {
-            showStudioNotification("${track.name} is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val finalDeltaUs = preview?.deltaUs ?: deltaUs
-        val updated = TimelineEngine.slipClipSourceWindow(
-            project = scoped,
-            trackId = trackId,
-            clipId = clipId,
-            deltaUs = finalDeltaUs
-        )
-        if (updated != scoped) {
-            commitScopedMutation(
-                rootBefore = rootBefore,
-                updatedScoped = updated,
-                undoLabel = "Slip Clip",
-                immediateSave = true
-            )
-        }
-    }
+    fun commitSlipClipWindow(trackId: String, clipId: String, deltaUs: Long) = commitSlipClipWindowImpl(trackId, clipId, deltaUs)
 
-    fun clearSlipPreview() {
-        _slipPreviewState.value = null
-    }
+    fun clearSlipPreview() = clearSlipPreviewImpl()
 
-    fun previewSlideClipBetweenNeighbors(trackId: String, clipId: String, deltaUs: Long) {
-        val baselineRoot = slideDragBaselineRoot ?: currentRootProject()?.also { slideDragBaselineRoot = it } ?: return
-        val baselineScoped = slideDragBaselineScoped ?: currentScopedProject()?.also { slideDragBaselineScoped = it } ?: return
-        val track = baselineScoped.tracks.firstOrNull { it.id == trackId } ?: return
-        if (track.locked) return
-        val (updatedScoped, preview) = TimelineEngine.slideClipBetweenNeighbors(
-            project = baselineScoped,
-            trackId = trackId,
-            clipId = clipId,
-            rawDeltaUs = deltaUs
-        )
-        _slidePreviewState.value = preview
-        commitScopedMutation(
-            rootBefore = baselineRoot,
-            updatedScoped = updatedScoped,
-            undoLabel = null,
-            persistSave = false
-        )
-    }
+    fun previewSlideClipBetweenNeighbors(trackId: String, clipId: String, deltaUs: Long) = previewSlideClipBetweenNeighborsImpl(trackId, clipId, deltaUs)
 
-    fun commitSlideClipBetweenNeighbors(trackId: String, clipId: String, deltaUs: Long) {
-        val baselineRoot = slideDragBaselineRoot ?: currentRootProject() ?: return
-        val baselineScoped = slideDragBaselineScoped ?: currentScopedProject() ?: return
-        slideDragBaselineRoot = null
-        slideDragBaselineScoped = null
-        _slidePreviewState.value = null
-        val track = baselineScoped.tracks.firstOrNull { it.id == trackId } ?: return
-        if (track.locked) {
-            _activeProjectState.value = ProjectLoadState.Ready(baselineRoot)
-            showStudioNotification("${track.name} is locked.", StudioNotificationType.WARNING)
-            return
-        }
-        val (updatedScoped, _) = TimelineEngine.slideClipBetweenNeighbors(
-            project = baselineScoped,
-            trackId = trackId,
-            clipId = clipId,
-            rawDeltaUs = deltaUs
-        )
-        if (updatedScoped != baselineScoped) {
-            commitScopedMutation(
-                rootBefore = baselineRoot,
-                updatedScoped = updatedScoped,
-                undoLabel = "Slide Clip",
-                immediateSave = true
-            )
-        } else {
-            _activeProjectState.value = ProjectLoadState.Ready(baselineRoot)
-        }
-    }
+    fun commitSlideClipBetweenNeighbors(trackId: String, clipId: String, deltaUs: Long) = commitSlideClipBetweenNeighborsImpl(trackId, clipId, deltaUs)
 
-    fun clearSlidePreview() {
-        val baselineRoot = slideDragBaselineRoot
-        slideDragBaselineRoot = null
-        slideDragBaselineScoped = null
-        _slidePreviewState.value = null
-        if (baselineRoot != null) {
-            _activeProjectState.value = ProjectLoadState.Ready(baselineRoot)
-        }
-    }
+    fun clearSlidePreview() = clearSlidePreviewImpl()
 
-    fun resetSelectedClipMotion() {
-        val rootBefore = currentRootProject() ?: return
-        val current = currentScopedProject() ?: return
-        val (trackId, clipId) = resolveTargetVisualClip(current) ?: return
-        val updated = current.copy(
-            tracks = current.tracks.map { track ->
-                if (track.id != trackId) track
-                else track.copy(
-                    clips = track.clips.map { clip ->
-                        if (clip.id != clipId) clip
-                        else clip.copy(
-                            keyframes = emptyList(),
-                            motionRecipeId = null,
-                            kenBurnsPreset = KenBurnsPreset.NONE,
-                            inTransition = ClipTransitionSpec(),
-                            outTransition = ClipTransitionSpec()
-                        )
-                    }
-                )
-            }
-        )
-        if (updated != current) {
-            commitScopedMutation(
-                rootBefore = rootBefore,
-                updatedScoped = updated,
-                undoLabel = "Reset Motion",
-                immediateSave = true
-            )
-            showStudioNotification("Animation & keyframes cleared on layer.", StudioNotificationType.INFO)
-        }
-    }
+    fun resetSelectedClipMotion() = resetSelectedClipMotionImpl()
 
-    fun updateProjectScreenDemo(spec: ScreenDemoSpec, commitUndo: Boolean = true) {
-        val rootBefore = currentRootProject() ?: return
-        val current = currentScopedProject() ?: return
-        val updated = current.copy(screenDemo = spec)
-        if (updated != current) {
-            commitScopedMutation(
-                rootBefore = rootBefore,
-                updatedScoped = updated,
-                undoLabel = "Screen Demo",
-                continuousUndo = !commitUndo,
-                immediateSave = commitUndo
-            )
-        }
-    }
+    fun updateProjectScreenDemo(spec: ScreenDemoSpec, commitUndo: Boolean = true) = updateProjectScreenDemoImpl(spec, commitUndo)
 
-    fun autoGenerateScreenDemoZooms() {
-        val rootBefore = currentRootProject() ?: return
-        val current = currentScopedProject() ?: return
-        val (regions, taps) = ScreenDemoEngine.generateAutoZoomRegions(
-            durationUs = current.durationUs.coerceAtLeast(3_000_000L),
-            existingTaps = current.screenDemo.tapEvents
-        )
-        val nextSpec = current.screenDemo.copy(
-            enabled = true,
-            wallpaperPreset = if (current.screenDemo.wallpaperPreset == ScreenDemoWallpaperPreset.NONE) {
-                ScreenDemoWallpaperPreset.AURORA_MIST
-            } else {
-                current.screenDemo.wallpaperPreset
-            },
-            zoomRegions = regions,
-            tapEvents = taps
-        )
-        commitScopedMutation(
-            rootBefore = rootBefore,
-            updatedScoped = current.copy(screenDemo = nextSpec),
-            undoLabel = "Auto-Zooms",
-            immediateSave = true
-        )
-        showStudioNotification("Generated ${regions.size} smooth auto-zoom region(s).", StudioNotificationType.SUCCESS)
-    }
+    fun autoGenerateScreenDemoZooms() = autoGenerateScreenDemoZoomsImpl()
 
     fun addScreenDemoZoomAtPlayhead(
         playheadUs: Long,
         focusX: Float = 0.5f,
         focusY: Float = 0.5f
-    ) {
-        val rootBefore = currentRootProject() ?: return
-        val current = currentScopedProject() ?: return
-        val durUs = current.durationUs.coerceAtLeast(2_500_000L)
-        val startUs = (playheadUs - 350_000L).coerceIn(0L, (durUs - 1_200_000L).coerceAtLeast(0L))
-        val endUs = (startUs + 2_200_000L).coerceAtMost(durUs)
-        val newRegion = ScreenDemoZoomRegion(
-            id = "zoom_${UUID.randomUUID().toString().take(8)}",
-            startUs = startUs,
-            endUs = endUs,
-            scale = 1.85f,
-            focusX = focusX.coerceIn(0.08f, 0.92f),
-            focusY = focusY.coerceIn(0.08f, 0.92f),
-            label = "Zoom ${current.screenDemo.zoomRegions.size + 1}"
-        )
-        val nextRegions = (current.screenDemo.zoomRegions + newRegion).sortedBy { it.startUs }
-        val nextSpec = current.screenDemo.copy(
-            enabled = true,
-            wallpaperPreset = if (current.screenDemo.wallpaperPreset == ScreenDemoWallpaperPreset.NONE) {
-                ScreenDemoWallpaperPreset.AURORA_MIST
-            } else {
-                current.screenDemo.wallpaperPreset
-            },
-            zoomRegions = nextRegions
-        )
-        commitScopedMutation(
-            rootBefore = rootBefore,
-            updatedScoped = current.copy(screenDemo = nextSpec),
-            undoLabel = "Add Zoom Region",
-            immediateSave = true
-        )
-        showStudioNotification("Zoom region added at playhead.", StudioNotificationType.SUCCESS)
-    }
+    ) = addScreenDemoZoomAtPlayheadImpl(playheadUs, focusX, focusY)
 
     fun addScreenDemoTapAtPlayhead(
         playheadUs: Long,
         x: Float = 0.5f,
         y: Float = 0.5f
-    ) {
-        val rootBefore = currentRootProject() ?: return
-        val current = currentScopedProject() ?: return
-        val newTap = ScreenDemoTapEvent(
-            id = "tap_${UUID.randomUUID().toString().take(8)}",
-            timeUs = playheadUs.coerceAtLeast(0L),
-            x = x.coerceIn(0.04f, 0.96f),
-            y = y.coerceIn(0.04f, 0.96f)
-        )
-        val nextTaps = (current.screenDemo.tapEvents + newTap).sortedBy { it.timeUs }
-        val nextSpec = current.screenDemo.copy(
-            enabled = true,
-            cursorEnabled = true,
-            tapEvents = nextTaps
-        )
-        commitScopedMutation(
-            rootBefore = rootBefore,
-            updatedScoped = current.copy(screenDemo = nextSpec),
-            undoLabel = "Add Tap Highlight",
-            immediateSave = true
-        )
-        showStudioNotification("Tap highlight placed at playhead.", StudioNotificationType.INFO)
-    }
+    ) = addScreenDemoTapAtPlayheadImpl(playheadUs, x, y)
 
     fun pickScreenDemoFocusAtPlayhead(
         playheadUs: Long,
         focusX: Float,
         focusY: Float
-    ) {
-        val rootBefore = currentRootProject() ?: return
-        val current = currentScopedProject() ?: return
-        val clampedX = focusX.coerceIn(0.06f, 0.94f)
-        val clampedY = focusY.coerceIn(0.06f, 0.94f)
-        val existingIdx = current.screenDemo.zoomRegions.indexOfFirst {
-            playheadUs in it.startUs..it.endUs
-        }
-        val nextZooms = if (existingIdx >= 0) {
-            current.screenDemo.zoomRegions.mapIndexed { idx, r ->
-                if (idx == existingIdx) r.copy(focusX = clampedX, focusY = clampedY) else r
-            }
-        } else {
-            val durUs = current.durationUs.coerceAtLeast(2_500_000L)
-            val startUs = (playheadUs - 350_000L).coerceIn(0L, (durUs - 1_200_000L).coerceAtLeast(0L))
-            val endUs = (startUs + 2_200_000L).coerceAtMost(durUs)
-            (current.screenDemo.zoomRegions + ScreenDemoZoomRegion(
-                id = "zoom_${UUID.randomUUID().toString().take(8)}",
-                startUs = startUs,
-                endUs = endUs,
-                scale = 1.9f,
-                focusX = clampedX,
-                focusY = clampedY,
-                label = "Focus ${current.screenDemo.zoomRegions.size + 1}"
-            )).sortedBy { it.startUs }
-        }
-        val tap = ScreenDemoTapEvent(
-            id = "tap_${UUID.randomUUID().toString().take(8)}",
-            timeUs = playheadUs.coerceAtLeast(0L),
-            x = clampedX,
-            y = clampedY
-        )
-        val nextSpec = current.screenDemo.copy(
-            enabled = true,
-            cursorEnabled = true,
-            zoomRegions = nextZooms,
-            tapEvents = (current.screenDemo.tapEvents + tap).sortedBy { it.timeUs }
-        )
-        commitScopedMutation(
-            rootBefore = rootBefore,
-            updatedScoped = current.copy(screenDemo = nextSpec),
-            undoLabel = "Aim Demo Focus",
-            immediateSave = true
-        )
-        showStudioNotification("Zoom focus & tap ripple aimed.", StudioNotificationType.SUCCESS)
-    }
+    ) = pickScreenDemoFocusAtPlayheadImpl(playheadUs, focusX, focusY)
 
     fun importRecordedScreenDemo(
         filePath: String,
@@ -9235,314 +6050,19 @@ class MainViewModel(
         durationMs: Long,
         applyDemoFraming: Boolean,
         onOpened: (String) -> Unit
-    ) {
-        val recordingFile = File(filePath)
-        if (!recordingFile.exists() || recordingFile.length() <= 0L) {
-            showStudioNotification("Screen recording file could not be loaded.", StudioNotificationType.WARNING)
-            return
-        }
-        viewModelScope.launch {
-            _isImportingMedia.value = true
-            try {
-                val currentSettings = settings.value
-                val stagedUri = Uri.fromFile(recordingFile)
-                val importedAsset = withContext(container.dispatchers.io) {
-                    val staged = container.mediaImportEngine.inspectUriForStaging(stagedUri)
-                        ?: return@withContext null
-                    container.mediaImportEngine.materializeAsset(staged)?.copy(
-                        displayName = "Screen Demo ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())}"
-                    )
-                }
-                if (importedAsset == null) {
-                    showStudioNotification("Failed to prepare screen recording.", StudioNotificationType.WARNING)
-                    return@launch
-                }
-                val aspect = when {
-                    applyDemoFraming -> AspectRatioPreset.LANDSCAPE_16_9
-                    width > height -> AspectRatioPreset.LANDSCAPE_16_9
-                    else -> AspectRatioPreset.PORTRAIT_9_16
-                }
-                val created = container.projectRepository.createProject(
-                    name = "Screen Demo",
-                    notes = "",
-                    creationMode = CreationMode.VIDEO_EDIT,
-                    aspectRatio = aspect,
-                    resolution = ExportResolution.FHD_1080P,
-                    noiseCleanEnabled = currentSettings.defaultNoiseCleanEnabled,
-                    noiseCleanPreset = currentSettings.defaultNoiseCleanPreset,
-                    presetId = null
-                )
-                val populated = MediaImportEngine.applyImportedAssetsToProject(
-                    project = created,
-                    newAssets = listOf(importedAsset),
-                    autoEditMode = false,
-                    noiseCleanPreset = currentSettings.defaultNoiseCleanPreset
-                )
-                val effectiveDurUs = populated.durationUs.coerceAtLeast(durationMs * 1000L).coerceAtLeast(3_000_000L)
-                val (autoZooms, autoTaps) = if (applyDemoFraming) {
-                    ScreenDemoEngine.generateAutoZoomRegions(effectiveDurUs)
-                } else {
-                    emptyList<ScreenDemoZoomRegion>() to emptyList()
-                }
-                val finalProject = populated.copy(
-                    screenDemo = if (applyDemoFraming) {
-                        ScreenDemoSpec(
-                            enabled = true,
-                            wallpaperPreset = ScreenDemoWallpaperPreset.AURORA_MIST,
-                            paddingFraction = 0.09f,
-                            cornerRadiusDp = 22f,
-                            shadowElevation = 0.58f,
-                            showDeviceBezel = true,
-                            motionBlurStrength = 0.65f,
-                            cursorEnabled = true,
-                            zoomRegions = autoZooms,
-                            tapEvents = autoTaps
-                        )
-                    } else {
-                        ScreenDemoSpec()
-                    }
-                )
-                container.projectRepository.saveProject(finalProject)
-                resetEditorSession(finalProject)
-                refreshAssetsAndThumbnails(finalProject)
-                scheduleAudioExtractionAndWaveforms(finalProject.id)
-                enqueueProxyGenerationForProject(finalProject.id)
-                onOpened(finalProject.id)
-            } catch (err: Throwable) {
-                if (err is CancellationException) throw err
-                showStudioNotification(err.localizedMessage ?: "Failed to open screen recording.", StudioNotificationType.WARNING)
-            } finally {
-                _isImportingMedia.value = false
-            }
-        }
-    }
+    ) = importRecordedScreenDemoImpl(filePath, width, height, durationMs, applyDemoFraming, onOpened)
 
-    private val _copilotState = MutableStateFlow(com.kimo.features.studio.StudioCopilotUiState())
+    internal val _copilotState = MutableStateFlow(com.kimo.features.studio.StudioCopilotUiState())
     val copilotState: StateFlow<com.kimo.features.studio.StudioCopilotUiState> = _copilotState.asStateFlow()
-    private var activeCopilotJob: Job? = null
+    internal var activeCopilotJob: Job? = null
 
-    fun sendCopilotPrompt(prompt: String) {
-        val cleanPrompt = prompt.trim()
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        if (cleanPrompt.isEmpty()) return
+    fun sendCopilotPrompt(prompt: String) = sendCopilotPromptImpl(prompt)
 
-        val userMsg = com.kimo.features.studio.StudioCopilotChatMessage(
-            id = "u_${System.currentTimeMillis()}",
-            role = com.kimo.features.studio.CopilotMessageRole.USER,
-            text = cleanPrompt
-        )
-        _copilotState.update { cur ->
-            cur.copy(
-                isWorking = true,
-                activeStatusText = "Inspecting frames & planning edits…",
-                messages = cur.messages + userMsg,
-                livePills = emptyList()
-            )
-        }
+    fun applyBarsolEditorialTemplate() = applyBarsolEditorialTemplateImpl()
 
-        activeCopilotJob?.cancel()
-        activeCopilotJob = viewModelScope.launch {
-            try {
-                val outcome = withContext(container.dispatchers.default) {
-                    container.kimoCopilotOrchestrator.runCopilotTurn(
-                        userMessage = cleanPrompt,
-                        project = current,
-                        manifest = _copilotState.value.lastManifest,
-                        waveformsByKey = _waveformsByKey.value,
-                        onStatus = { status ->
-                            _copilotState.update { it.copy(activeStatusText = status) }
-                        },
-                        onToolPillEmitted = { pill ->
-                            _copilotState.update { it.copy(livePills = it.livePills + pill) }
-                        }
-                    )
-                }
-                if (outcome.updatedProject != current) {
-                    applySmartProjectEdit(outcome.updatedProject, "Copilot: ${cleanPrompt.take(28)}")
-                }
-                val replyMsg = com.kimo.features.studio.StudioCopilotChatMessage(
-                    id = "a_${System.currentTimeMillis()}",
-                    role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
-                    text = outcome.assistantMessage,
-                    pills = outcome.executedPills
-                )
-                _copilotState.update { cur ->
-                    cur.copy(
-                        isWorking = false,
-                        activeStatusText = "",
-                        messages = cur.messages + replyMsg,
-                        lastManifest = outcome.updatedManifest ?: cur.lastManifest,
-                        canRevertSnapshot = container.timelineSnapshotManager.canRollback(),
-                        livePills = emptyList()
-                    )
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (err: Throwable) {
-                _copilotState.update { cur ->
-                    cur.copy(
-                        isWorking = false,
-                        activeStatusText = "",
-                        livePills = emptyList(),
-                        messages = cur.messages + com.kimo.features.studio.StudioCopilotChatMessage(
-                            id = "err_${System.currentTimeMillis()}",
-                            role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
-                            text = "Copilot error: ${err.localizedMessage ?: "unknown failure"}"
-                        )
-                    )
-                }
-            }
-        }
-    }
+    fun runCopilotSelfGradeLoop() = runCopilotSelfGradeLoopImpl()
 
-    fun applyBarsolEditorialTemplate() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        activeCopilotJob?.cancel()
-        _copilotState.update {
-            it.copy(
-                isWorking = true,
-                activeStatusText = "Applying Barsol Media Editorial template…"
-            )
-        }
-        activeCopilotJob = viewModelScope.launch {
-            try {
-                container.timelineSnapshotManager.createSnapshot(current, "Before Barsol Template")
-                val manifest = withContext(container.dispatchers.io) {
-                    _copilotState.value.lastManifest ?: runCatching {
-                        container.videoInspectorEngine.inspectProject(current, _waveformsByKey.value)
-                    }.getOrNull()
-                }
-                val styled = withContext(container.dispatchers.default) {
-                    com.kimo.ai.barsol.BarsolEditorialV1.applyEditorialPass(
-                        project = current,
-                        manifest = manifest,
-                        config = com.kimo.ai.barsol.BarsolEditorialConfig()
-                    )
-                }
-                if (styled != current) {
-                    applySmartProjectEdit(styled, "Applied Barsol Editorial Template")
-                }
-                val pill = com.kimo.ai.tools.ToolExecutionPill(
-                    id = "pill_barsol_${System.currentTimeMillis()}",
-                    toolName = "barsol_editorial_v1",
-                    label = "Barsol Editorial Pass",
-                    seekTimeUs = 0L,
-                    didMutate = true
-                )
-                val msg = com.kimo.features.studio.StudioCopilotChatMessage(
-                    id = "a_barsol_${System.currentTimeMillis()}",
-                    role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
-                    text = "Applied Barsol Media Editorial DNA: dead-air trim, behind-subject headlines, curved captions, 3D fanned cards, and whip/light-leak shaders.",
-                    pills = listOf(pill)
-                )
-                _copilotState.update { cur ->
-                    cur.copy(
-                        isWorking = false,
-                        activeStatusText = "",
-                        messages = cur.messages + msg,
-                        lastManifest = manifest ?: cur.lastManifest,
-                        canRevertSnapshot = container.timelineSnapshotManager.canRollback()
-                    )
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (err: Throwable) {
-                _copilotState.update { it.copy(isWorking = false, activeStatusText = "") }
-                showStudioNotification(err.localizedMessage ?: "Failed to apply Barsol template.", StudioNotificationType.WARNING)
-            }
-        }
-    }
-
-    fun runCopilotSelfGradeLoop() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        activeCopilotJob?.cancel()
-        _copilotState.update {
-            it.copy(
-                isWorking = true,
-                activeStatusText = "Running 6-Axis Self-Grading Critic…"
-            )
-        }
-        activeCopilotJob = viewModelScope.launch {
-            try {
-                val loopResult = withContext(container.dispatchers.default) {
-                    container.selfGradingLoopController.runClosedLoopOptimization(
-                        initialProject = current,
-                        initialManifest = _copilotState.value.lastManifest,
-                        waveformsByKey = _waveformsByKey.value,
-                        maxIterations = 3,
-                        onProgress = { gradeState ->
-                            _copilotState.update { cur ->
-                                cur.copy(
-                                    selfGradingState = gradeState,
-                                    activeStatusText = gradeState.statusLabel
-                                )
-                            }
-                        }
-                    )
-                }
-                if (loopResult.finalProject != current) {
-                    applySmartProjectEdit(
-                        loopResult.finalProject,
-                        "Self-Grade Polish (${loopResult.finalReport.scores.totalScore}/100)"
-                    )
-                }
-                val summaryMsg = com.kimo.features.studio.StudioCopilotChatMessage(
-                    id = "a_grade_${System.currentTimeMillis()}",
-                    role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
-                    text = loopResult.finalReport.summary,
-                    pills = loopResult.appliedPatches,
-                    gradeReport = loopResult.finalReport
-                )
-                _copilotState.update { cur ->
-                    cur.copy(
-                        isWorking = false,
-                        activeStatusText = "",
-                        messages = cur.messages + summaryMsg,
-                        lastManifest = loopResult.finalManifest ?: cur.lastManifest,
-                        selfGradingState = com.kimo.ai.critic.SelfGradingUiState(
-                            isRunning = false,
-                            currentIteration = loopResult.reports.size,
-                            maxIterations = 3,
-                            iterationScores = loopResult.iterationScores,
-                            latestReport = loopResult.finalReport,
-                            appliedPatches = loopResult.appliedPatches,
-                            rolledBackDueToRegression = loopResult.rolledBackDueToRegression,
-                            statusLabel = "Score: ${loopResult.finalReport.scores.totalScore}/100"
-                        ),
-                        canRevertSnapshot = container.timelineSnapshotManager.canRollback()
-                    )
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (err: Throwable) {
-                _copilotState.update { it.copy(isWorking = false, activeStatusText = "") }
-                showStudioNotification(err.localizedMessage ?: "Self-Grade loop failed.", StudioNotificationType.WARNING)
-            }
-        }
-    }
-
-    fun revertLastCopilotSnapshot() {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-        val restored = container.timelineSnapshotManager.rollbackLatest()
-        if (restored != null) {
-            if (restored.project != current) {
-                applySmartProjectEdit(restored.project, "Reverted AI Pass (${restored.label})")
-            }
-            _copilotState.update { cur ->
-                cur.copy(
-                    canRevertSnapshot = container.timelineSnapshotManager.canRollback(),
-                    messages = cur.messages + com.kimo.features.studio.StudioCopilotChatMessage(
-                        id = "a_revert_${System.currentTimeMillis()}",
-                        role = com.kimo.features.studio.CopilotMessageRole.ASSISTANT,
-                        text = "Reverted timeline to checkpoint: ${restored.label}."
-                    )
-                )
-            }
-        } else {
-            _copilotState.update { it.copy(canRevertSnapshot = false) }
-            showStudioNotification("No AI checkpoint left to revert.", StudioNotificationType.INFO)
-        }
-    }
+    fun revertLastCopilotSnapshot() = revertLastCopilotSnapshotImpl()
 
     companion object {
         private const val MAX_SCRUB_CACHE_WINDOW = 16

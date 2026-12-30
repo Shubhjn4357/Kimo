@@ -528,7 +528,7 @@ class WideLensFrostedVoiceCopycatTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("dock_tool_color").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("dock_tool_color").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("studio_floating_panel_color").assertIsDisplayed()
         composeRule.onNodeWithTag("color_copycat_button").assertIsDisplayed()
@@ -723,7 +723,7 @@ class WideLensFrostedVoiceCopycatTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("dock_tool_color").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("dock_tool_color").performScrollTo().assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("studio_floating_panel_color").assertIsDisplayed()
         composeRule.onNodeWithTag("color_before_after_button").assertIsDisplayed().performClick()

@@ -12,11 +12,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,9 +26,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,7 +53,6 @@ import com.kimo.ai.inspector.MediaManifest
 import com.kimo.ai.tools.ToolExecutionPill
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
-import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioLoadingSpinner
@@ -113,9 +111,9 @@ fun StudioAiCopilotSheet(
                 .navigationBarsPadding()
                 .padding(bottom = KimoSpacing.sm)
                 .testTag("copilot_sheet_root"),
-            verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Pinned Header
+            // Calm, spacious single-line header (zero title truncation)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -126,66 +124,80 @@ fun StudioAiCopilotSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = AppIcons.Sparkle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = stringResource(R.string.studio_copilot_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
                     ) {
+                        Icon(
+                            imageVector = AppIcons.Sparkle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.studio_copilot_title),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.studio_copilot_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Text(
-                            text = stringResource(R.string.studio_copilot_badge),
+                            text = if (state.isWorking) {
+                                state.activeStatusText.ifBlank { "Working on timeline…" }
+                            } else {
+                                "On-device analysis • Undoable edits"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            color = if (state.isWorking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("copilot_close_button")
                 ) {
-                    StudioBorderlessButton(
-                        text = stringResource(R.string.studio_copilot_revert),
-                        leadingIcon = EditorIcons.Undo,
-                        enabled = state.canRevertSnapshot && !state.isWorking,
-                        onClick = onRevertLastAiPass,
-                        hapticsEnabled = hapticsEnabled,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        testTag = "copilot_revert_button"
+                    Icon(
+                        imageVector = AppIcons.Close,
+                        contentDescription = stringResource(R.string.studio_copilot_close_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("copilot_close_button")
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Close,
-                            contentDescription = stringResource(R.string.studio_copilot_close_cd),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
             }
 
-            // Pinned Quick Actions Row (side-by-side without horizontalScroll clipping)
+            // Clean 1-row action strip: Primary + Self-Grade + Undo AI
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 StudioPrimaryPillButton(
-                    text = stringResource(R.string.studio_copilot_apply_barsol),
+                    text = "Barsol Cut",
                     leadingIcon = AppIcons.Sparkle,
                     enabled = !state.isWorking,
                     onClick = onApplyBarsolTemplate,
@@ -196,7 +208,7 @@ fun StudioAiCopilotSheet(
                     testTag = "copilot_apply_barsol_button"
                 )
                 StudioBorderlessButton(
-                    text = stringResource(R.string.studio_copilot_self_grade),
+                    text = "Grade",
                     leadingIcon = EditorIcons.FocusCenter,
                     selected = state.selfGradingState.latestReport != null,
                     enabled = !state.isWorking,
@@ -205,17 +217,25 @@ fun StudioAiCopilotSheet(
                     modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     testTag = "copilot_self_grade_button"
                 )
+                StudioBorderlessButton(
+                    text = "Undo",
+                    leadingIcon = EditorIcons.Undo,
+                    enabled = state.canRevertSnapshot && !state.isWorking,
+                    onClick = onRevertLastAiPass,
+                    hapticsEnabled = hapticsEnabled,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    testTag = "copilot_revert_button"
+                )
             }
 
-            // Scrollable Scorecard & Chat Stream
+            // Scrollable Scorecard & Conversation Stream
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(KimoSpacing.sm)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Live Working Status & Streamed Tool Pills
                 if (state.isWorking) {
                     StudioSurfaceCard(
                         modifier = Modifier
@@ -229,11 +249,11 @@ fun StudioAiCopilotSheet(
                             StudioLoadingSpinner(
                                 color = MaterialTheme.colorScheme.primary,
                                 strokeWidth = 2.5.dp,
-                                size = 20.dp
+                                size = 18.dp
                             )
                             Text(
-                                text = state.activeStatusText.ifBlank { "Analyzing timeline & applying edits…" },
-                                style = MaterialTheme.typography.bodyMedium,
+                                text = state.activeStatusText.ifBlank { "Applying timeline edits…" },
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -248,7 +268,6 @@ fun StudioAiCopilotSheet(
                     }
                 }
 
-                // 6-Axis Self-Grade Scorecard
                 val latestReport = state.selfGradingState.latestReport
                 if (latestReport != null) {
                     SelfGradeScorecardCard(
@@ -257,7 +276,6 @@ fun StudioAiCopilotSheet(
                     )
                 }
 
-                // Chat Message Stream
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -265,18 +283,27 @@ fun StudioAiCopilotSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (state.messages.isEmpty()) {
-                        StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "Local-first AI Copilot",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Video analysis runs on-device. AI sends a tiny edit plan, and Kimo handles cuts, depth titles, curved captions, shaders, and SFX automatically.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Ready to edit",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Tap a starter below or describe cuts, titles, captions, grade, or audio cleanup.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     } else {
                         state.messages.takeLast(30).forEach { msg ->
@@ -290,7 +317,7 @@ fun StudioAiCopilotSheet(
                 }
             }
 
-            // 1-Tap Quick Prompts Row (keeps common edits effortless without typing)
+            // Sleek horizontal quick prompts strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -317,68 +344,85 @@ fun StudioAiCopilotSheet(
                 }
             }
 
-            // Pinned Composer Input + 48dp Send IconButton
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Soft borderless pill composer
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedTextField(
-                    value = promptDraft,
-                    onValueChange = { promptDraft = it },
-                    placeholder = {
-                        Text(
-                            text = stringResource(R.string.studio_copilot_prompt_hint),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    singleLine = true,
-                    enabled = !state.isWorking,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TextField(
+                        value = promptDraft,
+                        onValueChange = { promptDraft = it },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.studio_copilot_prompt_hint),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        singleLine = true,
+                        enabled = !state.isWorking,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent
+                        ),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(
+                            onSend = {
+                                val clean = promptDraft.trim()
+                                if (clean.isNotEmpty() && !state.isWorking) {
+                                    promptDraft = ""
+                                    onSendPrompt(clean)
+                                }
+                            }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("copilot_prompt_input")
+                    )
+                    IconButton(
+                        onClick = {
                             val clean = promptDraft.trim()
                             if (clean.isNotEmpty() && !state.isWorking) {
                                 promptDraft = ""
                                 onSendPrompt(clean)
                             }
-                        }
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("copilot_prompt_input")
-                )
-                IconButton(
-                    onClick = {
-                        val clean = promptDraft.trim()
-                        if (clean.isNotEmpty() && !state.isWorking) {
-                            promptDraft = ""
-                            onSendPrompt(clean)
-                        }
-                    },
-                    enabled = promptDraft.isNotBlank() && !state.isWorking,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (promptDraft.isNotBlank() && !state.isWorking) {
-                                MaterialTheme.colorScheme.primary
+                        },
+                        enabled = promptDraft.isNotBlank() && !state.isWorking,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (promptDraft.isNotBlank() && !state.isWorking) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
+                            .testTag("copilot_send_button")
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.ArrowUpBold,
+                            contentDescription = stringResource(R.string.studio_copilot_send_cd),
+                            tint = if (promptDraft.isNotBlank() && !state.isWorking) {
+                                MaterialTheme.colorScheme.onPrimary
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
+                                MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
-                        .testTag("copilot_send_button")
-                ) {
-                    Icon(
-                        imageVector = AppIcons.ArrowUpBold,
-                        contentDescription = stringResource(R.string.studio_copilot_send_cd),
-                        tint = if (promptDraft.isNotBlank() && !state.isWorking) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
+                    }
                 }
             }
         }
@@ -403,9 +447,9 @@ private fun CopilotMessageBubble(
             color = if (isUser) {
                 MaterialTheme.colorScheme.primaryContainer
             } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
+                MaterialTheme.colorScheme.surfaceContainerLow
             },
-            modifier = Modifier.widthIn(max = 360.dp)
+            modifier = Modifier.widthIn(max = 340.dp)
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -486,38 +530,50 @@ private fun SelfGradeScorecardCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.studio_copilot_scorecard_title),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = progressionText,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = if (gradingState.rolledBackDueToRegression) KimoDesign.colors.warning else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.testTag("copilot_score_progression")
                 )
             }
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = if (total >= 85) KimoDesign.colors.success.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer
             ) {
                 Text(
                     text = "$total/100",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
                     color = if (total >= 85) KimoDesign.colors.success else MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
                         .testTag("copilot_score_total")
                 )
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
-        RubricBarRow("Mask Integrity", scores.maskIntegrityScore, 20)
-        RubricBarRow("Caption Safe-Zone", scores.captionSafeZoneScore, 20)
-        RubricBarRow("Pacing & Rhythm", scores.pacingRhythmScore, 15)
-        RubricBarRow("Typography & Palette", scores.typographyPaletteScore, 15)
-        RubricBarRow("Transitions & Shaders", scores.transitionShaderScore, 15)
-        RubricBarRow("Audio-Visual Sync", scores.audioVisualSyncScore, 15)
+        // Compact 2-column × 3-row rubric grid (replaces 6 tall stacked bars)
+        val pairs = listOf(
+            Triple("Masks", scores.maskIntegrityScore, 20) to Triple("Safe-Zone", scores.captionSafeZoneScore, 20),
+            Triple("Pacing", scores.pacingRhythmScore, 15) to Triple("Type & Color", scores.typographyPaletteScore, 15),
+            Triple("Transitions", scores.transitionShaderScore, 15) to Triple("Audio Sync", scores.audioVisualSyncScore, 15)
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            pairs.forEach { (left, right) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CompactRubricCell(left.first, left.second, left.third, Modifier.weight(1f))
+                    CompactRubricCell(right.first, right.second, right.third, Modifier.weight(1f))
+                }
+            }
+        }
 
         if (report.criticalDefects.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
@@ -534,41 +590,40 @@ private fun SelfGradeScorecardCard(
 }
 
 @Composable
-private fun RubricBarRow(
+private fun CompactRubricCell(
     label: String,
     score: Int,
-    maxScore: Int
+    maxScore: Int,
+    modifier: Modifier = Modifier
 ) {
     val fraction = (score.toFloat() / maxScore.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(126.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "$score/$maxScore",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
         LinearProgressIndicator(
             progress = { fraction },
             modifier = Modifier
-                .weight(1f)
-                .height(6.dp)
+                .fillMaxWidth()
+                .height(4.dp)
                 .clip(RoundedCornerShape(4.dp)),
             color = if (fraction >= 0.8f) KimoDesign.colors.success else MaterialTheme.colorScheme.primary,
-            trackColor = Color.White.copy(alpha = 0.08f)
-        )
-        Text(
-            text = "$score/$maxScore",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.width(38.dp)
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
         )
     }
 }

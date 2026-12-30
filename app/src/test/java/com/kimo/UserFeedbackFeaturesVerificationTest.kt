@@ -11,7 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.doubleClick
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -412,13 +412,14 @@ class UserFeedbackFeaturesVerificationTest {
         composeRule.onNodeWithTag("subtitles_source_row").assertIsDisplayed()
         composeRule.onNodeWithTag("subtitles_open_language_row").assertIsDisplayed()
         composeRule.onNodeWithTag("subtitles_open_styles_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("subtitles_open_controls_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("subtitles_open_controls_row").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("subtitles_generate_button").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("subtitle_size_slider").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("caption_word_level_toggle").fetchSemanticsNodes().size)
 
         // Tapping Generate from cycles source target cleanly (ALL_TIMELINE_VIDEOS -> ALL_VIDEO_AUDIO_TRACKS)
-        composeRule.onNodeWithTag("subtitles_source_row").performClick()
+        composeRule.onNodeWithTag("subtitles_source_row").performScrollTo().performClick()
+        composeRule.waitForIdle()
         assertEquals(CaptionSourceTarget.ALL_VIDEO_AUDIO_TRACKS, captionConfig.sourceTarget)
 
         // Navigate into Styles sub-page -> shows live preview & size slider, then navigate back
@@ -437,7 +438,7 @@ class UserFeedbackFeaturesVerificationTest {
         assertEquals(AsrLanguage.entries[1], selectedLanguage)
 
         // Navigate into Transcription Controls -> verify toggles
-        composeRule.onNodeWithTag("subtitles_open_controls_row").performClick()
+        composeRule.onNodeWithTag("subtitles_open_controls_row").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("caption_word_level_toggle").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("subtitles_import_file_button").performScrollTo().assertIsDisplayed()

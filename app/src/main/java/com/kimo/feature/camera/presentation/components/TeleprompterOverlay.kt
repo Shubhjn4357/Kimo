@@ -770,17 +770,23 @@ fun TeleprompterOverlay(
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
+                                                .minimumInteractiveComponentSize()
                                                 .clickable { onDeleteScript(script.id) }
                                                 .testTag("teleprompter_delete_script_${script.id}")
                                         ) {
-                                            Icon(
-                                                imageVector = AppIcons.Close,
-                                                contentDescription = "Delete script",
-                                                tint = Color.White.copy(alpha = 0.65f),
-                                                modifier = Modifier.size(13.dp)
-                                            )
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(CircleShape)
+                                            ) {
+                                                Icon(
+                                                    imageVector = AppIcons.Close,
+                                                    contentDescription = "Delete script",
+                                                    tint = Color.White.copy(alpha = 0.65f),
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }

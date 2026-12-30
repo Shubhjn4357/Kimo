@@ -57,6 +57,7 @@ import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import kotlin.math.abs
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -80,7 +81,7 @@ internal fun CompactTrackHeaderBadge(
 ) {
     val view = LocalView.current
     var showTrackMenu by remember { mutableStateOf(false) }
-    val rowBg = if (isHighlighted || isExpanded) Color(0xFF1A1D24) else Color(0xFF14161B)
+    val rowBg = if (isHighlighted || isExpanded) KimoPalette.StudioSurfaceElevated else KimoPalette.StudioSurface
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -146,7 +147,7 @@ internal fun CompactTrackHeaderBadge(
                     .padding(top = 5.dp, end = 5.dp)
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(if (track.locked) Color(0xFFF59E0B) else Color(0xFF94A3B8))
+                    .background(if (track.locked) KimoPalette.TimelineSlideAmber else KimoPalette.TextSecondary)
             )
         }
 
@@ -154,7 +155,7 @@ internal fun CompactTrackHeaderBadge(
             expanded = showTrackMenu,
             onDismissRequest = { showTrackMenu = false },
             modifier = Modifier
-                .background(Color(0xFF171A21))
+                .background(KimoPalette.CameraTraySurface)
                 .testTag("track_menu_${track.id}")
         ) {
             if (canMoveUp) {
@@ -187,7 +188,7 @@ internal fun CompactTrackHeaderBadge(
                     Icon(
                         if (track.locked) EditorIcons.LockOpen else EditorIcons.Lock,
                         contentDescription = null,
-                        tint = if (track.locked) Color(0xFFF59E0B) else Color.White.copy(alpha = 0.85f)
+                        tint = if (track.locked) KimoPalette.TimelineSlideAmber else Color.White.copy(alpha = 0.85f)
                     )
                 },
                 onClick = {
@@ -309,8 +310,8 @@ internal fun TimelineTrackRow(
             .background(
                 when {
                     isDropHighlighted -> KimoDesign.colors.info.copy(alpha = 0.16f)
-                    isExpanded -> Color(0xFF171A21)
-                    else -> Color(0xFF13151B)
+                    isExpanded -> KimoPalette.CameraTraySurface
+                    else -> KimoPalette.StudioCharcoal
                 }
             )
             .pointerInput(track.id) {
@@ -327,7 +328,7 @@ internal fun TimelineTrackRow(
                     onOpenCoverOptions()
                 },
                 shape = RoundedCornerShape(8.dp),
-                color = Color(0xFF1B1F2A),
+                color = KimoPalette.StudioSurfaceElevated,
                 border = if (!LocalStudioBorderless.current) BorderStroke(0.9.dp, Color.White.copy(alpha = 0.24f)) else null,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -338,7 +339,7 @@ internal fun TimelineTrackRow(
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (coverPreviewModel != null) {
-                        AsyncImage(
+                        StudioPreviewModelImage(
                             model = coverPreviewModel,
                             contentDescription = "Edit video cover",
                             contentScale = ContentScale.Crop,
@@ -348,7 +349,7 @@ internal fun TimelineTrackRow(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFF202532)),
+                                .background(KimoPalette.StudioSurfaceBright),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -470,9 +471,8 @@ internal fun TimelineTrackRow(
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .offset(x = (junctionDp - 14.dp).coerceAtLeast(0.dp))
-                            .width(28.dp)
-                            .height(44.dp)
+                            .offset(x = (junctionDp - 24.dp).coerceAtLeast(0.dp))
+                            .minimumInteractiveComponentSize()
                             .zIndex(14f)
                             .clickable {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -490,7 +490,7 @@ internal fun TimelineTrackRow(
                                 Icon(
                                     imageVector = if (hasTransition) AppIcons.Sparkle else AppIcons.Swap,
                                     contentDescription = "Edit transition before ${clip.label}",
-                                    tint = if (hasTransition) MaterialTheme.colorScheme.onPrimary else Color(0xFF101318),
+                                    tint = if (hasTransition) MaterialTheme.colorScheme.onPrimary else KimoPalette.OnAccentDark,
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
@@ -511,6 +511,7 @@ internal fun TimelineTrackRow(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .offset(x = inlineAddOffsetDp)
+                    .minimumInteractiveComponentSize()
                     .size(34.dp)
                     .testTag("timeline_add_inline_${track.id}")
             ) {
@@ -518,7 +519,7 @@ internal fun TimelineTrackRow(
                     Icon(
                         imageVector = AppIcons.Add,
                         contentDescription = "Add inline to ${track.name}",
-                        tint = Color(0xFF101318),
+                        tint = KimoPalette.OnAccentDark,
                         modifier = Modifier.size(20.dp)
                     )
                 }

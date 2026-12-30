@@ -106,7 +106,15 @@ enum class TimelineTransitionType(
 
     companion object {
         fun fromId(id: String?): TimelineTransitionType {
-            return entries.firstOrNull { it.id == id } ?: NONE
+            val normalized = when (id?.trim()?.lowercase()) {
+                "dissolve" -> "cross_dissolve"
+                "fade_black" -> "dip_black"
+                "flash_white" -> "flash"
+                "glitch" -> "rgb_glitch"
+                "whip_left" -> "whip_pan"
+                else -> id
+            }
+            return entries.firstOrNull { it.id == normalized } ?: NONE
         }
 
         fun byCategory(category: TransitionCategory): List<TimelineTransitionType> {

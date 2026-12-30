@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -304,14 +305,19 @@ fun StudioBrandKitDrawer(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 if (profilesToShow.size > 1 && isSelected) {
-                                    Icon(
-                                        imageVector = AppIcons.Close,
-                                        contentDescription = "Delete profile",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .size(14.dp)
+                                            .minimumInteractiveComponentSize()
                                             .clickable { onDeleteBrandProfile(profile.id) }
-                                    )
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Close,
+                                            contentDescription = "Delete profile",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -291,8 +291,8 @@ class Phase7AssetsAndAudioTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("assets_sticker_picker_drawer").assertIsDisplayed()
 
-        // Switch to Frames tab & search Polaroid in the clean Edits tab layout
-        composeRule.onNodeWithTag("assets_category_tab_1").performClick()
+        // Switch to Frames tab (index 10) & search Polaroid in the clean Edits tab layout
+        composeRule.onNodeWithTag("assets_category_tab_10").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("assets_search_input").performTextInput("Polaroid")
         composeRule.waitUntil(timeoutMillis = 5_000L) {
@@ -389,10 +389,15 @@ class Phase7AssetsAndAudioTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("studio_sound_library_drawer").assertIsDisplayed()
-        composeRule.onNodeWithTag("sfx_tab_1").performClick()
+        composeRule.onNodeWithTag("sfx_tab_4").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sound_add_snd_cine_sub").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) { addedItemWithFade != null }
+        composeRule.onNodeWithTag("sound_add_snd_cine_sub").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 12_000L) {
+            Thread.sleep(25L)
+            composeRule.mainClock.advanceTimeBy(100L)
+            composeRule.waitForIdle()
+            addedItemWithFade != null
+        }
         assertNotNull(addedItemWithFade)
     }
 

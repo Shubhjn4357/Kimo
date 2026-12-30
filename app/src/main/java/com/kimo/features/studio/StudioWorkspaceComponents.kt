@@ -326,7 +326,8 @@ fun StudioCanvasFloatingToolbar(
                     shape = RoundedCornerShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 44.dp, minHeight = 32.dp)
+                        .minimumInteractiveComponentSize()
+                .defaultMinSize(minWidth = 44.dp, minHeight = 32.dp)
                         .testTag("floating_toolbar_unselect")
                 ) {
                     Row(
@@ -370,7 +371,8 @@ fun StudioCanvasFloatingToolbar(
                     shape = RoundedCornerShape(8.dp),
                     color = bgColor,
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 44.dp, minHeight = 32.dp)
+                        .minimumInteractiveComponentSize()
+                .defaultMinSize(minWidth = 44.dp, minHeight = 32.dp)
                         .testTag(action.testTag)
                 ) {
                     Row(
@@ -1010,7 +1012,9 @@ fun StudioFullscreenPreviewOverlay(
                 leadingIcon = MediaIcons.FilmSlate,
                 onClick = onOpenRenderExport,
                 hapticsEnabled = hapticsEnabled,
-                modifier = Modifier.defaultMinSize(minHeight = 40.dp),
+                modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .defaultMinSize(minHeight = 40.dp),
                 testTag = "fullscreen_render_mp4_button"
             )
         }

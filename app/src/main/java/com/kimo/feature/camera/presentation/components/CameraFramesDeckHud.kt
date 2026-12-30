@@ -737,30 +737,40 @@ fun CameraFramesBottomDock(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Icon(
-                            imageVector = if (preset.isPinnedQuickRecipe) AppIcons.PinFilled else AppIcons.Pin,
-                            contentDescription = "Pin ${preset.name} to quick bar",
-                            tint = if (preset.isPinnedQuickRecipe) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.72f),
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(14.dp)
+                                .minimumInteractiveComponentSize()
                                 .clickable {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     onTogglePinPreset(preset.id)
                                 }
                                 .testTag("frames_preset_pin_${preset.id}")
-                        )
-                        Icon(
-                            imageVector = AppIcons.Close,
-                            contentDescription = "Delete saved preset ${preset.name}",
-                            tint = Color.White.copy(alpha = 0.78f),
+                        ) {
+                            Icon(
+                                imageVector = if (preset.isPinnedQuickRecipe) AppIcons.PinFilled else AppIcons.Pin,
+                                contentDescription = "Pin ${preset.name} to quick bar",
+                                tint = if (preset.isPinnedQuickRecipe) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(14.dp)
+                                .minimumInteractiveComponentSize()
                                 .clickable {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     onDeletePreset(preset.id)
                                 }
                                 .testTag("frames_preset_delete_${preset.id}")
-                        )
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Close,
+                                contentDescription = "Delete saved preset ${preset.name}",
+                                tint = Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                     }
                 }
             }

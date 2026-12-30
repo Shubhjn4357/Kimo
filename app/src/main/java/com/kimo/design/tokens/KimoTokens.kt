@@ -51,6 +51,18 @@ object KimoPalette {
     val ErrorCoral = Color(0xFFFF7A85)
     val ErrorContainerDark = Color(0xFF471B22)
 
+    // Timeline Chrome Mode Tokens
+    val TimelineCompoundTeal = Color(0xFF14B8A6)
+    val TimelineOnCompoundDark = Color(0xFF061312)
+    val TimelineCompoundSurface = Color(0xFF101D1E)
+    val TimelineSlipCyan = Color(0xFF38BDF8)
+    val TimelineSlideAmber = Color(0xFFF59E0B)
+    val TimelineEnvelopeEmerald = Color(0xFF34D399)
+    val TimelineMarkerGold = Color(0xFFF5C451)
+    val TimelineBeatGold = Color(0xFFFFD166)
+    val TimelineToggleTextOff = Color(0xFFD5DCE8)
+    val PrecisionSliderFill = Color(0xFF9C849A)
+
     // Studio Light Mode
     val LightBackground = Color(0xFFF4F7FB)
     val LightSurface = Color(0xFFFFFFFF)

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 
 enum class StudioCanvasActiveMode {
     CHROMA_PICKER,
@@ -80,7 +82,7 @@ internal fun resolveCanvasActiveModeBannerSpec(
         mode = StudioCanvasActiveMode.CHROMA_PICKER,
         title = "Chroma",
         instruction = "Drag to pick color",
-        accentColor = Color(0xFF34D399),
+        accentColor = KimoPalette.TimelineEnvelopeEmerald,
         onReset = onResetChromaKey,
         onDone = { onDismissChromaEyedropper?.invoke() }
     )
@@ -88,7 +90,7 @@ internal fun resolveCanvasActiveModeBannerSpec(
         mode = StudioCanvasActiveMode.MOTION_TRACK,
         title = "Track",
         instruction = "Drag box onto target",
-        accentColor = Color(0xFF10B981),
+        accentColor = KimoPalette.TimelineEnvelopeEmerald,
         onReset = onResetMotionTrack,
         onDone = { onDismissMotionTrack?.invoke() }
     )
@@ -96,7 +98,7 @@ internal fun resolveCanvasActiveModeBannerSpec(
         mode = StudioCanvasActiveMode.PRIVACY_BLUR,
         title = "Privacy",
         instruction = "Drag & resize blur box",
-        accentColor = Color(0xFF38BDF8),
+        accentColor = KimoPalette.TimelineSlipCyan,
         onReset = onResetPrivacyBlur,
         onDone = { onDismissPrivacyBlurEdit?.invoke() }
     )
@@ -112,7 +114,7 @@ internal fun resolveCanvasActiveModeBannerSpec(
         mode = StudioCanvasActiveMode.VIDEO_MASK,
         title = "Mask",
         instruction = "Drag handles · Pinch scale",
-        accentColor = Color(0xFFF5C451),
+        accentColor = KimoPalette.TimelineMarkerGold,
         onReset = onResetVideoMask,
         onDone = { onDismissMaskEdit?.invoke() }
     )
@@ -128,7 +130,7 @@ internal fun resolveCanvasActiveModeBannerSpec(
         mode = StudioCanvasActiveMode.AUDIO_ENVELOPE,
         title = "Envelope",
         instruction = "Tap waveform points",
-        accentColor = Color(0xFF34D399),
+        accentColor = KimoPalette.TimelineEnvelopeEmerald,
         onReset = onResetAudioEnvelope,
         onDone = { onDismissAudioEnvelope?.invoke() }
     )
@@ -136,7 +138,7 @@ internal fun resolveCanvasActiveModeBannerSpec(
         mode = StudioCanvasActiveMode.MULTI_SELECT,
         title = "Select ($multiSelectedCount)",
         instruction = "Tap clips to group",
-        accentColor = Color(0xFF2DD4BF),
+        accentColor = KimoPalette.TimelineCompoundTeal,
         onReset = onResetCompoundMultiSelect,
         onDone = { onDismissCompoundMultiSelect?.invoke() }
     )
@@ -159,7 +161,7 @@ internal fun StudioCanvasActiveModeBanner(
         if (spec == null) return@AnimatedVisibility
         Surface(
             shape = CircleShape,
-            color = Color(0xE810131A),
+            color = KimoPalette.StudioCharcoal.copy(alpha = 0.91f),
             border = BorderStroke(1.dp, spec.accentColor.copy(alpha = 0.72f)),
             modifier = Modifier
                 .widthIn(max = 520.dp)
@@ -193,6 +195,7 @@ internal fun StudioCanvasActiveModeBanner(
                         shape = CircleShape,
                         color = Color.White.copy(alpha = 0.10f),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .defaultMinSize(minHeight = 28.dp)
                             .testTag("canvas_mode_banner_reset_btn")
                     ) {
@@ -214,6 +217,7 @@ internal fun StudioCanvasActiveModeBanner(
                     shape = CircleShape,
                     color = spec.accentColor,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minHeight = 28.dp)
                         .testTag("canvas_mode_banner_done_btn")
                 ) {
@@ -221,7 +225,7 @@ internal fun StudioCanvasActiveModeBanner(
                         text = "Done",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0A0B0E),
+                        color = KimoPalette.OnAccentDark,
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )

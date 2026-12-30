@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -90,13 +91,15 @@ import com.kimo.core.rendering.HardwarePreviewBuffer
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.design.tokens.JetBrainsMonoFontFamily
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
+import com.kimo.design.tokens.LocalKimoMotion
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val PRO_CRIMSON_ACTIVE = Color(0xFFEF232C)
-private val PRO_TILE_FROSTED = Color(0xCC2C2E33)
-private val PRO_SLIDER_BG = Color(0xFF000000)
+private val PRO_CRIMSON_ACTIVE = KimoPalette.HardwareRed
+private val PRO_TILE_FROSTED = KimoPalette.CameraTrayIndicator.copy(alpha = 0.80f)
+private val PRO_SLIDER_BG = Color.Black
 
 private val ONBOARDING_PREVIEW_DRAWABLES = listOf(
     R.drawable.img_onboarding_hero,
@@ -153,7 +156,7 @@ fun KimoGpuFilteredPreviewFrame(
         }
     }
 
-    Box(modifier = modifier.background(Color(0xFF12141A))) {
+    Box(modifier = modifier.background(KimoPalette.StudioSurface)) {
         when {
             liveBitmapProvider != null -> {
                 // Draw-phase-only Canvas reads liveBitmapProvider() inside onDraw so 10fps camera tile updates
@@ -368,12 +371,13 @@ fun KimoPrecisionRulerSlider(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     bipolar: Boolean = false,
-    accentFillColor: Color = Color(0xFF9C849A),
+    accentFillColor: Color = KimoPalette.PrecisionSliderFill,
     hapticsEnabled: Boolean = true,
     onBeginEdit: (() -> Unit)? = null,
     testTag: String = "precision_ruler_slider"
 ) {
     val view = LocalView.current
+    val reducedMotion = LocalKimoMotion.current.reducedMotion
     val latestOnChange by rememberUpdatedState(onValueChange)
     val latestOnBegin by rememberUpdatedState(onBeginEdit)
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
@@ -382,7 +386,7 @@ fun KimoPrecisionRulerSlider(
     var isInteracting by remember { mutableStateOf(false) }
     val expandFraction by animateFloatAsState(
         targetValue = if (isInteracting) 1f else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "precision_slider_thumb_expand"
     )
 
@@ -636,6 +640,7 @@ fun KimoProFilterStrip(
     testTagPrefix: String = "pro_filter"
 ) {
     val view = LocalView.current
+    val reducedMotion = LocalKimoMotion.current.reducedMotion
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val latestOnSelect by rememberUpdatedState(onSelect)
@@ -719,12 +724,12 @@ fun KimoProFilterStrip(
                         selected || isCentered -> 1.10f
                         else -> 0.96f
                     },
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                    animationSpec = if (reducedMotion) snap() else spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
                     label = "pro_filter_scale"
                 )
                 val tileAlpha by animateFloatAsState(
                     targetValue = if (!centerSnapEnabled || selected || isCentered) 1.0f else 0.62f,
-                    animationSpec = tween(160),
+                    animationSpec = if (reducedMotion) snap() else tween(160),
                     label = "pro_filter_alpha"
                 )
 
@@ -739,7 +744,7 @@ fun KimoProFilterStrip(
                         .size(width = tileWidthDp, height = tileHeightDp)
                         .kimoPressScale(interactionSource = interactionSource, pressedScale = 0.95f)
                         .clip(RoundedCornerShape(13.dp))
-                        .background(if (item.isNone) Color(0x9935373C) else Color(0xFF1A1D24))
+                        .background(if (item.isNone) KimoPalette.CameraTrayIndicator.copy(alpha = 0.60f) else KimoPalette.CameraTraySurface)
                 ) {
                     Surface(
                         onClick = {
@@ -775,7 +780,7 @@ fun KimoProFilterStrip(
                             Box(modifier = Modifier.fillMaxSize()) {
                                 val curtainHeightFraction by animateFloatAsState(
                                     targetValue = if (selected) 1.0f else 0.38f,
-                                    animationSpec = spring(
+                                    animationSpec = if (reducedMotion) snap() else spring(
                                         dampingRatio = 0.80f,
                                         stiffness = Spring.StiffnessMediumLow
                                     ),
@@ -784,8 +789,8 @@ fun KimoProFilterStrip(
 
                                 val sheenProgress = remember(item.id) { Animatable(0f) }
                                 var prevSelected by remember(item.id) { mutableStateOf(selected) }
-                                LaunchedEffect(selected) {
-                                    if (selected && !prevSelected) {
+                                LaunchedEffect(selected, reducedMotion) {
+                                    if (selected && !prevSelected && !reducedMotion) {
                                         sheenProgress.snapTo(0f)
                                         sheenProgress.animateTo(
                                             targetValue = 1f,
@@ -878,7 +883,7 @@ fun KimoProFilterStrip(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .size(width = 82.dp, height = 94.dp)
-                    .border(2.dp, Color(0xFFFFD60A), RoundedCornerShape(16.dp))
+                    .border(2.dp, KimoPalette.FocusGold, RoundedCornerShape(16.dp))
             )
         }
     }
@@ -898,7 +903,7 @@ data class ProAdjustParam(
  * Pro Adjustment Parameter Strip modeled directly after Ref 3:
  * - Leading Reset (`↻`) tile
  * - Frosted dark rounded square tiles with centered crisp icon + live integer readout
- * - Active selected tile glows crimson (`#EF232C`)
+ * - Active selected tile glows HardwareRed (`KimoPalette.HardwareRed`)
  */
 @Composable
 fun KimoProAdjustStrip(
@@ -911,6 +916,7 @@ fun KimoProAdjustStrip(
     testTagPrefix: String = "pro_adjust"
 ) {
     val view = LocalView.current
+    val reducedMotion = LocalKimoMotion.current.reducedMotion
 
     LazyRow(
         modifier = modifier.fillMaxWidth(),
@@ -946,7 +952,7 @@ fun KimoProAdjustStrip(
             // Animated slide-up crimson selection curtain covering the tile from bottom to top
             val slideUpFraction by animateFloatAsState(
                 targetValue = if (selected) 1f else 0f,
-                animationSpec = spring(
+                animationSpec = if (reducedMotion) snap() else spring(
                     dampingRatio = 0.80f,
                     stiffness = Spring.StiffnessMediumLow
                 ),

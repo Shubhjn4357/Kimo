@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import com.kimo.design.components.StudioExpressiveSwitch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -410,7 +411,7 @@ internal fun StudioScreenDemoPanel(
                                                 true
                                             )
                                         },
-                                        modifier = Modifier.size(32.dp)
+                                        modifier = Modifier
                                     ) {
                                         Icon(
                                             imageVector = AppIcons.Delete,
@@ -563,19 +564,24 @@ internal fun StudioScreenDemoPanel(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = AppIcons.Close,
-                                        contentDescription = "Delete tap",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Box(
+                                        contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .size(16.dp)
+                                            .minimumInteractiveComponentSize()
                                             .clickable {
                                                 onUpdateSpec(
                                                     spec.copy(tapEvents = spec.tapEvents.filterNot { it.id == tap.id }),
                                                     true
                                                 )
                                             }
-                                    )
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Close,
+                                            contentDescription = "Delete tap",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

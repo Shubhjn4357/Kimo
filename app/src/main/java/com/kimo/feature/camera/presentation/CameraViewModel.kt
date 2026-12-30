@@ -93,24 +93,24 @@ import kotlin.math.roundToInt
 
 class CameraViewModel(
     private val appContext: Context,
-    private val repository: CameraStudioRepository,
-    private val recordingProcessor: CameraRecordingProcessor,
+    internal val repository: CameraStudioRepository,
+    internal val recordingProcessor: CameraRecordingProcessor,
     private val openSourceMusicRepository: OpenSourceMusicRepository,
     private val isSegmentationModelInstalled: () -> Boolean
 ) : ViewModel() {
 
     val cameraController = CameraXController(appContext)
-    private val soundEngine by lazy { CameraSoundEngine() }
-    private val audioLevelMonitor by lazy { LiveAudioLevelMonitor(appContext) }
+    internal val soundEngine by lazy { CameraSoundEngine() }
+    internal val audioLevelMonitor by lazy { LiveAudioLevelMonitor(appContext) }
     private val locationProvider by lazy { com.kimo.feature.camera.sensors.CameraLocationProvider(appContext) }
     private var stampClockJob: Job? = null
     private var audioMonitorCollectorStarted = false
     private var locationCollectorStarted = false
 
-    private val _uiState = MutableStateFlow(CameraUiState())
+    internal val _uiState = MutableStateFlow(CameraUiState())
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
 
-    private val _frozenPanelBitmaps = MutableStateFlow<Map<Int, android.graphics.Bitmap>>(emptyMap())
+    internal val _frozenPanelBitmaps = MutableStateFlow<Map<Int, android.graphics.Bitmap>>(emptyMap())
     val frozenPanelBitmaps: StateFlow<Map<Int, android.graphics.Bitmap>> = _frozenPanelBitmaps.asStateFlow()
 
     private val _musicCatalogTracks = MutableStateFlow<List<StudioMusicTrack>>(emptyList())
@@ -128,7 +128,7 @@ class CameraViewModel(
     private val _downloadingMusicTrackId = MutableStateFlow<String?>(null)
     val downloadingMusicTrackId: StateFlow<String?> = _downloadingMusicTrackId.asStateFlow()
 
-    private val _recordingStartedNonce = MutableStateFlow(0)
+    internal val _recordingStartedNonce = MutableStateFlow(0)
     val recordingStartedNonce: StateFlow<Int> = _recordingStartedNonce.asStateFlow()
 
     data class LiveAudioTelemetry(
@@ -161,7 +161,7 @@ class CameraViewModel(
     val nothingLutIntensity: StateFlow<Float>
         get() = lookController.nothingLutIntensity
 
-    private var countdownJob: Job? = null
+    internal var countdownJob: Job? = null
     private var musicSearchJob: Job? = null
     private var zoomAnimJob: Job? = null
     private var rackFocusJob: Job? = null
@@ -170,16 +170,16 @@ class CameraViewModel(
     private var isPreviewingMusicOnly = false
     private var lastZoomTickStep = -1
     private var lastUserZoomDispatchMs = 0L
-    private var lastThermalStorageSampleMs = 0L
-    private val activeHorizonRollTrack = HorizonRollTrack(maxAbsRollDegreesLimit = 180f)
+    internal var lastThermalStorageSampleMs = 0L
+    internal val activeHorizonRollTrack = HorizonRollTrack(maxAbsRollDegreesLimit = 180f)
     @Volatile
-    private var latestRollDegrees: Float = 0f
+    internal var latestRollDegrees: Float = 0f
     @Volatile
-    private var latestShakeOffsetX: Float = 0f
+    internal var latestShakeOffsetX: Float = 0f
     @Volatile
-    private var latestShakeOffsetY: Float = 0f
+    internal var latestShakeOffsetY: Float = 0f
     @Volatile
-    private var recordingStartElapsedMs: Long = 0L
+    internal var recordingStartElapsedMs: Long = 0L
 
     private var musicCatalogInitialized = false
 
@@ -872,7 +872,7 @@ class CameraViewModel(
     }
 
 
-    private val multiPanelVideoPositionsMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    internal val multiPanelVideoPositionsMs = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
     fun onMultiPanelVideoSlotPositionChanged(slotIndex: Int, positionMs: Long) {
         multiPanelVideoPositionsMs[slotIndex] = positionMs.coerceAtLeast(0L)
@@ -1014,7 +1014,7 @@ class CameraViewModel(
         }
     }
 
-    private fun scaleBitmapMaxEdge(src: Bitmap, maxEdge: Int): Bitmap {
+    internal fun scaleBitmapMaxEdge(src: Bitmap, maxEdge: Int): Bitmap {
         val maxDim = maxOf(src.width, src.height)
         if (maxDim <= maxEdge || maxDim <= 0) return src
         val ratio = maxEdge.toFloat() / maxDim.toFloat()
@@ -1417,7 +1417,7 @@ class CameraViewModel(
         }
     }
 
-    private fun sampleThermalAndGuardrail(state: CameraUiState): Pair<String?, CameraGuardrailSuggestion?> {
+    internal fun sampleThermalAndGuardrail(state: CameraUiState): Pair<String?, CameraGuardrailSuggestion?> {
         val thermalStatus = readThermalStatusSafe()
         val (batteryPct, isCharging) = readBatterySnapshotSafe()
         val thermalBanner = readThermalWarningBanner(thermalStatus)
@@ -2601,7 +2601,7 @@ class CameraViewModel(
         }
     }
 
-    private fun startMusicPlayback(path: String, config: CameraMusicConfig) {
+    internal fun startMusicPlayback(path: String, config: CameraMusicConfig) {
         val wasPreviewing = isPreviewingMusicOnly
         stopMusicPlayback()
         isPreviewingMusicOnly = wasPreviewing
@@ -2635,11 +2635,11 @@ class CameraViewModel(
         }
     }
 
-    private fun pauseMusicPlayback() {
+    internal fun pauseMusicPlayback() {
         runCatching { if (musicPlayer?.isPlaying == true) musicPlayer?.pause() }
     }
 
-    private fun resumeMusicPlayback() {
+    internal fun resumeMusicPlayback() {
         runCatching { musicPlayer?.start() }
     }
 
@@ -2660,785 +2660,72 @@ class CameraViewModel(
         _uiState.update { it.copy(teleprompter = transform(it.teleprompter)) }
     }
 
-    fun updateTeleprompter(transform: (TeleprompterConfig) -> TeleprompterConfig) {
-        val updated = transform(_uiState.value.teleprompter)
-        _uiState.update { it.copy(teleprompter = updated) }
-        viewModelScope.launch { repository.saveTeleprompter(updated) }
-    }
+    fun updateTeleprompter(transform: (TeleprompterConfig) -> TeleprompterConfig) = updateTeleprompterImpl(transform)
 
-    fun setTeleprompterScrolling(scrolling: Boolean) {
-        _uiState.update { it.copy(teleprompterScrolling = scrolling) }
-    }
+    fun setTeleprompterScrolling(scrolling: Boolean) = setTeleprompterScrollingImpl(scrolling)
 
-    fun resetTeleprompterScroll() {
-        _uiState.update {
-            it.copy(
-                teleprompterScrolling = false,
-                teleprompterScrollResetNonce = it.teleprompterScrollResetNonce + 1
-            )
-        }
-    }
+    fun resetTeleprompterScroll() = resetTeleprompterScrollImpl()
 
-    fun selectScript(scriptId: String) {
-        _uiState.update { it.copy(activeScriptId = scriptId) }
-        viewModelScope.launch { repository.saveLastActiveScriptId(scriptId) }
-    }
+    fun selectScript(scriptId: String) = selectScriptImpl(scriptId)
 
-    fun saveScript(title: String, body: String, category: String, scriptId: String? = null) {
-        viewModelScope.launch {
-            val saved = repository.upsertScript(
-                TeleprompterScript(
-                    id = scriptId.orEmpty(),
-                    title = title,
-                    body = body,
-                    category = category
-                )
-            )
-            _uiState.update { it.copy(activeScriptId = saved.id, statusBanner = "Script saved") }
-            repository.saveLastActiveScriptId(saved.id)
-        }
-    }
+    fun saveScript(title: String, body: String, category: String, scriptId: String? = null) = saveScriptImpl(title, body, category, scriptId)
 
-    fun deleteScript(scriptId: String) {
-        viewModelScope.launch { repository.deleteScript(scriptId) }
-    }
+    fun deleteScript(scriptId: String) = deleteScriptImpl(scriptId)
 
-    fun importScriptFromUri(uri: Uri) {
-        viewModelScope.launch {
-            val imported = repository.importScriptFromTextUri(uri)
-            if (imported != null) {
-                _uiState.update {
-                    it.copy(
-                        activeScriptId = imported.id,
-                        teleprompter = it.teleprompter.copy(visible = true),
-                        statusBanner = "Imported \"${imported.title}\""
-                    )
-                }
-            } else {
-                _uiState.update { it.copy(errorBanner = "Could not read text file.") }
-            }
-        }
-    }
+    fun importScriptFromUri(uri: Uri) = importScriptFromUriImpl(uri)
 
-    fun setVoiceFollowingListening(listening: Boolean) {
-        _uiState.update { it.copy(voiceFollowingListening = listening) }
-    }
+    fun setVoiceFollowingListening(listening: Boolean) = setVoiceFollowingListeningImpl(listening)
 
     // Recording Lifecycle (with Timer Countdown, Storage Check, Teleprompter Sync, Music Sync)
-    fun onRecordButtonTapped(onTickHaptic: () -> Unit) {
-        val state = _uiState.value
-        when (state.recordingPhase) {
-            RecordingPhase.COUNTDOWN -> cancelCountdown()
-            RecordingPhase.RECORDING, RecordingPhase.PAUSED -> stopRecording()
-            RecordingPhase.PROCESSING -> Unit
-            RecordingPhase.IDLE -> {
-                if (!state.cameraPermissionGranted) {
-                    _uiState.update { it.copy(errorBanner = "Camera permission is required to record.") }
-                    return
-                }
-                refreshPermissionsAndHardware()
-                if (!CameraPermissionManager.hasEnoughStorageForRecording(
-                        recordingProcessor.recordingsDirectory(),
-                        state.estimatedRecordingMb
-                    )
-                ) {
-                    _uiState.update {
-                        it.copy(
-                            isLowStorage = true,
-                            errorBanner = "Low storage (${state.availableStorageMb} MB free). Free space before recording."
-                        )
-                    }
-                    return
-                }
-                val timerSec = state.effectiveTimerSeconds
-                val isStillMode = state.isEffectiveStillCaptureMode
-                if (timerSec > 0) {
-                    startCountdownThenCapture(timerSec, onTickHaptic)
-                } else if (isStillMode) {
-                    capturePhoto()
-                } else {
-                    beginHardwareRecording()
-                }
-            }
-        }
-    }
+    fun onRecordButtonTapped(onTickHaptic: () -> Unit) = onRecordButtonTappedImpl(onTickHaptic)
 
-    private fun startCountdownThenCapture(seconds: Int, onTickHaptic: () -> Unit) {
-        countdownJob?.cancel()
-        _uiState.update { it.copy(recordingPhase = RecordingPhase.COUNTDOWN, countdownRemainingSec = seconds) }
-        countdownJob = viewModelScope.launch {
-            for (rem in seconds downTo 1) {
-                _uiState.update { it.copy(countdownRemainingSec = rem) }
-                if (_uiState.value.timerHapticTickEnabled) onTickHaptic()
-                if (_uiState.value.timerAudioTickEnabled) playCountdownBeep(isFinal = rem == 1)
-                delay(1_000L)
-            }
-            _uiState.update { it.copy(countdownRemainingSec = 0, recordingPhase = RecordingPhase.IDLE) }
-            if (_uiState.value.isEffectiveStillCaptureMode) {
-                capturePhoto()
-            } else {
-                beginHardwareRecording()
-            }
-        }
-    }
+    internal fun startCountdownThenCapture(seconds: Int, onTickHaptic: () -> Unit) = startCountdownThenCaptureImpl(seconds, onTickHaptic)
 
-    fun cancelCountdown() {
-        countdownJob?.cancel()
-        countdownJob = null
-        _uiState.update { it.copy(recordingPhase = RecordingPhase.IDLE, countdownRemainingSec = 0) }
-    }
+    fun cancelCountdown() = cancelCountdownImpl()
 
-    private fun playCountdownBeep(isFinal: Boolean) {
-        soundEngine.playCountdownBeep(isFinal)
-    }
+    internal fun playCountdownBeep(isFinal: Boolean) = playCountdownBeepImpl(isFinal)
 
-    fun startHoldVideoRecording() {
-        val state = _uiState.value
-        if (state.recordingPhase != RecordingPhase.IDLE) return
-        if (!state.cameraPermissionGranted) {
-            _uiState.update { it.copy(errorBanner = "Camera permission is required to record.") }
-            return
-        }
-        if (!cameraController.isVideoCaptureReady) {
-            capturePhoto()
-            return
-        }
-        refreshPermissionsAndHardware()
-        if (!CameraPermissionManager.hasEnoughStorageForRecording(
-                recordingProcessor.recordingsDirectory(),
-                state.estimatedRecordingMb
-            )
-        ) {
-            _uiState.update {
-                it.copy(
-                    isLowStorage = true,
-                    errorBanner = "Low storage (${state.availableStorageMb} MB free). Free space before recording."
-                )
-            }
-            return
-        }
-        _uiState.update { it.copy(isHandsFreeLocked = false) }
-        beginHardwareRecording()
-    }
+    fun startHoldVideoRecording() = startHoldVideoRecordingImpl()
 
-    fun stopHoldVideoRecording(lockHandsFree: Boolean) {
-        val state = _uiState.value
-        if (state.recordingPhase != RecordingPhase.RECORDING && state.recordingPhase != RecordingPhase.PAUSED) return
-        if (lockHandsFree) {
-            _uiState.update {
-                it.copy(
-                    isHandsFreeLocked = true,
-                    statusBanner = "Hands-free locked"
-                )
-            }
-        } else {
-            _uiState.update { it.copy(isHandsFreeLocked = false) }
-            stopRecording()
-        }
-    }
+    fun stopHoldVideoRecording(lockHandsFree: Boolean) = stopHoldVideoRecordingImpl(lockHandsFree)
 
-    private fun capturePhoto() {
-        val state = _uiState.value
-        soundEngine.playShutterClick()
-        val useFrontScreenFlash = state.lensFacing == CameraLensFacing.FRONT &&
-            (state.flashMode == CameraFlashMode.ON || state.flashMode == CameraFlashMode.TORCH)
-        _uiState.update {
-            it.copy(
-                screenFlashActive = if (useFrontScreenFlash) true else it.screenFlashActive,
-                shutterFlashNonce = it.shutterFlashNonce + 1
-            )
-        }
-        val stamp = "${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}"
-        val photoFile = File(recordingProcessor.recordingsDirectory(), "photo_$stamp.jpg")
-        val rawDngFile = if (state.quality.rawCaptureEnabled && (state.captureMode == CameraCaptureMode.PHOTO || state.captureMode == CameraCaptureMode.PORTRAIT || state.captureMode == CameraCaptureMode.PRO)) {
-            File(recordingProcessor.recordingsDirectory(), "raw_$stamp.dng")
-        } else null
-        val secondaryDualSnap = if (state.isDualOrMultiPanelActive && state.isDualHardwareConcurrentActive) {
-            cameraController.snapshotSecondaryPreviewBitmap()?.let { raw ->
-                val copy = raw.copy(android.graphics.Bitmap.Config.ARGB_8888, false)
-                if (!raw.isRecycled) raw.recycle()
-                copy
-            }
-        } else null
+    internal fun capturePhoto() = capturePhotoImpl()
 
-        val handleSavedStill: (File?, File?, Boolean, Boolean, Boolean, String?) -> Unit =
-            { savedJpeg, savedDng, usedFastSnap, usedBurst, isUltraHdr, err ->
-                if (useFrontScreenFlash) {
-                    _uiState.update { it.copy(screenFlashActive = false) }
-                }
-                if (savedJpeg != null || savedDng != null) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        if (savedJpeg != null && !usedFastSnap) {
-                            val focusPt = state.focusIndicator
-                            recordingProcessor.applyCameraLookToPhotoFile(
-                                photoFile = savedJpeg,
-                                captureMode = state.captureMode,
-                                studioMode = state.studioPortraitMode,
-                                studioBlurIntensity = state.studioBlurIntensity,
-                                studioCutoutBackdropHex = state.studioCutoutBackdropHex,
-                                studioStageWhiteBackdrop = state.studioStageWhiteBackdrop,
-                                filter = state.activeFilter,
-                                filterIntensity = state.filterIntensity,
-                                retouch = state.retouch,
-                                photographicStyle = state.photographicStyle,
-                                proLogEnabled = state.quality.colorMode == CameraColorMode.LOG,
-                                anamorphicFactor = state.quality.anamorphicDeSqueeze.factor,
-                                manualWbKelvin = if (state.captureMode.supportsManualDslrControls) state.manualPro.whiteBalanceKelvin else null,
-                                cineMistIntensity = if (state.captureMode == CameraCaptureMode.PRO) state.manualPro.cineMistStrength.intensity else 0f,
-                                focusNormX = if (state.lensFacing == CameraLensFacing.FRONT) {
-                                    1f - (focusPt?.xFraction ?: 0.5f)
-                                } else {
-                                    focusPt?.xFraction ?: 0.5f
-                                },
-                                focusNormY = focusPt?.yFraction ?: 0.46f,
-                                liveGlProcessor = cameraController.liveGlProcessor
-                            )
-                        }
-                        // Sequential Multi-Panel Photobooth mode OR Full Collage + Custom Frame JPEG Bake
-                        if (savedJpeg != null && (state.isDualOrMultiPanelActive || state.activeFrame.isActive)) {
-                            val seqActive = state.isDualOrMultiPanelActive && state.multiPanel.sequentialCaptureEnabled
-                            val panelCount = state.multiPanel.layout.panelCount
-                            val seqSlot = state.multiPanel.sequentialNextSlotIndex.coerceIn(0, panelCount - 1)
-                            val decoded = runCatching { android.graphics.BitmapFactory.decodeFile(savedJpeg.absolutePath) }.getOrNull()
-                            if (decoded != null && seqActive && seqSlot < panelCount - 1) {
-                                // Store shot for current panel and advance to next panel without exporting yet!
-                                val thumbSlot = scaleBitmapMaxEdge(decoded, 1440)
-                                _frozenPanelBitmaps.value = _frozenPanelBitmaps.value + (seqSlot to thumbSlot)
-                                if (thumbSlot !== decoded) decoded.recycle()
-                                runCatching { savedJpeg.delete() }
-                                val nextSlot = seqSlot + 1
-                                _uiState.update { cur ->
-                                    cur.copy(
-                                        multiPanel = cur.multiPanel.copy(
-                                            sequentialNextSlotIndex = nextSlot,
-                                            activeSlotIndex = nextSlot
-                                        ),
-                                        statusBanner = "Captured ${seqSlot + 1}/$panelCount — frame Panel ${nextSlot + 1}"
-                                    )
-                                }
-                                return@launch
-                            } else if (decoded != null) {
-                                runCatching {
-                                    var composed = decoded
-                                    if (state.isDualOrMultiPanelActive) {
-                                        val liveVideoFrames = mutableMapOf<Int, Bitmap>()
-                                        state.multiPanel.slotCustomMedia.forEach { (slotIdx, media) ->
-                                            if (media.isVideo && File(media.localPath).exists()) {
-                                                val posMs = multiPanelVideoPositionsMs[slotIdx] ?: 0L
-                                                val frame = runCatching {
-                                                    val ret = android.media.MediaMetadataRetriever()
-                                                    try {
-                                                        ret.setDataSource(media.localPath)
-                                                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
-                                                            ret.getScaledFrameAtTime(posMs * 1_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 1440, 1440)
-                                                        } else {
-                                                            ret.getFrameAtTime(posMs * 1_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
-                                                        }
-                                                    } finally {
-                                                        runCatching { ret.release() }
-                                                    }
-                                                }.getOrNull()
-                                                if (frame != null && !frame.isRecycled) {
-                                                    liveVideoFrames[slotIdx] = frame
-                                                }
-                                            }
-                                        }
-                                        val effectiveFrozen = buildMap {
-                                            putAll(_frozenPanelBitmaps.value)
-                                            putAll(liveVideoFrames)
-                                            if (seqActive) put(seqSlot, decoded)
-                                        }
-                                        val multi = com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.composeMultiPanelBitmap(
-                                            primaryBitmap = composed,
-                                            secondaryBitmap = secondaryDualSnap?.takeIf { !it.isRecycled },
-                                            frozenSlotBitmaps = effectiveFrozen,
-                                            panelState = state.multiPanel
-                                        )
-                                        liveVideoFrames.values.forEach { if (!it.isRecycled) it.recycle() }
-                                        if (secondaryDualSnap != null && !secondaryDualSnap.isRecycled) {
-                                            secondaryDualSnap.recycle()
-                                        }
-                                        if (multi !== composed) {
-                                            composed.recycle()
-                                            composed = multi
-                                        }
-                                        if (seqActive) {
-                                            clearFrozenPanelBitmaps()
-                                        }
-                                    }
-                                    if (state.activeFrame.isActive) {
-                                        val tel = cameraController.dslrTelemetry.value
-                                        val exif = "24mm · f/1.8 · ISO ${tel.iso} · ${tel.formattedShutterSpeed()}"
-                                        val framed = com.kimo.feature.camera.effects.CameraFrameBitmapRenderer.applyFrameOverlay(
-                                            source = composed,
-                                            customization = state.activeFrame,
-                                            stampData = state.liveStampData,
-                                            exifSummary = exif
-                                        )
-                                        if (framed !== composed) {
-                                            composed.recycle()
-                                            composed = framed
-                                        }
-                                    }
-                                    java.io.FileOutputStream(savedJpeg).use { fos ->
-                                        composed.compress(android.graphics.Bitmap.CompressFormat.JPEG, 96, fos)
-                                    }
-                                    composed.recycle()
-                                }
-                            }
-                        }
-                        val formatPrefix = when {
-                            savedDng != null && savedJpeg != null -> "RAW + JPEG"
-                            savedDng != null -> "RAW (DNG)"
-                            isUltraHdr -> "Ultra HDR photo"
-                            usedBurst -> "Night Burst photo"
-                            state.quality.colorMode == CameraColorMode.LOG -> "Pro Log photo"
-                            else -> "Photo"
-                        }
-                        _uiState.update {
-                            it.copy(
-                                lastSavedThumbnailPath = savedJpeg?.absolutePath ?: it.lastSavedThumbnailPath,
-                                lastSavedGalleryIsVideo = false,
-                                statusBanner = if (state.quality.saveToGalleryCopy) "Saving $formatPrefix to Gallery…" else "$formatPrefix saved"
-                            )
-                        }
-                        if (state.quality.saveToGalleryCopy) {
-                            val jpegUri = savedJpeg?.let { recordingProcessor.savePhotoToNativeGallery(it) }
-                            val dngUri = savedDng?.let { recordingProcessor.saveRawDngToNativeGallery(it) }
-                            val primaryUri = jpegUri ?: dngUri
-                            _uiState.update {
-                                it.copy(
-                                    lastSavedGalleryUri = primaryUri ?: it.lastSavedGalleryUri,
-                                    lastSavedGalleryIsVideo = false,
-                                    statusBanner = if (primaryUri != null) "$formatPrefix saved to Gallery" else "$formatPrefix saved to Studio"
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    _uiState.update { it.copy(errorBanner = err ?: "Photo capture failed.") }
-                }
-            }
+    internal fun beginHardwareRecording() = beginHardwareRecordingImpl()
 
-        val preferFullSensorStill = (state.isEffectiveStillCaptureMode && !state.greenScreen.enabled && cameraController.isImageCaptureReady) ||
-            state.quality.rawCaptureEnabled ||
-            state.quality.ultraHdrEnabled
-        val wantNightBurstStack = state.nightBoostEnabled &&
-            state.quality.burstLowLightStackEnabled &&
-            (state.captureMode == CameraCaptureMode.PHOTO || state.captureMode == CameraCaptureMode.PRO) &&
-            !state.quality.rawCaptureEnabled &&
-            !state.quality.ultraHdrEnabled
-        if (preferFullSensorStill) {
-            if (wantNightBurstStack) {
-                _uiState.update { it.copy(statusBanner = "Holding steady • Night Burst stacking…") }
-            }
-            cameraController.capturePhotoWithFormat(
-                jpegFile = photoFile,
-                rawDngFile = rawDngFile,
-                useNightBurstStack = wantNightBurstStack
-            ) { savedJpeg, savedDng, usedBurst, isUltraHdr, err ->
-                handleSavedStill(savedJpeg, savedDng, false, usedBurst, isUltraHdr, err)
-            }
-        } else {
-            cameraController.capturePhotoFastSnapAware(
-                outputFile = photoFile,
-                lensFacing = state.lensFacing,
-                flashMode = state.flashMode,
-                zoomRatio = state.zoomRatio,
-                colorMode = state.quality.colorMode
-            ) { savedFile, usedFastSnap, err ->
-                handleSavedStill(savedFile, null, usedFastSnap, false, false, err)
-            }
-        }
-    }
+    internal fun startHardwareRecordingInternal() = startHardwareRecordingInternalImpl()
 
-    private fun beginHardwareRecording() {
-        if (!cameraController.isVideoCaptureReady) {
-            _uiState.update { it.copy(statusBanner = "Preparing video camera…") }
-            cameraController.ensureVideoCaptureReady { ready ->
-                if (ready) {
-                    startHardwareRecordingInternal()
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            recordingPhase = RecordingPhase.IDLE,
-                            recordingDurationMs = 0L,
-                            statusBanner = null,
-                            errorBanner = "Video recording is not available on this camera."
-                        )
-                    }
-                }
-            }
-            return
-        }
-        startHardwareRecordingInternal()
-    }
+    fun togglePauseResumeRecording() = togglePauseResumeRecordingImpl()
 
-    private fun startHardwareRecordingInternal() {
-        val state = _uiState.value
-        // Yield idle AudioRecord cleanly so CameraX VideoCapture has exclusive hardware mic access
-        audioLevelMonitor.stop()
-        val outputFile = recordingProcessor.createNewRawRecordingFile()
-        val enableAudio = state.quality.recordAudio &&
-            state.audioPermissionGranted &&
-            state.micAvailable &&
-            !(state.music.enabled && state.music.mixMode == CameraAudioMixMode.MUSIC_ONLY)
+    fun stopRecording() = stopRecordingImpl()
 
-        val useFrontScreenFlash = state.lensFacing == CameraLensFacing.FRONT &&
-            (state.flashMode == CameraFlashMode.ON || state.flashMode == CameraFlashMode.TORCH)
-
-        val maxMs = if (state.quality.maxDurationSeconds <= 0) 0L else state.quality.maxDurationSeconds * 1000L
-
-        activeHorizonRollTrack.clear()
-        recordingStartElapsedMs = android.os.SystemClock.elapsedRealtime()
-        _uiState.update { it.copy(activeRecordingMarkersMs = emptyList()) }
-        if (state.quality.horizontalLockEnabled) {
-            activeHorizonRollTrack.recordSample(0L, latestRollDegrees, latestShakeOffsetX, latestShakeOffsetY)
-        }
-
-        cameraController.startRecording(
-            outputFile = outputFile,
-            withAudio = enableAudio,
-            maxDurationMs = maxMs,
-            onStarted = {
-                soundEngine.playRecordStart()
-                recordingStartElapsedMs = android.os.SystemClock.elapsedRealtime()
-                _recordingStartedNonce.update { it + 1 }
-                if (_uiState.value.quality.horizontalLockEnabled) {
-                    activeHorizonRollTrack.clear()
-                    activeHorizonRollTrack.recordSample(0L, latestRollDegrees, latestShakeOffsetX, latestShakeOffsetY)
-                }
-                _uiState.update {
-                    it.copy(
-                        recordingPhase = RecordingPhase.RECORDING,
-                        recordingDurationMs = 0L,
-                        screenFlashActive = useFrontScreenFlash,
-                        activeTool = null,
-                        errorBanner = null,
-                        teleprompterScrolling = if (it.teleprompter.visible && it.teleprompter.autoScrollDuringRecording) {
-                            true
-                        } else it.teleprompterScrolling
-                    )
-                }
-                val music = _uiState.value.music
-                if (music.enabled && !music.localPath.isNullOrBlank()) {
-                    startMusicPlayback(music.localPath, music)
-                }
-            },
-            onDurationTick = { ms ->
-                if (_uiState.value.quality.horizontalLockEnabled) {
-                    activeHorizonRollTrack.recordSample(ms, latestRollDegrees, latestShakeOffsetX, latestShakeOffsetY)
-                }
-                val now = android.os.SystemClock.uptimeMillis()
-                if (now - lastThermalStorageSampleMs >= 2000L) {
-                    lastThermalStorageSampleMs = now
-                    val storage = CameraPermissionManager.queryStorageStatus(recordingProcessor.recordingsDirectory())
-                    val (thermalBanner, guardrail) = sampleThermalAndGuardrail(_uiState.value)
-                    _uiState.update {
-                        it.copy(
-                            recordingDurationMs = ms,
-                            availableStorageMb = storage.availableMb,
-                            isLowStorage = storage.isLowStorage,
-                            thermalWarningBanner = thermalBanner,
-                            guardrailSuggestion = if (it.guardrailDismissed) null else guardrail
-                        )
-                    }
-                } else {
-                    _uiState.update { it.copy(recordingDurationMs = ms) }
-                }
-            },
-            onPaused = {
-                _uiState.update {
-                    it.copy(
-                        recordingPhase = RecordingPhase.PAUSED,
-                        teleprompterScrolling = false
-                    )
-                }
-                pauseMusicPlayback()
-            },
-            onResumed = {
-                _uiState.update {
-                    it.copy(
-                        recordingPhase = RecordingPhase.RECORDING,
-                        teleprompterScrolling = if (it.teleprompter.visible && it.teleprompter.autoScrollDuringRecording) {
-                            true
-                        } else it.teleprompterScrolling
-                    )
-                }
-                resumeMusicPlayback()
-            },
-            onFinalized = { file, err ->
-                stopMusicPlayback()
-                _uiState.update {
-                    it.copy(
-                        screenFlashActive = false,
-                        teleprompterScrolling = false
-                    )
-                }
-                if (file == null) {
-                    _uiState.update {
-                        it.copy(
-                            recordingPhase = RecordingPhase.IDLE,
-                            recordingDurationMs = 0L,
-                            errorBanner = err ?: "Recording failed."
-                        )
-                    }
-                    return@startRecording
-                }
-                finalizeRecordedFile(file)
-            },
-            onAudioAmplitude = { amp ->
-                audioLevelMonitor.updateFromRecordingAmplitude(amp)
-            }
-        )
-    }
-
-    fun togglePauseResumeRecording() {
-        when (_uiState.value.recordingPhase) {
-            RecordingPhase.RECORDING -> cameraController.pauseRecording()
-            RecordingPhase.PAUSED -> cameraController.resumeRecording()
-            else -> Unit
-        }
-    }
-
-    fun stopRecording() {
-        soundEngine.playRecordStop()
-        cameraController.stopRecording()
-    }
-
-    private fun finalizeRecordedFile(rawFile: File) {
-        val snapshot = _uiState.value
-        val capturedHorizonTrack = if (snapshot.quality.horizontalLockEnabled) {
-            activeHorizonRollTrack.snapshot()
-        } else null
-        val capturedMarkers = snapshot.activeRecordingMarkersMs
-        val glBakedVideo = cameraController.isVideoCaptureGlEffectActive &&
-            cameraController.liveGlProcessor.didBakeVideoCaptureFrames
-        val glBakedHorizon = glBakedVideo &&
-            cameraController.liveGlProcessor.didBakeVideoCaptureHorizonLock
-        _uiState.update { it.copy(recordingPhase = RecordingPhase.PROCESSING, activeRecordingMarkersMs = emptyList()) }
-        val effectiveBakeSpeed = when (snapshot.captureMode) {
-            CameraCaptureMode.SLOW_MO -> if (snapshot.slowMoTargetFps >= 120) CameraSpeedMode.SLOW_0_25X else CameraSpeedMode.SLOW_0_5X
-            CameraCaptureMode.VIDEO -> snapshot.speedMode
-            CameraCaptureMode.ACTION, CameraCaptureMode.PHOTO, CameraCaptureMode.PORTRAIT, CameraCaptureMode.STUDIO, CameraCaptureMode.DUAL, CameraCaptureMode.PRO -> CameraSpeedMode.NORMAL_1X
-        }
-        viewModelScope.launch {
-            val tel = cameraController.dslrTelemetry.value
-            val exif = "24mm · f/1.8 · ISO ${tel.iso} · ${tel.formattedShutterSpeed()}"
-            val startEpoch = (System.currentTimeMillis() - snapshot.recordingDurationMs.coerceAtLeast(0L))
-            val take = runCatching {
-                recordingProcessor.finalizeRecordingTake(
-                    rawFile = rawFile,
-                    lensFacing = snapshot.lensFacing,
-                    quality = snapshot.quality,
-                    speedMode = effectiveBakeSpeed,
-                    filter = snapshot.activeFilter,
-                    filterIntensity = snapshot.filterIntensity,
-                    retouch = snapshot.retouch,
-                    effect = snapshot.activeEffect,
-                    greenScreen = snapshot.greenScreen,
-                    music = snapshot.music,
-                    horizonRollTrack = capturedHorizonTrack,
-                    alreadyGpuBaked = glBakedVideo,
-                    horizonAlreadyGpuBaked = glBakedHorizon,
-                    markersMs = capturedMarkers,
-                    multiPanelState = if (snapshot.isDualOrMultiPanelActive) snapshot.multiPanel else null,
-                    frozenSlotBitmaps = _frozenPanelBitmaps.value,
-                    activeFrame = snapshot.activeFrame.takeIf { it.isActive },
-                    liveStampData = snapshot.liveStampData,
-                    exifSummary = exif,
-                    recordingStartEpochMs = startEpoch
-                )
-            }.getOrNull()
-
-            if (take != null) {
-                repository.saveRecording(take)
-                _uiState.update { cur ->
-                    val gallerySuffix = if (take.galleryUri != null) " • Saved to Gallery" else ""
-                    val markerSuffix = if (take.markersMs.isNotEmpty()) " • ${take.markersMs.size}★" else ""
-                    cur.copy(
-                        recordingPhase = RecordingPhase.IDLE,
-                        recordingDurationMs = 0L,
-                        sessionTakes = cur.sessionTakes + take,
-                        lastSavedGalleryUri = take.galleryUri ?: cur.lastSavedGalleryUri,
-                        lastSavedGalleryIsVideo = true,
-                        lastSavedThumbnailPath = take.thumbnailPath ?: cur.lastSavedThumbnailPath,
-                        statusBanner = "Clip ${cur.sessionTakes.size + 1} saved (${take.durationMs / 1000}s)$markerSuffix$gallerySuffix"
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        recordingPhase = RecordingPhase.IDLE,
-                        recordingDurationMs = 0L,
-                        errorBanner = "Could not finalize recorded clip."
-                    )
-                }
-            }
-            refreshPermissionsAndHardware()
-        }
-    }
+    internal fun finalizeRecordedFile(rawFile: File) = finalizeRecordedFileImpl(rawFile)
 
     // Multi-take Review, Delete, Reorder, Retake, Bridge to Full Editor
-    fun deleteSessionTake(takeId: String) {
-        val take = _uiState.value.sessionTakes.firstOrNull { it.id == takeId } ?: return
-        _uiState.update { cur -> cur.copy(sessionTakes = cur.sessionTakes.filterNot { it.id == takeId }) }
-        viewModelScope.launch(Dispatchers.IO) {
-            runCatching { File(take.filePath).delete() }
-            take.thumbnailPath?.let { runCatching { File(it).delete() } }
-            repository.deleteRecording(takeId)
-        }
-    }
+    fun deleteSessionTake(takeId: String) = deleteSessionTakeImpl(takeId)
 
-    fun retakeLastClip() {
-        val last = _uiState.value.sessionTakes.lastOrNull() ?: return
-        deleteSessionTake(last.id)
-        _uiState.update { it.copy(showClipReviewSheet = false, statusBanner = "Last take discarded. Ready to retake.") }
-    }
+    fun retakeLastClip() = retakeLastClipImpl()
 
-    fun reorderSessionTake(fromIndex: Int, toIndex: Int) {
-        _uiState.update { cur ->
-            if (fromIndex !in cur.sessionTakes.indices || toIndex !in cur.sessionTakes.indices) return@update cur
-            val mutable = cur.sessionTakes.toMutableList()
-            val moved = mutable.removeAt(fromIndex)
-            mutable.add(toIndex, moved)
-            cur.copy(sessionTakes = mutable)
-        }
-    }
+    fun reorderSessionTake(fromIndex: Int, toIndex: Int) = reorderSessionTakeImpl(fromIndex, toIndex)
 
-    fun trimSessionTake(takeId: String, trimStartMs: Long, trimEndMs: Long) {
-        _uiState.update { cur ->
-            cur.copy(
-                sessionTakes = cur.sessionTakes.map { take ->
-                    if (take.id != takeId) {
-                        take
-                    } else {
-                        val maxDur = take.durationMs.coerceAtLeast(250L)
-                        val clampedStart = trimStartMs.coerceIn(0L, (maxDur - 250L).coerceAtLeast(0L))
-                        val clampedEnd = trimEndMs.coerceIn((clampedStart + 250L).coerceAtMost(maxDur), maxDur)
-                        take.copy(trimStartMs = clampedStart, trimEndMs = clampedEnd)
-                    }
-                }
-            )
-        }
-    }
+    fun trimSessionTake(takeId: String, trimStartMs: Long, trimEndMs: Long) = trimSessionTakeImpl(takeId, trimStartMs, trimEndMs)
 
-    fun openTakesInFullEditor(onProjectReady: (EditorProject) -> Unit) {
-        val takes = _uiState.value.sessionTakes
-        if (takes.isEmpty()) return
-        val state = _uiState.value
-        _uiState.update { it.copy(recordingPhase = RecordingPhase.PROCESSING, showClipReviewSheet = false) }
-        viewModelScope.launch {
-            val project = recordingProcessor.buildEditorProjectFromTakes(
-                projectName = state.activeScript?.title?.takeIf { it.isNotBlank() } ?: "Studio Recording",
-                takes = takes,
-                aspectRatio = state.quality.aspectRatio,
-                resolution = state.quality.resolution,
-                fps = state.quality.fps,
-                notes = state.activeScript?.body.orEmpty(),
-                activeOpener = state.activeOpener
-            )
-            _uiState.update { it.copy(recordingPhase = RecordingPhase.IDLE) }
-            withContext(Dispatchers.Main) {
-                onProjectReady(project)
-            }
-        }
-    }
+    fun openTakesInFullEditor(onProjectReady: (EditorProject) -> Unit) = openTakesInFullEditorImpl(onProjectReady)
 
     // Storyboard
-    fun addStoryboardScene(title: String, notes: String, scriptText: String, instructions: String, durationSec: Int) {
-        viewModelScope.launch {
-            val idx = _uiState.value.storyboardScenes.size
-            repository.upsertStoryboardScene(
-                StoryboardScene(
-                    id = "sb_${UUID.randomUUID().toString().take(8)}",
-                    orderIndex = idx,
-                    title = title,
-                    notes = notes,
-                    scriptText = scriptText,
-                    recordingInstructions = instructions,
-                    targetDurationSec = durationSec
-                )
-            )
-        }
-    }
+    fun addStoryboardScene(title: String, notes: String, scriptText: String, instructions: String, durationSec: Int) = addStoryboardSceneImpl(title, notes, scriptText, instructions, durationSec)
 
-    fun toggleStoryboardSceneComplete(scene: StoryboardScene) {
-        viewModelScope.launch {
-            repository.upsertStoryboardScene(scene.copy(isCompleted = !scene.isCompleted))
-        }
-    }
+    fun toggleStoryboardSceneComplete(scene: StoryboardScene) = toggleStoryboardSceneCompleteImpl(scene)
 
-    fun moveStoryboardScene(fromIndex: Int, toIndex: Int) {
-        val list = _uiState.value.storyboardScenes.toMutableList()
-        if (fromIndex !in list.indices || toIndex !in list.indices) return
-        val item = list.removeAt(fromIndex)
-        list.add(toIndex, item)
-        viewModelScope.launch { repository.reorderStoryboardScenes(list) }
-    }
+    fun moveStoryboardScene(fromIndex: Int, toIndex: Int) = moveStoryboardSceneImpl(fromIndex, toIndex)
 
-    fun deleteStoryboardScene(id: String) {
-        viewModelScope.launch { repository.deleteStoryboardScene(id) }
-    }
+    fun deleteStoryboardScene(id: String) = deleteStoryboardSceneImpl(id)
 
-    fun loadSceneIntoTeleprompter(scene: StoryboardScene) {
-        viewModelScope.launch {
-            val saved = repository.upsertScript(
-                TeleprompterScript(
-                    id = "scr_sb_${scene.id}",
-                    title = scene.title,
-                    body = scene.scriptText.ifBlank { scene.notes.ifBlank { scene.recordingInstructions } },
-                    category = "Storyboard"
-                )
-            )
-            _uiState.update {
-                it.copy(
-                    activeScriptId = saved.id,
-                    teleprompter = it.teleprompter.copy(visible = true, isExpanded = true),
-                    showStoryboardSheet = false
-                )
-            }
-        }
-    }
+    fun loadSceneIntoTeleprompter(scene: StoryboardScene) = loadSceneIntoTeleprompterImpl(scene)
 
-    fun openScriptInTeleprompter(scriptId: String) {
-        _uiState.update {
-            it.copy(
-                activeScriptId = scriptId,
-                teleprompter = it.teleprompter.copy(visible = true, isExpanded = true)
-            )
-        }
-        viewModelScope.launch { repository.saveLastActiveScriptId(scriptId) }
-    }
+    fun openScriptInTeleprompter(scriptId: String) = openScriptInTeleprompterImpl(scriptId)
 
-    fun launchTeleprompterWithDraftText(draftText: String) {
-        val cleaned = draftText.trim()
-        if (cleaned.isBlank()) {
-            _uiState.update {
-                it.copy(teleprompter = it.teleprompter.copy(visible = true, isExpanded = true))
-            }
-            return
-        }
-        viewModelScope.launch {
-            val saved = repository.upsertScript(
-                TeleprompterScript(
-                    id = "scr_home_draft",
-                    title = "Home Script",
-                    body = cleaned,
-                    category = "Creator Draft"
-                )
-            )
-            _uiState.update { cur ->
-                val targetMode = if (cur.captureMode.isStillCaptureMode) CameraCaptureMode.VIDEO else cur.captureMode
-                cur.copy(
-                    captureMode = targetMode,
-                    activeScriptId = saved.id,
-                    teleprompter = cur.teleprompter.copy(visible = true, isExpanded = true),
-                    statusBanner = "Script ready in Teleprompter"
-                )
-            }
-        }
-    }
+    fun launchTeleprompterWithDraftText(draftText: String) = launchTeleprompterWithDraftTextImpl(draftText)
 
     fun applyRecordingPreset(
         resolution: CameraResolution,
@@ -3446,63 +2733,11 @@ class CameraViewModel(
         speed: CameraSpeedMode,
         filterId: String,
         label: String
-    ) {
-        val state = _uiState.value
-        val nextQuality = state.quality.copy(
-            resolution = if (resolution in state.capabilities.supportedResolutions) resolution else state.quality.resolution,
-            fps = if (fps in state.capabilities.supportedFps) fps else 30
-        )
-        _uiState.update {
-            it.copy(
-                quality = nextQuality,
-                speedMode = speed,
-                activeFilterId = filterId,
-                statusBanner = "Preset applied: $label"
-            )
-        }
-        viewModelScope.launch { repository.saveQuality(nextQuality) }
-    }
+    ) = applyRecordingPresetImpl(resolution, fps, speed, filterId, label)
 
-    fun loadStoryboardTemplate(templateTitle: String, sceneSpecs: List<Triple<String, String, Int>>) {
-        viewModelScope.launch {
-            val baseOrder = _uiState.value.storyboardScenes.size
-            val created = sceneSpecs.mapIndexed { idx, (title, script, durationSec) ->
-                repository.upsertStoryboardScene(
-                    StoryboardScene(
-                        id = "sb_${UUID.randomUUID().toString().take(8)}",
-                        orderIndex = baseOrder + idx,
-                        title = title,
-                        notes = templateTitle,
-                        scriptText = script,
-                        recordingInstructions = "Hold steady & speak clearly",
-                        targetDurationSec = durationSec
-                    )
-                )
-            }
-            created.firstOrNull()?.let { firstScene ->
-                loadSceneIntoTeleprompter(firstScene)
-            }
-            _uiState.update {
-                it.copy(statusBanner = "Storyboard \"$templateTitle\" loaded (${created.size} scenes)")
-            }
-        }
-    }
+    fun loadStoryboardTemplate(templateTitle: String, sceneSpecs: List<Triple<String, String, Int>>) = loadStoryboardTemplateImpl(templateTitle, sceneSpecs)
 
-    fun openSavedTakeInEditor(take: RecordedTake, onProjectReady: (EditorProject) -> Unit) {
-        viewModelScope.launch {
-            val project = recordingProcessor.buildEditorProjectFromTakes(
-                projectName = "Take ${take.id.takeLast(4)}",
-                takes = listOf(take),
-                aspectRatio = AspectRatioPreset.PORTRAIT_9_16,
-                resolution = if (take.height >= 2160) CameraResolution.UHD_4K else CameraResolution.FHD_1080P,
-                fps = take.fps,
-                notes = ""
-            )
-            withContext(Dispatchers.Main) {
-                onProjectReady(project)
-            }
-        }
-    }
+    fun openSavedTakeInEditor(take: RecordedTake, onProjectReady: (EditorProject) -> Unit) = openSavedTakeInEditorImpl(take, onProjectReady)
 
     override fun onCleared() {
         super.onCleared()

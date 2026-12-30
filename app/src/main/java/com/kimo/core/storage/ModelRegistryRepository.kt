@@ -14,7 +14,80 @@ import kotlinx.coroutines.flow.first
 class ModelRegistryRepository(
     private val modelRegistryDao: ModelRegistryDao
 ) {
-    val catalog: List<LocalModelSpec> = listOf(
+    val catalog: List<LocalModelSpec> = BUILT_IN_CATALOG
+
+    companion object {
+        private val DIRECT_BINARY_EXTENSIONS = listOf(".onnx", ".tflite", ".cact", ".txt", ".bin", ".zip")
+        private val SHA256_REGEX = Regex("^[a-fA-F0-9]{64}$")
+
+        fun hasDirectBinaryUrl(url: String): Boolean {
+            val trimmed = url.trim().lowercase()
+            if (trimmed.startsWith("system://")) return true
+            if (!trimmed.startsWith("https://")) return false
+            val pathOnly = trimmed.substringBefore('?').substringBefore('#')
+            return DIRECT_BINARY_EXTENSIONS.any { pathOnly.endsWith(it) }
+        }
+
+        fun isDirectDownloadable(spec: LocalModelSpec): Boolean {
+            return hasDirectBinaryUrl(spec.downloadUrl) &&
+                spec.companionFiles.all { hasDirectBinaryUrl(it.downloadUrl) }
+        }
+
+        fun totalInstallSizeMb(spec: LocalModelSpec): Double {
+            val companionSum = spec.companionFiles.sumOf { it.approxSizeMb.coerceAtLeast(0.0) }
+            return spec.approxSizeMb.coerceAtLeast(0.0) + companionSum
+        }
+
+        fun recommendedStarterSpecs(specs: List<LocalModelSpec> = BUILT_IN_CATALOG): List<LocalModelSpec> {
+            return specs.filter { it.isRecommendedStarter && isDirectDownloadable(it) }
+        }
+
+        fun validateModelSpec(spec: LocalModelSpec): List<String> {
+            val errors = mutableListOf<String>()
+            if (spec.id.isBlank()) errors += "blank id"
+            if (spec.name.isBlank()) errors += "${spec.id}: blank name"
+            if (spec.version.isBlank()) errors += "${spec.id}: blank version"
+            if (spec.approxSizeMb < 0.0) errors += "${spec.id}: negative size"
+            if (spec.licenseName.isBlank()) errors += "${spec.id}: missing license"
+            if (spec.languages.isEmpty()) errors += "${spec.id}: missing languages"
+            val sha = spec.expectedSha256
+            if (sha != null && !SHA256_REGEX.matches(sha)) {
+                errors += "${spec.id}: invalid expectedSha256 format"
+            }
+            if (spec.isRecommendedStarter && !isDirectDownloadable(spec)) {
+                errors += "${spec.id}: recommended starter lacks direct binary URL"
+            }
+            val companionNames = spec.companionFiles.map { it.fileName }
+            if (companionNames.size != companionNames.toSet().size) {
+                errors += "${spec.id}: duplicate companion file names"
+            }
+            spec.companionFiles.forEach { cf ->
+                if (!hasDirectBinaryUrl(cf.downloadUrl)) {
+                    errors += "${spec.id}: companion ${cf.fileName} lacks direct binary URL"
+                }
+                if (cf.approxSizeMb < 0.0) {
+                    errors += "${spec.id}: companion ${cf.fileName} has negative size"
+                }
+            }
+            return errors
+        }
+
+        fun validateCatalogIntegrity(specs: List<LocalModelSpec> = BUILT_IN_CATALOG): List<String> {
+            val errors = mutableListOf<String>()
+            val dupes = specs.groupBy { it.id }.filterValues { it.size > 1 }.keys
+            if (dupes.isNotEmpty()) {
+                errors += "duplicate model IDs: ${dupes.joinToString()}"
+            }
+            if (recommendedStarterSpecs(specs).isEmpty()) {
+                errors += "catalog must include at least one direct-downloadable recommended starter"
+            }
+            specs.forEach { spec ->
+                errors += validateModelSpec(spec)
+            }
+            return errors
+        }
+
+        val BUILT_IN_CATALOG: List<LocalModelSpec> = listOf(
         // --- Real Neural Offline Speech-to-Text (ONNX Runtime) ---
         LocalModelSpec(
             id = "oriserve_hinglish_swift_onnx",
@@ -80,7 +153,7 @@ class ModelRegistryRepository(
             languages = listOf("auto", "en", "hi", "hi-Latn", "mr", "ta", "bn", "es", "fr"),
             licenseName = "MIT",
             description = "100% offline neural Whisper INT8 speech-to-text running natively on ONNX Runtime for automatic spoken subtitles.",
-            isRecommendedStarter = false,
+            isRecommendedStarter = true,
             companionFiles = listOf(
                 ModelCompanionFile(
                     fileName = "tiny-decoder.int8.onnx",
@@ -171,7 +244,7 @@ class ModelRegistryRepository(
             languages = listOf("multi"),
             licenseName = "Apache-2.0",
             description = "Real neural foreground person segmentation mask for subject isolation and smart composition.",
-            isRecommendedStarter = false
+            isRecommendedStarter = true
         ),
         LocalModelSpec(
             id = "mediapipe_efficientdet_lite0",
@@ -263,8 +336,8 @@ class ModelRegistryRepository(
             expectedSha256 = null,
             languages = listOf("en", "hi"),
             licenseName = "CC-BY-4.0 / MIT",
-            description = "Compact offline bilingual subtitle translation pack preserving cue timings.",
-            isRecommendedStarter = true
+            description = "Optional community EN↔HI archive reference (built-in ML Kit on-device translation runs automatically without downloading this pack).",
+            isRecommendedStarter = false
         ),
         LocalModelSpec(
             id = "android_offline_tts",
@@ -279,7 +352,8 @@ class ModelRegistryRepository(
             licenseName = "Android Platform",
             description = "Uses installed offline system voices for private voiceover generation."
         )
-    )
+        )
+    }
 
     val templatePresets: List<MotionTemplatePreset> =
         com.kimo.core.motion.MotionTemplateCatalog.allTemplates

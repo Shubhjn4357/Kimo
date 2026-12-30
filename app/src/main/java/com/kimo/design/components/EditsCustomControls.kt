@@ -132,6 +132,7 @@ fun EditsCustomSwitch(
     Box(
         contentAlignment = Alignment.CenterStart,
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .size(width = 42.dp, height = 24.dp)
             .alpha(if (enabled) 1f else 0.45f)
             .clip(CircleShape)
@@ -578,6 +579,7 @@ fun <T> EditsCustomSegmentedBar(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = itemMod
+                    .minimumInteractiveComponentSize()
                     .defaultMinSize(minHeight = 38.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(bgColor)
@@ -634,6 +636,7 @@ fun EditsCustomChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .defaultMinSize(minHeight = 36.dp)
             .alpha(if (enabled) 1f else 0.45f)
             .clip(RoundedCornerShape(10.dp))
@@ -695,6 +698,7 @@ fun EditsCustomActionPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .defaultMinSize(minHeight = 40.dp)
             .alpha(if (enabled) 1f else 0.45f)
             .clip(RoundedCornerShape(12.dp))
@@ -812,6 +816,7 @@ fun EditsCustomDrawerHeader(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable {

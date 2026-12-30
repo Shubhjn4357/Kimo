@@ -462,22 +462,38 @@ object StudioEffectBuilder {
                     val end = clip.timelineStartUs + TimelineEngine.clipDurationUs(clip)
                     presentationTimeUs in clip.timelineStartUs until end
                 }
-                val alpha = if (activeClip != null) {
+                val (alpha, trScaleX, trScaleY, trOffsetX) = if (activeClip != null) {
                     val durUs = TimelineEngine.clipDurationUs(activeClip)
-                    MotionCurveEvaluator.evaluateEffectiveOpacityAt(
+                    val localUs = (presentationTimeUs - activeClip.timelineStartUs).coerceAtLeast(0L)
+                    val baseAlpha = MotionCurveEvaluator.evaluateEffectiveOpacityAt(
                         clip = activeClip,
-                        localTimeOffsetUs = (presentationTimeUs - activeClip.timelineStartUs).coerceAtLeast(0L),
+                        localTimeOffsetUs = localUs,
                         clipDurationUs = durUs
                     )
+                    val tr = com.kimo.core.motion.TimelineTransitionLibrary.evaluateClipTransitions(
+                        inTransition = activeClip.inTransition,
+                        outTransition = activeClip.outTransition,
+                        localUs = localUs,
+                        clipDurationUs = durUs
+                    )
+                    listOf(
+                        (baseAlpha * tr.alpha).coerceIn(0f, 1f),
+                        tr.scaleX.coerceIn(0.2f, 2.5f),
+                        tr.scaleY.coerceIn(0.2f, 2.5f),
+                        tr.translateXFraction.coerceIn(-1f, 1f)
+                    )
                 } else {
-                    if (inputId == 0) 1f else 0f
+                    listOf(if (inputId == 0) 1f else 0f, 1f, 1f, 0f)
                 }
 
                 // Secondary overlay tracks default to a clean 50% PiP frame if unscaled
+                val baseScaleX = if (inputId > 0 && activeClip != null && activeClip.transform.scaleX == 1f && activeClip.keyframes.isEmpty()) 0.5f else 1f
+                val baseScaleY = if (inputId > 0 && activeClip != null && activeClip.transform.scaleX == 1f && activeClip.keyframes.isEmpty()) 0.5f else 1f
                 val builder = StaticOverlaySettings.Builder()
                     .setAlphaScale(alpha)
-                if (inputId > 0 && activeClip != null && activeClip.transform.scaleX == 1f && activeClip.keyframes.isEmpty()) {
-                    builder.setScale(0.5f, 0.5f)
+                    .setScale(baseScaleX * trScaleX, baseScaleY * trScaleY)
+                if (kotlin.math.abs(trOffsetX) > 0.001f) {
+                    builder.setBackgroundFrameAnchor(trOffsetX, 0f)
                 }
                 return builder.build()
             }

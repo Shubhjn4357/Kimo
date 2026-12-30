@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -181,6 +182,7 @@ internal fun StudioTopHeaderRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minHeight = 44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { onShowProjectDropdownChange(true) }
@@ -312,6 +314,7 @@ internal fun StudioTopHeaderRow(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minWidth = 44.dp, minHeight = 40.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { onShowFormatPopoverChange(true) }
@@ -479,6 +482,7 @@ internal fun StudioTopHeaderRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .defaultMinSize(minHeight = 36.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.onBackground)

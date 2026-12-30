@@ -683,19 +683,25 @@ fun CameraProRightDrawer(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
+                                    .minimumInteractiveComponentSize()
                                     .clickable {
                                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                                         onExpandedChange(false)
                                     }
                             ) {
-                                Icon(
-                                    imageVector = AppIcons.Close,
-                                    contentDescription = "Close Pro drawer",
-                                    tint = Color.White.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Close,
+                                        contentDescription = "Close Pro drawer",
+                                        tint = Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
 

@@ -29,6 +29,7 @@ import com.kimo.core.ui.icons.AppIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -214,13 +215,18 @@ fun GeminiDottedSheetOverlay(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .heightIn(min = 36.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.10f))
+                                .minimumInteractiveComponentSize()
                                 .clickable(onClick = onCancel)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
                                 .testTag("ai_canvas_cancel_btn")
                         ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -237,6 +243,7 @@ fun GeminiDottedSheetOverlay(
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                            }
                             }
                         }
                     }

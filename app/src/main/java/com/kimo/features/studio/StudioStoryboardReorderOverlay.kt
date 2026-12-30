@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -267,11 +268,7 @@ fun StudioStoryboardReorderBar(
                                 val canMoveRight = index < orderedClips.lastIndex
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (canMoveLeft) Color.White.copy(alpha = 0.08f) else Color.Transparent
-                                        )
+                                        .minimumInteractiveComponentSize()
                                         .clickable(enabled = canMoveLeft) {
                                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                                             onReorderClipInTrack(primaryTrack.id, index, index - 1)
@@ -279,12 +276,22 @@ fun StudioStoryboardReorderBar(
                                         .testTag("storyboard_move_left_$index"),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = AppIcons.ChevronLeft,
-                                        contentDescription = "Move clip left",
-                                        tint = if (canMoveLeft) Color.White else Color.White.copy(alpha = 0.22f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (canMoveLeft) Color.White.copy(alpha = 0.08f) else Color.Transparent
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.ChevronLeft,
+                                            contentDescription = "Move clip left",
+                                            tint = if (canMoveLeft) Color.White else Color.White.copy(alpha = 0.22f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                                 Text(
                                     text = "Swap",
@@ -293,11 +300,7 @@ fun StudioStoryboardReorderBar(
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (canMoveRight) Color.White.copy(alpha = 0.08f) else Color.Transparent
-                                        )
+                                        .minimumInteractiveComponentSize()
                                         .clickable(enabled = canMoveRight) {
                                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                                             onReorderClipInTrack(primaryTrack.id, index, index + 1)
@@ -305,12 +308,22 @@ fun StudioStoryboardReorderBar(
                                         .testTag("storyboard_move_right_$index"),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = AppIcons.ChevronRight,
-                                        contentDescription = "Move clip right",
-                                        tint = if (canMoveRight) Color.White else Color.White.copy(alpha = 0.22f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (canMoveRight) Color.White.copy(alpha = 0.08f) else Color.Transparent
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.ChevronRight,
+                                            contentDescription = "Move clip right",
+                                            tint = if (canMoveRight) Color.White else Color.White.copy(alpha = 0.22f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

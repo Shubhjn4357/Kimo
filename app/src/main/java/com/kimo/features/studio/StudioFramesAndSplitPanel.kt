@@ -254,7 +254,7 @@ fun StudioFramesAndSplitPanel(
                             .testTag("studio_frame_card_${spec.id.name.lowercase()}")
                     ) {
                         if (previewModel != null) {
-                            AsyncImage(
+                            StudioPreviewModelImage(
                                 model = previewModel,
                                 contentDescription = spec.name,
                                 contentScale = ContentScale.Crop,

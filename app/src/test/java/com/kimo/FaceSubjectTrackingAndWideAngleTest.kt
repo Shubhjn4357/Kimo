@@ -67,8 +67,10 @@ class FaceSubjectTrackingAndWideAngleTest {
         assertTrue(StudioToolOption.TRACKING in StudioGlobalHub.EFFECTS.tools)
         assertTrue(StudioToolOption.TRACKING in StudioDockHierarchy.resolvePrimaryClipTools(TrackType.VIDEO))
 
-        assertEquals(StudioToolOption.TRANSFORM, overlayTools.first())
-        assertEquals(StudioToolOption.EDIT_TEXT, textTools.first())
+        assertEquals(StudioToolOption.CUT, overlayTools.first())
+        assertTrue(StudioToolOption.TRANSFORM in overlayTools)
+        assertEquals(StudioToolOption.CUT, textTools.first())
+        assertTrue(StudioToolOption.EDIT_TEXT in textTools)
     }
 
     @Test

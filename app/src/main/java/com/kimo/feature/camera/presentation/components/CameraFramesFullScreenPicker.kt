@@ -160,20 +160,26 @@ fun CameraFrameChevronPill(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
+                    .minimumInteractiveComponentSize()
                     .clickable {
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onClearFrame()
                     }
                     .testTag("camera_frames_quick_clear")
             ) {
-                Icon(
-                    imageVector = AppIcons.Close,
-                    contentDescription = "Turn off frame",
-                    tint = Color.White.copy(alpha = 0.72f),
-                    modifier = Modifier.size(14.dp)
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Close,
+                        contentDescription = "Turn off frame",
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
     }
@@ -604,14 +610,9 @@ fun CameraFramesFullScreenCardPicker(
                         label = "picker_dot_w_$idx"
                     )
                     Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .height(7.dp)
-                            .width(dotWidth)
-                            .clip(CircleShape)
-                            .background(
-                                if (isCurrent) PickerAccentRed
-                                else Color.White.copy(alpha = 0.28f)
-                            )
+                            .minimumInteractiveComponentSize()
                             .clickable {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                                 scope.launch {
@@ -625,7 +626,18 @@ fun CameraFramesFullScreenCardPicker(
                                     }
                                 }
                             }
-                    )
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .height(7.dp)
+                                .width(dotWidth)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isCurrent) PickerAccentRed
+                                    else Color.White.copy(alpha = 0.28f)
+                                )
+                        )
+                    }
                 }
             }
 

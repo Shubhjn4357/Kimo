@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,12 +48,13 @@ import com.kimo.core.ui.icons.AudioIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 
-private val ChromeCompoundTeal = Color(0xFF14B8A6)
-private val ChromeSlipCyan = Color(0xFF38BDF8)
-private val ChromeSlideAmber = Color(0xFFF59E0B)
-private val ChromeEnvelopeEmerald = Color(0xFF34D399)
-private val ChromeMarkerGold = Color(0xFFF5C451)
+private val ChromeCompoundTeal = KimoPalette.TimelineCompoundTeal
+private val ChromeSlipCyan = KimoPalette.TimelineSlipCyan
+private val ChromeSlideAmber = KimoPalette.TimelineSlideAmber
+private val ChromeEnvelopeEmerald = KimoPalette.TimelineEnvelopeEmerald
+private val ChromeMarkerGold = KimoPalette.TimelineMarkerGold
 
 /**
  * Phase 1 Decluttered Timeline Top Strip:
@@ -153,6 +155,7 @@ internal fun StudioSlimTimelineControlStrip(
                         shape = CircleShape,
                         color = ChromeCompoundTeal,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .defaultMinSize(minHeight = 28.dp)
                             .testTag("timeline_create_compound_pill")
                     ) {
@@ -164,14 +167,14 @@ internal fun StudioSlimTimelineControlStrip(
                             Icon(
                                 imageVector = EditorIcons.Layers,
                                 contentDescription = "Create Compound Clip",
-                                tint = Color(0xFF061312),
+                                tint = KimoPalette.TimelineOnCompoundDark,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = "Compound ($selectedMultiCount)",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF061312)
+                                color = KimoPalette.TimelineOnCompoundDark
                             )
                         }
                     }
@@ -228,7 +231,7 @@ internal fun StudioSlimTimelineControlStrip(
                             onUngroupSelectedCompound()
                         },
                         shape = CircleShape,
-                        color = Color(0xFF171A21),
+                        color = KimoPalette.CameraTraySurface,
                         border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeCompoundTeal.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 28.dp)
@@ -303,7 +306,7 @@ internal fun StudioSlimTimelineControlStrip(
                 if (onJumpToPrevBeat != null) {
                     ActiveTimelineModePill(
                         label = "‹ Beat",
-                        accentColor = Color(0xFFFFD166),
+                        accentColor = KimoPalette.TimelineBeatGold,
                         hapticsEnabled = hapticsEnabled,
                         onClick = onJumpToPrevBeat,
                         testTag = "timeline_jump_prev_beat_chip"
@@ -312,7 +315,7 @@ internal fun StudioSlimTimelineControlStrip(
                 if (onToggleBeatMarkerAtPlayhead != null) {
                     ActiveTimelineModePill(
                         label = "+ Beat ($beatMarkerCount)",
-                        accentColor = if (beatSnapEnabled) Color(0xFFFFD166) else Color(0xFFA1ACBF),
+                        accentColor = if (beatSnapEnabled) KimoPalette.TimelineBeatGold else KimoPalette.TextSecondary,
                         hapticsEnabled = hapticsEnabled,
                         onClick = onToggleBeatMarkerAtPlayhead,
                         testTag = "timeline_pin_beat_chip"
@@ -321,7 +324,7 @@ internal fun StudioSlimTimelineControlStrip(
                 if (onJumpToNextBeat != null) {
                     ActiveTimelineModePill(
                         label = "Beat ›",
-                        accentColor = Color(0xFFFFD166),
+                        accentColor = KimoPalette.TimelineBeatGold,
                         hapticsEnabled = hapticsEnabled,
                         onClick = onJumpToNextBeat,
                         testTag = "timeline_jump_next_beat_chip"
@@ -338,6 +341,7 @@ internal fun StudioSlimTimelineControlStrip(
                     shape = CircleShape,
                     color = Color.White.copy(alpha = 0.08f),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minHeight = 26.dp)
                         .testTag("timeline_selected_clip_chip")
                 ) {
@@ -378,7 +382,7 @@ internal fun StudioSlimTimelineControlStrip(
                     color = if (showModesPopover || hasNonDefaultProMode) {
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                     } else {
-                        Color(0xFF161922)
+                        KimoPalette.CameraHudSurface
                     },
                     border = if (LocalStudioBorderless.current) {
                         null
@@ -537,9 +541,9 @@ internal fun StudioTimelineModesPopover(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF131720),
+        containerColor = KimoPalette.StudioSurface,
         shape = RoundedCornerShape(16.dp),
-        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, Color(0xFF2D3546)),
+        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, KimoPalette.StudioOutline),
         modifier = Modifier
             .widthIn(min = 268.dp, max = 310.dp)
             .testTag("studio_timeline_modes_popover")
@@ -552,7 +556,7 @@ internal fun StudioTimelineModesPopover(
                 text = "Timeline Modes",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFF4F7FB)
+                color = KimoPalette.TextPrimary
             )
 
             // 1. Trim Mode selector (Normal | Slip | Slide)
@@ -561,13 +565,13 @@ internal fun StudioTimelineModesPopover(
                     Text(
                         text = "Trim Behavior",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFA1ACBF)
+                        color = KimoPalette.TextSecondary
                     )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF0B0D12))
+                            .background(KimoPalette.StudioCharcoal)
                             .padding(3.dp)
                             .testTag("timeline_trim_mode_selector"),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -687,7 +691,7 @@ internal fun StudioTimelineModesPopover(
                         TimelinePopoverTogglePill(
                             title = "Beat Snap",
                             checked = beatSnapEnabled,
-                            accentColor = Color(0xFFFFD166),
+                            accentColor = KimoPalette.TimelineBeatGold,
                             hapticsEnabled = hapticsEnabled,
                             onToggle = { onToggleBeatSnap(!beatSnapEnabled) },
                             modifier = Modifier.weight(1f),
@@ -708,7 +712,7 @@ internal fun StudioTimelineModesPopover(
                     TimelinePopoverActionChip(
                         label = if (beatMarkerCount > 0) "+ Beat ($beatMarkerCount)" else "+ Beat",
                         icon = AudioIcons.MusicNote,
-                        accentColor = Color(0xFFFFD166),
+                        accentColor = KimoPalette.TimelineBeatGold,
                         hapticsEnabled = hapticsEnabled,
                         onClick = {
                             onToggleBeatMarkerAtPlayhead()
@@ -755,7 +759,7 @@ internal fun StudioTimelineModesPopover(
                 Text(
                     text = "Selected Clip",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFA1ACBF)
+                    color = KimoPalette.TextSecondary
                 )
                 Row(
                     modifier = Modifier
@@ -862,7 +866,7 @@ private fun TimelinePopoverTogglePill(
             onToggle()
         },
         shape = RoundedCornerShape(10.dp),
-        color = if (checked) accentColor.copy(alpha = 0.16f) else Color(0xFF1B202C),
+        color = if (checked) accentColor.copy(alpha = 0.16f) else KimoPalette.StudioSurfaceElevated,
         border = if (LocalStudioBorderless.current) {
             null
         } else {
@@ -884,7 +888,7 @@ private fun TimelinePopoverTogglePill(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = if (checked) accentColor else Color(0xFFD5DCE8),
+                color = if (checked) accentColor else KimoPalette.TimelineToggleTextOff,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -892,7 +896,7 @@ private fun TimelinePopoverTogglePill(
                 text = if (checked) "ON" else "OFF",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (checked) accentColor else Color(0xFF6B768B)
+                color = if (checked) accentColor else KimoPalette.TextMuted
             )
         }
     }
@@ -915,7 +919,7 @@ private fun TimelinePopoverActionChip(
             onClick()
         },
         shape = RoundedCornerShape(10.dp),
-        color = Color(0xFF1B202C),
+        color = KimoPalette.StudioSurfaceElevated,
         border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, accentColor.copy(alpha = 0.28f)),
         modifier = modifier
             .defaultMinSize(minHeight = 36.dp)

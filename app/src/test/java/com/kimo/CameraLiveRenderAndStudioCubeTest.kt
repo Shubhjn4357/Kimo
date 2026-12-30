@@ -20,6 +20,7 @@ import androidx.camera.core.ExperimentalZeroShutterLag
 import androidx.camera.core.ImageCapture
 import androidx.camera.extensions.ExtensionMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import com.kimo.core.model.ColorGradeSpec
 import com.kimo.design.components.KimoProFilterStrip
 import com.kimo.design.components.ProFilterItem
@@ -2490,10 +2491,14 @@ class CameraLiveRenderAndStudioCubeTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("color_tab_1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("color_toggle_scopes_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("color_live_scopes_card").assertIsDisplayed()
         composeRule.onNodeWithTag("scope_mode_rgb_parade").performClick()
         composeRule.onNodeWithTag("scope_mode_vectorscope").performClick()
-        composeRule.onNodeWithTag("color_log_to_rec709_button").performClick()
+        composeRule.onNodeWithTag("color_log_to_rec709_button").performScrollTo().performClick()
         composeRule.waitForIdle()
 
         assertTrue("Log -> Rec.709 must apply rich contrast & saturation recovery curve", logTo709Applied)
@@ -2895,7 +2900,11 @@ class CameraLiveRenderAndStudioCubeTest {
                     splitCollage = splitState.value,
                     projectCreatedAtMs = 1_765_170_000_000L,
                     playheadUs = 2_000_000L,
-                    previewModel = null,
+                    previewModel = android.graphics.Bitmap.createBitmap(
+                        16,
+                        16,
+                        android.graphics.Bitmap.Config.ARGB_8888
+                    ).asImageBitmap(),
                     hapticsEnabled = false,
                     onUpdateFrame = { frameState.value = it },
                     onUpdateSplitCollage = { splitState.value = it }

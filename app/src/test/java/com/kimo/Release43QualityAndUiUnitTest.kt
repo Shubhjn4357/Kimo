@@ -1,7 +1,8 @@
 package com.kimo
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -233,10 +234,15 @@ class Release43QualityAndUiUnitTest {
         composeRule.waitForIdle()
 
         // Visual workflow profile card & preview detail drilldown
-        composeRule.onNodeWithTag("settings_workflow_profiles_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_workflow_profiles_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_profile_cinema_inspect").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("settings_profile_detail_cinema").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule.mainClock.advanceTimeBy(150L)
+            composeRule.waitForIdle()
+            composeRule.onAllNodesWithTag("settings_profile_detail_cinema").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("settings_profile_detail_cinema").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_stack_back_button").performClick()
         composeRule.waitForIdle()
 

@@ -297,7 +297,7 @@ fun AssetsStickerPickerDrawer(
                                         width = if (isSelected) 2.5.dp else 1.dp,
                                         color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                                     ),
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.minimumInteractiveComponentSize().size(28.dp)
                                 ) {
                                     if (hex == null) {
                                         Box(contentAlignment = Alignment.Center) {

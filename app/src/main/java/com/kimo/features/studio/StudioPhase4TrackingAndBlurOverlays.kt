@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -329,6 +330,7 @@ fun StudioMotionTrackingReticleOverlay(
                     shape = CircleShape,
                     color = emerald,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minHeight = 32.dp)
                         .testTag("tracking_reticle_start_pill")
                 ) {
@@ -562,6 +564,7 @@ fun StudioPrivacyBlurCanvasOverlay(
                     shape = CircleShape,
                     color = cyan,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minHeight = 30.dp)
                         .testTag("privacy_canvas_track_btn")
                 ) {

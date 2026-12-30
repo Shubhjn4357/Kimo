@@ -230,17 +230,23 @@ fun EditsSearchPill(
             if (value.isNotEmpty()) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
+                        .minimumInteractiveComponentSize()
                         .clickable { onValueChange("") },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = AppIcons.Close,
-                        contentDescription = "Clear search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -293,6 +299,7 @@ fun <T> EditsUnderlineTabRow(
                 val label = labelProvider(item)
                 Column(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minHeight = 44.dp)
                         .clickable {
                             KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -480,7 +487,8 @@ fun EditsMediaPreviewRow(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceVariant,
             modifier = Modifier
-                .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
+                .minimumInteractiveComponentSize()
+                .defaultMinSize(minWidth = 48.dp, minHeight = 40.dp)
                 .testTag(addTestTag)
         ) {
             Box(

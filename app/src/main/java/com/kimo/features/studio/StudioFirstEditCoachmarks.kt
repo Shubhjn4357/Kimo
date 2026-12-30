@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -175,6 +176,7 @@ fun StudioFirstEditCoachmarkOverlay(
                         shape = CircleShape,
                         color = Color.White.copy(alpha = 0.08f),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .defaultMinSize(minHeight = 28.dp)
                             .testTag("coachmark_skip_button")
                     ) {

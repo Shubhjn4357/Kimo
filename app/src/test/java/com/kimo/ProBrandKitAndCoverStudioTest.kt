@@ -7,7 +7,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -170,7 +170,6 @@ class ProBrandKitAndCoverStudioTest {
         assertNotNull("Expected extracted primary/secondary palette from logo", extracted)
         assertNotEquals(extracted!!.first, extracted.second)
         logoFile.delete()
-        Unit
     }
 
     @Test
@@ -227,7 +226,6 @@ class ProBrandKitAndCoverStudioTest {
         outFile.delete()
         srcPhoto.delete()
         logoFile.delete()
-        Unit
     }
 
     @Test

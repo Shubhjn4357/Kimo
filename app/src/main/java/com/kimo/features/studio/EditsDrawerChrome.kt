@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 
 internal data class EditsIconTabItem<T>(
     val value: T,
@@ -81,7 +82,7 @@ internal fun <T> EditsIconTabBar(
                 label = "edits_icon_tab_bg"
             )
             val iconTint by animateColorAsState(
-                targetValue = if (isSelected) Color(0xFF111318) else Color.White.copy(alpha = 0.80f),
+                targetValue = if (isSelected) KimoPalette.OnAccentDark else Color.White.copy(alpha = 0.80f),
                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 label = "edits_icon_tab_tint"
             )
@@ -138,7 +139,7 @@ internal fun <T> EditsIconTabBar(
                                     )
                                     .border(
                                         width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) Color(0xFF111318).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.25f),
+                                        color = if (isSelected) KimoPalette.OnAccentDark.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.25f),
                                         shape = CircleShape
                                     )
                             )
@@ -187,7 +188,7 @@ internal fun EditsCleanGridCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF1F2126),
+        color = KimoPalette.StudioSurfaceElevated,
         border = if (selected) {
             BorderStroke(2.dp, Color.White)
         } else if (!LocalStudioBorderless.current) {

@@ -244,7 +244,7 @@ fun StudioDoodlePanel(
                     shape = CircleShape,
                     color = if (strokeCount > 0) Color.White else Color.White.copy(alpha = 0.16f),
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(48.dp)
                         .testTag("doodle_save_btn")
                 ) {
                     Row(

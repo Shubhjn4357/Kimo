@@ -3,10 +3,12 @@ package com.kimo
 import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.media3.common.util.UnstableApi
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -280,6 +282,7 @@ class Phase20RobolectricCujTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("studio_edit_history_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("Trim clip").assertIsDisplayed()
+        composeRule.onNodeWithTag("studio_edit_history_list").performScrollToNode(hasTestTag("history_entry_0"))
         composeRule.onNodeWithTag("history_entry_0").performClick()
         assertEquals(0, jumpedIndex)
     }

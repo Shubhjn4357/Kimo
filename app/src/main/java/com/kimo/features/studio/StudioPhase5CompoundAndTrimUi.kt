@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -52,6 +53,7 @@ import com.kimo.core.timeline.TimelineEngine
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -59,9 +61,9 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val CompoundTeal = Color(0xFF14B8A6)
-private val SlipCyan = Color(0xFF38BDF8)
-private val SlideAmber = Color(0xFFF59E0B)
+private val CompoundTeal = KimoPalette.TimelineCompoundTeal
+private val SlipCyan = KimoPalette.TimelineSlipCyan
+private val SlideAmber = KimoPalette.TimelineSlideAmber
 
 @Composable
 fun StudioCompoundBreadcrumbBar(
@@ -75,7 +77,7 @@ fun StudioCompoundBreadcrumbBar(
     if (breadcrumbLabels.isEmpty()) return
     val view = LocalView.current
     Surface(
-        color = Color(0xFF101D1E),
+        color = KimoPalette.TimelineCompoundSurface,
         border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.48f)) else null,
         shape = RoundedCornerShape(10.dp),
         modifier = modifier
@@ -161,7 +163,7 @@ fun StudioCompoundBreadcrumbBar(
                     onUngroupCurrent()
                 },
                 shape = CircleShape,
-                color = Color(0xFF1D232A),
+                color = KimoPalette.StudioSurfaceElevated,
                 border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)) else null,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 28.dp)
@@ -183,6 +185,7 @@ fun StudioCompoundBreadcrumbBar(
                 shape = CircleShape,
                 color = CompoundTeal,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .defaultMinSize(minHeight = 28.dp)
                     .testTag("compound_done_button")
             ) {
@@ -190,7 +193,7 @@ fun StudioCompoundBreadcrumbBar(
                     text = "Done",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF061312),
+                    color = KimoPalette.TimelineOnCompoundDark,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
@@ -216,7 +219,7 @@ fun StudioTrimModeAndCompoundPills(
     if (onTrimModeChange != null) {
         Surface(
             shape = CircleShape,
-            color = Color(0xFF14171E),
+            color = KimoPalette.CameraHudSurface,
             border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)) else null,
             modifier = Modifier
                 .defaultMinSize(minHeight = 28.dp)
@@ -242,6 +245,7 @@ fun StudioTrimModeAndCompoundPills(
                         shape = CircleShape,
                         color = if (active) accentColor.copy(alpha = 0.2f) else Color.Transparent,
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .defaultMinSize(minHeight = 24.dp)
                             .testTag("trim_mode_${mode.name.lowercase()}")
                     ) {
@@ -265,7 +269,7 @@ fun StudioTrimModeAndCompoundPills(
                 onToggleCompoundMultiSelectMode(!isCompoundMultiSelectMode)
             },
             shape = CircleShape,
-            color = if (isCompoundMultiSelectMode) CompoundTeal.copy(alpha = 0.22f) else Color(0xFF171A21),
+            color = if (isCompoundMultiSelectMode) CompoundTeal.copy(alpha = 0.22f) else KimoPalette.CameraTraySurface,
             border = if (!LocalStudioBorderless.current) {
                 BorderStroke(
                     width = 1.dp,
@@ -297,6 +301,7 @@ fun StudioTrimModeAndCompoundPills(
             shape = CircleShape,
             color = CompoundTeal,
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .defaultMinSize(minHeight = 28.dp)
                 .testTag("timeline_create_compound_pill")
         ) {
@@ -308,14 +313,14 @@ fun StudioTrimModeAndCompoundPills(
                 Icon(
                     imageVector = EditorIcons.Layers,
                     contentDescription = "Create Compound Clip",
-                    tint = Color(0xFF061312),
+                    tint = KimoPalette.TimelineOnCompoundDark,
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
                     text = "Compound ($selectedMultiCount)",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF061312)
+                    color = KimoPalette.TimelineOnCompoundDark
                 )
             }
         }
@@ -349,7 +354,7 @@ fun StudioTrimModeAndCompoundPills(
                     onUngroupSelectedCompound()
                 },
                 shape = CircleShape,
-                color = Color(0xFF171A21),
+                color = KimoPalette.CameraTraySurface,
                 border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.55f)) else null,
                 modifier = Modifier
                     .defaultMinSize(minHeight = 28.dp)
@@ -411,7 +416,7 @@ fun StudioSlipDualFramePreviewHud(
 
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Color(0xEB0B0D12),
+        color = KimoPalette.StudioCharcoal.copy(alpha = 0.92f),
         border = if (!LocalStudioBorderless.current) BorderStroke(1.2.dp, SlipCyan.copy(alpha = 0.78f)) else null,
         shadowElevation = 6.dp,
         modifier = modifier.testTag("canvas_slip_dual_hud")
@@ -477,7 +482,7 @@ private fun SlipFrameSlotCard(
             modifier = Modifier
                 .size(width = 88.dp, height = 56.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF171B24))
+                .background(KimoPalette.CameraTraySurface)
         ) {
             when {
                 bitmap != null -> Image(
@@ -526,7 +531,7 @@ fun StudioSlideCutDeltaHud(
     val signRight = if (slidePreview.rightDeltaUs >= 0L) "+" else "-"
     Surface(
         shape = CircleShape,
-        color = Color(0xEB0B0D12),
+        color = KimoPalette.StudioCharcoal.copy(alpha = 0.92f),
         border = if (!LocalStudioBorderless.current) BorderStroke(1.2.dp, SlideAmber.copy(alpha = 0.82f)) else null,
         shadowElevation = 6.dp,
         modifier = modifier.testTag("canvas_slide_delta_hud")

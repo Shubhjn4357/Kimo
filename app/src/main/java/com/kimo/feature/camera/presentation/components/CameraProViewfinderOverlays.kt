@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -451,36 +452,48 @@ fun DualCameraSecondaryOverlay(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                    .minimumInteractiveComponentSize()
                     .clickable(onClick = onSwapCameras)
                     .testTag("dual_cam_swap_button")
             ) {
-                Icon(
-                    imageVector = CameraIcons.FlipCamera,
-                    contentDescription = "Swap dual cameras",
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp)
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.36f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = CameraIcons.FlipCamera,
+                        contentDescription = "Swap dual cameras",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                    .minimumInteractiveComponentSize()
                     .clickable(onClick = onCloseDualMode)
                     .testTag("dual_cam_close_button")
             ) {
-                Icon(
-                    imageVector = AppIcons.Close,
-                    contentDescription = "Exit Dual-Camera Mode",
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp)
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.36f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.34f), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Close,
+                        contentDescription = "Exit Dual-Camera Mode",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
         Text(

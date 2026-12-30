@@ -306,7 +306,7 @@ fun CreatorWorkflowProfilesSection(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .defaultMinSize(minHeight = 32.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     KimoHaptics.performSnapTick(view, settings.hapticsEnabled)

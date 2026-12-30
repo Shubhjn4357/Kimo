@@ -39,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -533,26 +534,30 @@ fun StackedTemplateCardCarousel(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             if (isFront && isCustomCard && onDeleteCustomTemplate != null) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color.Black.copy(alpha = 0.58f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .clip(CircleShape)
+                                        .minimumInteractiveComponentSize()
                                         .clickable {
                                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                                             onDeleteCustomTemplate(preset.id)
                                         }
                                         .testTag("stacked_template_delete_custom_${preset.id}")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = AppIcons.Delete,
-                                            contentDescription = "Delete custom template",
-                                            tint = Color(0xFFFCA5A5),
-                                            modifier = Modifier.size(15.dp)
-                                        )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.58f),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = AppIcons.Delete,
+                                                contentDescription = "Delete custom template",
+                                                tint = Color(0xFFFCA5A5),
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }

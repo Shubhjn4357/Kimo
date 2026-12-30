@@ -545,16 +545,22 @@ private fun ChromaKeySubPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(Color(chromaKey.keyColorHex))
+                .minimumInteractiveComponentSize()
                 .clickable {
                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                     onToggleEyedropper(!isEyedropperActive)
                 }
                 .testTag("chroma_current_color_swatch")
-        )
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(Color(chromaKey.keyColorHex))
+            )
+        }
         Spacer(modifier = Modifier.width(4.dp))
         CHROMA_PRESET_COLORS.forEach { (name, hex) ->
             val selected = chromaKey.enabled && chromaKey.keyColorHex == hex

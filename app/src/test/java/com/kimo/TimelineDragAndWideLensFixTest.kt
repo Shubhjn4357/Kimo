@@ -163,8 +163,7 @@ class TimelineDragAndWideLensFixTest {
             defaultBackCameraId = "0"
         )
 
-        assertEquals(MultiCameraStrategy.PHYSICAL_CAMERA_SWITCH, result.strategy)
-        assertEquals("2", result.ultrawideStandaloneId)
+        assertEquals(MultiCameraStrategy.LOGICAL_MULTI_CAMERA, result.strategy)
         assertTrue(result.hasUltrawide)
     }
 

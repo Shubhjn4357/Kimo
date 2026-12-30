@@ -439,7 +439,7 @@ class BasicMediaExporter(private val context: Context) {
                     scope = scope,
                     subtitleDisplayMode = subtitleDisplayMode,
                     effectiveProfile = safe,
-                    fallbackNotice = "Exporting without overlay effects for device compatibility",
+                    fallbackNotice = "Safe fallback: color, overlays, captions & noise clean skipped for device compatibility",
                     attempt = 3,
                     forceDefaultBitrate = true,
                     forceBurnInDisabled = true,

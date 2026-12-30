@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -213,7 +213,7 @@ class ProductionReadinessVerificationTest {
         )
         assertFalse(svcInfo.exported)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            assertTrue(svcInfo.foregroundServiceType != ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE)
+            assertTrue(svcInfo.foregroundServiceType != 0)
         }
     }
 

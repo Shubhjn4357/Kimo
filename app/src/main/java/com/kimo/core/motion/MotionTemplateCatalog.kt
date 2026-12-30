@@ -4,8 +4,8 @@ import com.kimo.core.model.AspectRatioPreset
 import com.kimo.core.model.MotionTemplatePreset
 
 /**
- * Curated library of 224 ready-to-use parameterized motion & creator templates across
- * 14 categories (16 distinct recipes per category), inspired by Instagram Edits, CapCut Pro,
+ * Curated library of ready-to-use parameterized motion & creator templates across
+ * 18 categories (260+ distinct recipes), inspired by Instagram Edits, CapCut Pro,
  * and modern 2027 editorial motion design.
  *
  * Every template maps to a real built-in [com.kimo.core.color.ColorGradingEngine] preset,
@@ -56,7 +56,7 @@ object MotionTemplateCatalog {
             colorPresetId = "cinematic_teal_amber",
             motionPresetId = "KEN_BURNS",
             subtitleTemplateId = "cinema_sub",
-            transitionType = "dissolve",
+            transitionType = "cross_dissolve",
             accentHex = 0xFFE2955AL,
             secondaryHex = 0xFF0E4D64L,
             headlineSample = "STORY CHAPTER 01",
@@ -73,7 +73,7 @@ object MotionTemplateCatalog {
             colorPresetId = "product_luxury_dark",
             motionPresetId = "ZOOM_IN_FOCUS",
             subtitleTemplateId = "gold_luxe",
-            transitionType = "flash_white",
+            transitionType = "flash",
             accentHex = 0xFFFFD166L,
             secondaryHex = 0xFF1A1712L,
             headlineSample = "SPOTLIGHT EDITION",
@@ -107,7 +107,7 @@ object MotionTemplateCatalog {
             colorPresetId = "moody_obsidian",
             motionPresetId = "SPRING_POP",
             subtitleTemplateId = "hormozi",
-            transitionType = "whip_left",
+            transitionType = "whip_pan",
             accentHex = 0xFF00BF49L,
             secondaryHex = 0xFFFFFFFFL,
             headlineSample = "CREATE WITH MOTION",
@@ -124,7 +124,7 @@ object MotionTemplateCatalog {
             colorPresetId = "doc_true_neutral",
             motionPresetId = "TILT_FLOAT",
             subtitleTemplateId = "editorial_serif",
-            transitionType = "fade_black",
+            transitionType = "dip_black",
             accentHex = 0xFFE6C888L,
             secondaryHex = 0xFF1F242DL,
             headlineSample = "FIELD DOCUMENTARY",
@@ -141,7 +141,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("social_viral_punch", "cinematic_teal_amber", "warm_golden_hour", "night_neon_tokyo"),
             motionIds = listOf("SPRING_POP", "ZOOM_IN_FOCUS", "PULSE_SPOTLIGHT", "PAN_LEFT"),
             subtitleIds = listOf("hormozi", "mrbeast", "crimson_hook", "karaoke_pop"),
-            transitions = listOf("zoom_in", "whip_left", "flash_white", "slide_up"),
+            transitions = listOf("zoom_in", "whip_pan", "flash", "slide_up"),
             palettes = listOf(0xFFEF232CL to 0xFFFFFFFFL, 0xFF00BF49L to 0xFF101820L, 0xFFFFCA28L to 0xFF18140CL, 0xFFFF2D6FL to 0xFF1A0D18L),
             tagsPool = listOf("Reels", "3s Hook", "Retention", "Edits Ready"),
             items = listOf(
@@ -171,7 +171,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("social_viral_punch", "night_neon_tokyo", "moody_obsidian", "cinematic_anamorphic"),
             motionIds = listOf("PULSE_SPOTLIGHT", "ZOOM_IN_FOCUS", "ZOOM_OUT_REVEAL", "SPRING_POP"),
             subtitleIds = listOf("tiktok", "edits_clean", "outline_bold", "electric_lime"),
-            transitions = listOf("whip_left", "zoom_in", "zoom_out", "glitch"),
+            transitions = listOf("whip_pan", "zoom_in", "zoom_out", "rgb_glitch"),
             palettes = listOf(0xFF25F4EEL to 0xFFFF006EL, 0xFFB8FF00L to 0xFF0E1408L, 0xFF38BDF8L to 0xFF091526L, 0xFFFF5E3AL to 0xFF200E0EL),
             tagsPool = listOf("Viral", "Velocity", "Beat Sync", "Trending"),
             items = listOf(
@@ -201,7 +201,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("cinematic_teal_amber", "cinematic_anamorphic", "film_kodak_gold", "moody_forest"),
             motionIds = listOf("KEN_BURNS", "ZOOM_OUT_REVEAL", "PAN_LEFT", "TILT_FLOAT"),
             subtitleIds = listOf("cinema_sub", "editorial_serif", "minimal", "gold_luxe"),
-            transitions = listOf("dissolve", "fade_black", "dip_black", "slide_left"),
+            transitions = listOf("cross_dissolve", "dip_black", "dip_black", "slide_left"),
             palettes = listOf(0xFFE2955AL to 0xFF0E4D64L, 0xFF567996L to 0xFF141E2BL, 0xFFD49E54L to 0xFF281F16L, 0xFF81A896L to 0xFF13221CL),
             tagsPool = listOf("24fps", "Anamorphic", "Film Look", "Story"),
             items = listOf(
@@ -230,7 +230,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("moody_obsidian", "social_clean_minimal", "bw_soft_noir", "night_neon_tokyo"),
             motionIds = listOf("SPRING_POP", "PULSE_SPOTLIGHT", "ZOOM_IN_FOCUS", "TILT_FLOAT"),
             subtitleIds = listOf("hormozi", "newspaper_cutout", "highlighter_yellow", "minimal_mono"),
-            transitions = listOf("slide_up", "whip_left", "dissolve", "zoom_in"),
+            transitions = listOf("slide_up", "whip_pan", "cross_dissolve", "zoom_in"),
             palettes = listOf(0xFFFFE135L to 0xFF111318L, 0xFFFFFFFFL to 0xFF0A0B0EL, 0xFF34D399L to 0xFF0B1714L, 0xFFEF232CL to 0xFFF5F3EEL),
             tagsPool = listOf("Kinetic", "Typography", "Words", "Clean"),
             items = listOf(
@@ -259,7 +259,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("product_crisp_commercial", "product_luxury_dark", "warm_terracotta", "social_clean_minimal"),
             motionIds = listOf("ZOOM_IN_FOCUS", "SPRING_POP", "ZOOM_OUT_REVEAL", "PAN_LEFT"),
             subtitleIds = listOf("gold_luxe", "edits_clean", "glass_pill", "highlighter_yellow"),
-            transitions = listOf("flash_white", "zoom_in", "slide_left", "dissolve"),
+            transitions = listOf("flash", "zoom_in", "slide_left", "cross_dissolve"),
             palettes = listOf(0xFFFFD166L to 0xFF14120EL, 0xFF38BDF8L to 0xFF0E1622L, 0xFF2EE6A6L to 0xFF0B1C17L, 0xFFEF232CL to 0xFF1A0E10L),
             tagsPool = listOf("E-Com", "UGC Ad", "Conversion", "Commercial"),
             items = listOf(
@@ -288,7 +288,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("film_fuji_pastel", "warm_golden_hour", "portrait_luminous", "social_clean_minimal"),
             motionIds = listOf("TILT_FLOAT", "KEN_BURNS", "PAN_LEFT", "ZOOM_OUT_REVEAL"),
             subtitleIds = listOf("edits_clean", "minimal", "lavender_soft", "glass_pill"),
-            transitions = listOf("dissolve", "slide_up", "fade_black", "zoom_out"),
+            transitions = listOf("cross_dissolve", "slide_up", "dip_black", "zoom_out"),
             palettes = listOf(0xFFF6C28BL to 0xFF1E1915L, 0xFFC4B5FDL to 0xFF1E172DL, 0xFF91B8A2L to 0xFF14211BL, 0xFF38BDF8L to 0xFF141B26L),
             tagsPool = listOf("Vlog", "Aesthetic", "Daily", "Lifestyle"),
             items = listOf(
@@ -318,7 +318,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("travel_coastline", "travel_alpine", "warm_golden_hour", "film_kodak_gold"),
             motionIds = listOf("ZOOM_OUT_REVEAL", "KEN_BURNS", "PAN_LEFT", "TILT_FLOAT"),
             subtitleIds = listOf("editorial_serif", "sunset_glow", "cinema_sub", "glass_pill"),
-            transitions = listOf("whip_left", "dissolve", "zoom_out", "flash_white"),
+            transitions = listOf("whip_pan", "cross_dissolve", "zoom_out", "flash"),
             palettes = listOf(0xFF38BDF8L to 0xFF0A2538L, 0xFFFF7A3DL to 0xFF281210L, 0xFF34D399L to 0xFF0D221CL, 0xFFE2955AL to 0xFF241B12L),
             tagsPool = listOf("Travel", "Wanderlust", "Drone", "Postcard"),
             items = listOf(
@@ -348,7 +348,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("product_crisp_commercial", "cool_nordic", "moody_obsidian", "social_clean_minimal"),
             motionIds = listOf("SPRING_POP", "ZOOM_IN_FOCUS", "TILT_FLOAT", "KEN_BURNS"),
             subtitleIds = listOf("brand_kit", "glass_pill", "edits_clean", "gold_luxe"),
-            transitions = listOf("dissolve", "slide_left", "zoom_in", "fade_black"),
+            transitions = listOf("cross_dissolve", "slide_left", "zoom_in", "dip_black"),
             palettes = listOf(0xFF38BDF8L to 0xFF0E1726L, 0xFFA8F0D8L to 0xFF0F211CL, 0xFFFFD166L to 0xFF1A160EL, 0xFFFFFFFFL to 0xFF14161CL),
             tagsPool = listOf("Brand Kit", "Agency", "Launch", "Clean"),
             items = listOf(
@@ -377,7 +377,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("portrait_luminous", "portrait_studio_key", "social_viral_punch", "social_clean_minimal"),
             motionIds = listOf("ZOOM_IN_FOCUS", "PULSE_SPOTLIGHT", "KEN_BURNS", "SPRING_POP"),
             subtitleIds = listOf("hormozi", "edits_clean", "mint_fresh", "tiktok"),
-            transitions = listOf("slide_up", "dissolve", "zoom_in", "whip_left"),
+            transitions = listOf("slide_up", "cross_dissolve", "zoom_in", "whip_pan"),
             palettes = listOf(0xFF00BF49L to 0xFF0C1C14L, 0xFFEF232CL to 0xFF1F0C10L, 0xFF2EE6A6L to 0xFF0A1D18L, 0xFF25F4EEL to 0xFF0C1A20L),
             tagsPool = listOf("Talking Head", "Reels", "Shorts", "Creator"),
             items = listOf(
@@ -406,7 +406,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("doc_true_neutral", "doc_journal", "portrait_studio_key", "bw_soft_noir"),
             motionIds = listOf("KEN_BURNS", "TILT_FLOAT", "ZOOM_IN_FOCUS", "PAN_LEFT"),
             subtitleIds = listOf("podcast", "editorial_serif", "minimal", "cinema_sub"),
-            transitions = listOf("dissolve", "fade_black", "dip_black", "slide_left"),
+            transitions = listOf("cross_dissolve", "dip_black", "dip_black", "slide_left"),
             palettes = listOf(0xFF93C5FDL to 0xFF151A24L, 0xFFE6C888L to 0xFF1B1813L, 0xFFA8F0D8L to 0xFF121C1AL, 0xFFE2E8F0L to 0xFF14161CL),
             tagsPool = listOf("Podcast", "Interview", "Editorial", "Clean Voice"),
             items = listOf(
@@ -435,7 +435,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("night_neon_tokyo", "moody_obsidian", "cinematic_anamorphic", "social_viral_punch"),
             motionIds = listOf("PULSE_SPOTLIGHT", "SPRING_POP", "ZOOM_IN_FOCUS", "ZOOM_OUT_REVEAL"),
             subtitleIds = listOf("karaoke_pop", "neon", "cyber_magenta", "glitch_cyan"),
-            transitions = listOf("flash_white", "zoom_in", "whip_left", "glitch"),
+            transitions = listOf("flash", "zoom_in", "whip_pan", "rgb_glitch"),
             palettes = listOf(0xFFFF4FD8L to 0xFF1E081FL, 0xFF7CE8FFL to 0xFF071730L, 0xFF00F5D4L to 0xFF06161CL, 0xFFFF5E3AL to 0xFF240C10L),
             tagsPool = listOf("Music", "Lyrics", "BPM Sync", "Visualizer"),
             items = listOf(
@@ -465,7 +465,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("vintage_70s", "vintage_polaroid", "film_kodak_gold", "bw_silver_gelatin"),
             motionIds = listOf("KEN_BURNS", "TILT_FLOAT", "ZOOM_OUT_REVEAL", "PAN_LEFT"),
             subtitleIds = listOf("retro_vhs", "cinema_sub", "newspaper_cutout", "editorial_serif"),
-            transitions = listOf("dissolve", "fade_black", "dip_black", "flash_white"),
+            transitions = listOf("cross_dissolve", "dip_black", "dip_black", "flash"),
             palettes = listOf(0xFFFF9F1CL to 0xFF1A140CL, 0xFFD49E54L to 0xFF281F16L, 0xFFE5D4C0L to 0xFF1E1A16L, 0xFFC0C5CEL to 0xFF121316L),
             tagsPool = listOf("35mm", "VHS", "Super 8", "Nostalgia"),
             items = listOf(
@@ -495,7 +495,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("moody_obsidian", "social_viral_punch", "cinematic_anamorphic", "bw_silver_gelatin"),
             motionIds = listOf("PULSE_SPOTLIGHT", "ZOOM_IN_FOCUS", "SPRING_POP", "PAN_LEFT"),
             subtitleIds = listOf("crimson_hook", "outline_bold", "electric_lime", "hormozi"),
-            transitions = listOf("whip_left", "flash_white", "zoom_in", "slide_up"),
+            transitions = listOf("whip_pan", "flash", "zoom_in", "slide_up"),
             palettes = listOf(0xFFEF232CL to 0xFF140A0CL, 0xFFB8FF00L to 0xFF0E1408L, 0xFF38BDF8L to 0xFF0A141EL, 0xFFFFFFFFL to 0xFF101216L),
             tagsPool = listOf("Fitness", "Workout", "Sports", "Hype"),
             items = listOf(
@@ -525,7 +525,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("warm_terracotta", "portrait_luminous", "film_fuji_pastel", "product_luxury_dark"),
             motionIds = listOf("ZOOM_IN_FOCUS", "KEN_BURNS", "TILT_FLOAT", "ZOOM_OUT_REVEAL"),
             subtitleIds = listOf("editorial_serif", "gold_luxe", "glass_pill", "lavender_soft"),
-            transitions = listOf("dissolve", "flash_white", "slide_left", "zoom_in"),
+            transitions = listOf("cross_dissolve", "flash", "slide_left", "zoom_in"),
             palettes = listOf(0xFFE2955AL to 0xFF24160EL, 0xFFFFD166L to 0xFF1A150DL, 0xFFC4B5FDL to 0xFF1E172DL, 0xFF2EE6A6L to 0xFF0E201BL),
             tagsPool = listOf("Recipe", "Fashion", "Beauty", "Aesthetic"),
             items = listOf(
@@ -555,7 +555,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("product_crisp_commercial", "cinematic_teal_amber", "moody_obsidian", "portrait_luminous"),
             motionIds = listOf("ZOOM_IN_FOCUS", "KEN_BURNS", "PAN_LEFT", "ZOOM_OUT_REVEAL"),
             subtitleIds = listOf("editorial_serif", "cinema_sub", "hormozi", "brand_kit"),
-            transitions = listOf("dissolve", "zoom_in", "slide_left", "flash_white"),
+            transitions = listOf("cross_dissolve", "zoom_in", "slide_left", "flash"),
             palettes = listOf(0xFF38BDF8L to 0xFF0E1B3AL, 0xFF34D399L to 0xFF06211BL, 0xFFF59E0BL to 0xFF1F160EL, 0xFF818CF8L to 0xFF121028L),
             tagsPool = listOf("16:9", "Widescreen", "Screen Demo", "YouTube"),
             items = listOf(
@@ -581,7 +581,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("social_viral_punch", "product_luxury_dark", "warm_terracotta", "edits_studio_teal"),
             motionIds = listOf("SPRING_POP", "ZOOM_IN_FOCUS", "PULSE_SPOTLIGHT", "KEN_BURNS"),
             subtitleIds = listOf("hormozi", "glass_pill", "gold_luxe", "glitch_cyan"),
-            transitions = listOf("whip_left", "zoom_in", "flash_white", "dissolve"),
+            transitions = listOf("whip_pan", "zoom_in", "flash", "cross_dissolve"),
             palettes = listOf(0xFF60A5FAL to 0xFF0E131FL, 0xFFFFD166L to 0xFF1A150DL, 0xFF2DD4BFL to 0xFF091B1EL, 0xFFF472B6L to 0xFF220E1AL),
             tagsPool = listOf("1:1", "Square", "Carousel", "Feed"),
             items = listOf(
@@ -605,7 +605,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("film_fuji_pastel", "film_kodak_gold", "bw_silver_gelatin", "cinematic_teal_amber"),
             motionIds = listOf("KEN_BURNS", "TILT_FLOAT", "ZOOM_OUT_REVEAL", "PAN_LEFT"),
             subtitleIds = listOf("editorial_serif", "cinema_sub", "minimal", "sunset_glow"),
-            transitions = listOf("dissolve", "slide_right", "zoom_in", "dissolve"),
+            transitions = listOf("cross_dissolve", "slide_right", "zoom_in", "cross_dissolve"),
             palettes = listOf(0xFFE6C79CL to 0xFF2B2118L, 0xFF94A3B8L to 0xFF0F172AL, 0xFFFCA5A5L to 0xFF271316L, 0xFF6EE7B7L to 0xFF0A2018L),
             tagsPool = listOf("4:3", "Editorial", "Archive", "Slideshow"),
             items = listOf(
@@ -627,7 +627,7 @@ object MotionTemplateCatalog {
             colorIds = listOf("portrait_luminous", "warm_terracotta", "social_viral_punch", "moody_obsidian"),
             motionIds = listOf("ZOOM_IN_FOCUS", "SPRING_POP", "KEN_BURNS", "TILT_FLOAT"),
             subtitleIds = listOf("lavender_soft", "glass_pill", "gold_luxe", "outline_bold"),
-            transitions = listOf("dissolve", "slide_up", "zoom_in", "flash_white"),
+            transitions = listOf("cross_dissolve", "slide_up", "zoom_in", "flash"),
             palettes = listOf(0xFFC4B5FDL to 0xFF1E172DL, 0xFFE2955AL to 0xFF24160EL, 0xFF38BDF8L to 0xFF0C1E33L, 0xFF2EE6A6L to 0xFF0E201BL),
             tagsPool = listOf("3:4", "Portrait", "Instagram", "Fashion"),
             items = listOf(
@@ -708,5 +708,26 @@ object MotionTemplateCatalog {
                 preset.tags.any { it.lowercase().contains(q) }
             catMatch && aspectMatch && queryMatch
         }
+    }
+
+    fun pacingLabel(preset: MotionTemplatePreset): String = when {
+        preset.defaultDurationSec <= 8 -> "Fast Cut"
+        preset.defaultDurationSec <= 13 -> "Balanced"
+        else -> "Story Paced"
+    }
+
+    fun recommendedFontPairing(preset: MotionTemplatePreset): String = when (preset.subtitleTemplateId) {
+        "editorial_serif", "cinema_sub", "gold_luxe" -> "Playfair Display + Inter"
+        "minimal_mono", "retro_vhs" -> "JetBrains Mono + Space Grotesk"
+        "devanagari_clean" -> "Noto Sans Devanagari + Inter"
+        "hormozi", "mrbeast", "crimson_hook", "outline_bold" -> "Anton + Montserrat"
+        "comic_burst", "newspaper_cutout" -> "Bangers + Oswald"
+        else -> "Space Grotesk + Inter"
+    }
+
+    fun describeTemplate(preset: MotionTemplatePreset): String {
+        val pace = pacingLabel(preset)
+        val fonts = recommendedFontPairing(preset)
+        return "${preset.defaultAspect.label} • ${preset.defaultDurationSec}s • $pace • $fonts"
     }
 }

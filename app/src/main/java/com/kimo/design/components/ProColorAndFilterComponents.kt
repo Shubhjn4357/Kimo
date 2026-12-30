@@ -36,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -332,22 +333,28 @@ fun KimoLiveFilterTile(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(3.dp)
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
+                            .minimumInteractiveComponentSize()
                             .clickable {
                                 KimoHaptics.performSnapTick(view, hapticsEnabled)
                                 onToggleFavorite()
                             },
-                        contentAlignment = Alignment.Center
+                        contentAlignment = Alignment.TopStart
                     ) {
-                        Icon(
-                            imageVector = if (isFavorite) AppIcons.HeartFilled else AppIcons.Heart,
-                            contentDescription = "Favorite $label",
-                            tint = if (isFavorite) KimoPalette.RecordingCrimson else Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(11.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(3.dp)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isFavorite) AppIcons.HeartFilled else AppIcons.Heart,
+                                contentDescription = "Favorite $label",
+                                tint = if (isFavorite) KimoPalette.RecordingCrimson else Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
                     }
                 }
 
@@ -588,7 +595,6 @@ fun KimoToneCurveEditor(
                         onUpdateColorGrade(resetSpec)
                     },
                     modifier = Modifier
-                        .size(30.dp)
                         .testTag("curve_reset_channel")
                 ) {
                     Icon(
@@ -944,7 +950,7 @@ fun KimoDaVinciColorWheel(
                         KimoHaptics.performSnapTick(view, hapticsEnabled)
                         onReset()
                     },
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier
                 ) {
                     Icon(
                         imageVector = AppIcons.Reset,

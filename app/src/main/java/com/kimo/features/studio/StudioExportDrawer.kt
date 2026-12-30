@@ -325,6 +325,84 @@ fun StudioExportDrawer(
                     }
                 }
 
+                // Pre-export parity indicator row
+                val hasColor = remember(project.appliedPresetId, project.tracks) {
+                    !project.appliedPresetId.isNullOrBlank() || project.tracks.any { t ->
+                        t.visible && t.clips.any { it.colorGrade.presetId != "none" || it.colorGrade.exposure != 0f || it.colorGrade.contrast != 1f }
+                    }
+                }
+                val hasCaptions = project.subtitles.isNotEmpty() && safePreviewProfile.burnInSubtitles
+                val hasDepth = project.depthTypography.enabled || project.depthTypographyItems.any { it.enabled }
+                val hasFx = remember(project.tracks) {
+                    project.tracks.any { t ->
+                        t.visible && t.clips.any {
+                            it.privacyBlurRegions.any { r -> r.enabled } ||
+                                it.chromaKey.enabled ||
+                                it.inTransition.type != "none" ||
+                                it.outTransition.type != "none"
+                        }
+                    }
+                }
+                val hasAudioMix = remember(project.tracks) {
+                    project.tracks.any { t ->
+                        (t.type == TrackType.MUSIC || t.type == TrackType.SFX || t.type == TrackType.VOICEOVER) &&
+                            t.visible && !t.muted && t.clips.isNotEmpty()
+                    }
+                }
+                val hasFrame = project.activeFrame != null
+                val hasMotion = remember(project.tracks) {
+                    project.tracks.any { t ->
+                        t.visible && t.clips.any { it.keyframes.isNotEmpty() || it.effects.isNotEmpty() }
+                    }
+                }
+                val parityItems = listOf(
+                    "Color" to hasColor,
+                    "Captions" to hasCaptions,
+                    "Depth" to hasDepth,
+                    "FX" to hasFx,
+                    "Motion" to hasMotion,
+                    "Frame" to hasFrame,
+                    "Audio Mix" to hasAudioMix
+                ).filter { it.second }
+                if (parityItems.isNotEmpty() || capabilityNotice != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("export_parity_strip"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        parityItems.forEach { (label, _) ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = KimoDesign.colors.success.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "✓ $label",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = KimoDesign.colors.success,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (capabilityNotice != null) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = KimoDesign.colors.warning.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "⚠ Safe Mode",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = KimoDesign.colors.warning,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // One-tap social & delivery presets
                 var activeSocialPresetId by remember(project.id) { mutableStateOf<String?>(null) }
                 Spacer(modifier = Modifier.height(KimoSpacing.sm))
@@ -866,7 +944,7 @@ fun StudioExportDrawer(
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(40.dp)
+                                            .height(48.dp)
                                             .testTag("batch_ratio_chip_${preset.name.lowercase()}")
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
@@ -1185,231 +1263,3 @@ fun StudioExportDrawer(
     }
 }
 
-@Composable
-private fun LiveExportGenerationPreviewCard(
-    project: EditorProject,
-    leadPreviewModel: Any?,
-    exportState: ExportState.Exporting,
-    exportW: Int,
-    exportH: Int,
-    profile: ExportRenderProfile,
-    videoBitrateMbps: Float
-) {
-    val transition = rememberInfiniteTransition(label = "export_live_preview")
-    val sheenProgress by transition.animateFloat(
-        initialValue = -0.35f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "export_sheen"
-    )
-    val zoomPulse by transition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.055f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "export_zoom_pulse"
-    )
-
-    val aspectRatio = (project.width.toFloat() / project.height.toFloat().coerceAtLeast(1f))
-        .coerceIn(0.56f, 1.8f)
-    val totalFrames = ((project.durationUs / 1_000_000.0) * profile.fps).roundToInt().coerceAtLeast(1)
-    val renderedFrames = ((exportState.progressPercent / 100.0) * totalFrames).roundToInt().coerceIn(0, totalFrames)
-    val elapsedSec = (exportState.elapsedMs / 1000L).coerceAtLeast(0L)
-    val elapsedText = String.format("%d:%02d", elapsedSec / 60L, elapsedSec % 60L)
-    val etaText = exportState.estimatedRemainingMs?.let { remMs ->
-        val remSec = (remMs / 1000L).coerceAtLeast(1L)
-        "~${remSec}s left"
-    } ?: "Estimating…"
-    val activeSubCue = remember(project.subtitles, exportState.progressPercent) {
-        if (project.subtitles.isEmpty()) null else {
-            val targetUs = ((exportState.progressPercent / 100.0) * project.durationUs).toLong()
-            project.subtitles.firstOrNull { targetUs in it.startUs..it.endUs } ?: project.subtitles.first()
-        }
-    }
-
-    StudioSurfaceCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("export_live_generating_preview")
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Smooth Studio Live Render Viewport
-            BoxWithConstraints(
-                modifier = Modifier
-                    .widthIn(max = 260.dp)
-                    .heightIn(max = 216.dp)
-                    .aspectRatio(aspectRatio)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(KimoDesign.colors.mediaStageBackground),
-                contentAlignment = Alignment.Center
-            ) {
-                val previewWpx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-                val previewHpx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-                if (leadPreviewModel != null) {
-                    AsyncImage(
-                        model = leadPreviewModel,
-                        contentDescription = "Generating video frame preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = zoomPulse
-                                scaleY = zoomPulse
-                            }
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(KimoDesign.colors.elevatedBackground)
-                            .border(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                shape = RoundedCornerShape(18.dp)
-                            )
-                    )
-                }
-
-                // Crisp angled optical glass sweep without gradient blur
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val cx = sheenProgress * w
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.08f),
-                        start = Offset(cx - w * 0.14f, 0f),
-                        end = Offset(cx + w * 0.14f, h),
-                        strokeWidth = (w * 0.16f).coerceAtLeast(12f)
-                    )
-                }
-
-                // Live subtitle preview inside generating frame
-                if (activeSubCue != null && project.subtitleStyle.burnInOnExport) {
-                    val targetUs = ((exportState.progressPercent / 100.0) * project.durationUs).toLong()
-                        .coerceIn(activeSubCue.startUs, activeSubCue.endUs)
-                    val frame = com.kimo.core.subtitles.SubtitleStyleEngine.evaluateRenderFrame(
-                        cue = activeSubCue,
-                        playheadUs = targetUs,
-                        style = project.subtitleStyle,
-                        displayMode = com.kimo.core.translation.SubtitleDisplayMode.ORIGINAL
-                    )
-                    val verticalBias = (project.subtitleStyle.verticalPosition.coerceIn(0.12f, 0.90f) * 2f - 1f)
-                        .coerceIn(-0.82f, 0.86f)
-                    KimoAnimatedSubtitleOverlay(
-                        frame = frame,
-                        style = project.subtitleStyle,
-                        frameWidthPx = previewWpx,
-                        frameHeightPx = previewHpx,
-                        modifier = Modifier.align(BiasAlignment(0f, verticalBias))
-                    )
-                }
-
-                // Clean frosted progress chip + bottom hairline progress
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Black.copy(alpha = 0.62f),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        text = "${exportState.progressPercent}% • $renderedFrames/$totalFrames",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth((exportState.progressPercent / 100f).coerceIn(0.03f, 1f))
-                        .height(3.dp)
-                        .background(MaterialTheme.colorScheme.primary)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(KimoSpacing.md))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = exportState.stageLabel,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "${exportState.progressPercent}%",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = String.format(
-                    "%d×%d • %dfps • %.1f Mbps • %s • %dk AAC",
-                    exportW,
-                    exportH,
-                    profile.fps,
-                    videoBitrateMbps,
-                    profile.codec.shortLabel,
-                    profile.audioBitrateKbps
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (exportState.fallbackNotice != null) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = exportState.fallbackNotice,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = KimoDesign.colors.warning,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            Spacer(modifier = Modifier.height(KimoSpacing.sm))
-            StudioProgressBar(
-                progress = (exportState.progressPercent / 100f).coerceIn(0.02f, 1f),
-                height = 8.dp,
-                fillColor = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Elapsed $elapsedText",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = etaText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = KimoDesign.colors.info
-                )
-            }
-        }
-    }
-}

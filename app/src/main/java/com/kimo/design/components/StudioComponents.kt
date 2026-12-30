@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -38,14 +39,20 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -828,12 +835,13 @@ fun StudioBottomDrawer(
     var isDraggingSheet by remember { mutableStateOf(false) }
     val currentHeightState by rememberUpdatedState(draggedHeightDp ?: measuredContentHeightDp)
     val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val motion = LocalKimoMotion.current
     val animatedDraggedHeightDp by animateFloatAsState(
         targetValue = draggedHeightDp ?: measuredContentHeightDp,
-        animationSpec = if (isDraggingSheet) {
-            spring(dampingRatio = 1f, stiffness = 2400f)
-        } else {
-            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+        animationSpec = when {
+            motion.reducedMotion -> snap()
+            isDraggingSheet -> spring(dampingRatio = 1f, stiffness = 2400f)
+            else -> spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
         },
         label = "drawer_rubber_band_height"
     )
@@ -854,7 +862,9 @@ fun StudioBottomDrawer(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .navigationBarsPadding()
+                .imePadding()
                 .then(sheetHeightModifier)
                 .onSizeChanged { size ->
                     if (draggedHeightDp == null && size.height > 0) {
@@ -2293,6 +2303,7 @@ fun <T> StudioExpressiveIconDock(
                     shape = CircleShape,
                     color = bgColor,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minWidth = 52.dp, minHeight = 44.dp)
                         .testTag(testTagFor(item))
                 ) {
