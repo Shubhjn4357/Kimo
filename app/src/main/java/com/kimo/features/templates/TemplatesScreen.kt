@@ -500,14 +500,6 @@ fun TemplatesScreen(
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHigh
                             },
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (activeFilterCount > 0) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                                }
-                            ),
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("templates_filter_menu_btn")
@@ -746,18 +738,13 @@ fun TemplatesScreen(
                             Surface(
                                 shape = colorCardShape,
                                 color = if (isSelectedLook) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerLow
                                 },
-                                border = BorderStroke(
-                                    width = if (isSelectedLook) 2.dp else 1.dp,
-                                    color = if (isSelectedLook) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                    }
-                                ),
+                                border = if (isSelectedLook) {
+                                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                } else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .kimoPressScale(lookInteraction, pressedScale = 0.965f)
@@ -881,18 +868,13 @@ fun TemplatesScreen(
                             Surface(
                                 shape = tplShape,
                                 color = if (isSelectedTpl) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerLow
                                 },
-                                border = BorderStroke(
-                                    width = if (isSelectedTpl) 2.dp else 1.dp,
-                                    color = if (isSelectedTpl) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                                    }
-                                ),
+                                border = if (isSelectedTpl) {
+                                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                } else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .kimoPressScale(tplInteraction, pressedScale = 0.965f)
@@ -1695,8 +1677,8 @@ private fun TemplateActiveFilterPill(
     Surface(
         onClick = onRemove,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+        modifier = Modifier.defaultMinSize(minHeight = 40.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1736,16 +1718,8 @@ private fun TemplateFilterChoiceChip(
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-            }
-        ),
         modifier = Modifier
-            .defaultMinSize(minHeight = 40.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .testTag(testTag)
     ) {
         Box(

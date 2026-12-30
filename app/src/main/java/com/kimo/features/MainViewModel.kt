@@ -5450,10 +5450,12 @@ class MainViewModel(
                     val asset = current.assets.firstOrNull { it.id == primaryClip.assetId }
                     val wfKey = primaryClip.waveformCacheKey
                     if (asset != null && _waveformsByKey.value[wfKey].isNullOrEmpty()) {
-                        val wf = withContext(Dispatchers.IO) {
-                            runCatching {
-                                AudioExtractionManager.ensureWaveformForAsset(container.appContext, asset)
-                            }.getOrNull()
+                        val wf = kotlinx.coroutines.withTimeoutOrNull(3_500L) {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    AudioExtractionManager.ensureWaveformForAsset(container.appContext, asset)
+                                }.getOrNull()
+                            }
                         }
                         if (wf != null && wf.second.isNotEmpty()) {
                             _waveformsByKey.update { cur ->

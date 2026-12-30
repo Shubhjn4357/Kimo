@@ -928,46 +928,30 @@ class KimoGeminiGateway(
         availableColorPresetIds: List<String>,
         onStatusUpdate: ((String) -> Unit)? = null
     ): GeminiGatewayOutcome<AutonomousAiEditBlueprint> {
-        val motionSummary = digest.motionSegments.take(8).joinToString("; ") { seg ->
-            "${String.format("%.1fs", seg.startSec)}-${String.format("%.1fs", seg.endSec)}: " +
-                "motion=${String.format("%.2f", seg.motionIntensity)}, luma=${String.format("%.2f", seg.avgLuminance)}" +
-                if (seg.isSceneCut) " [CUT]" else ""
+        val motionSummary = digest.motionSegments.take(5).joinToString(";") { seg ->
+            "${"%.1f".format(seg.startSec)}-${"%.1f".format(seg.endSec)}s:m=${"%.2f".format(seg.motionIntensity)},l=${"%.2f".format(seg.avgLuminance)}${if (seg.isSceneCut) "!" else ""}"
         }
-        val beatsSummary = digest.beatTimesSec.take(16).joinToString(", ") { String.format("%.2fs", it) }
-        val presetsList = availableColorPresetIds.take(36).joinToString(", ")
+        val beatsSummary = digest.beatTimesSec.take(10).joinToString(",") { "%.1f".format(it) }
+        val presetsList = availableColorPresetIds.take(18).joinToString(",")
         val maxTime = (digest.durationSec - 0.6).coerceAtLeast(1.5)
 
         val instruction = buildString {
-            append("You are Kimo Editor's Autonomous Full-Pipeline AI Video Director. ")
-            append("Analyze the attached video frames, motion curve, lighting, audio beats, and transcript to direct a complete, cohesive, publish-ready edit. ")
-            append("Project: \"$projectName\" | Duration: ${String.format("%.1f", digest.durationSec)}s across ${digest.clipCount} clip(s). ")
-            append("Selected Vibe: ${options.vibe.label} (${options.vibe.description}). ")
+            append("Kimo AI Director. Return compact JSON edit plan; local engine executes all heavy edits. ")
+            append("Proj=\"$projectName\" dur=${"%.1f".format(digest.durationSec)}s clips=${digest.clipCount} vibe=${options.vibe.label}. ")
             if (options.customPrompt.isNotBlank()) {
-                append("Creator custom instruction: \"${options.customPrompt.take(280)}\". ")
+                append("User=\"${options.customPrompt.take(180)}\". ")
             }
-            append("\nEnabled layers: ")
-            append("colorAndFx=${options.autoColorAndFx}, motion=${options.autoMotionAndCuts}, ")
-            append("music=${options.autoMusic}, sfx=${options.autoSfx}, broll=${options.autoBroll}, ")
-            append("gifsAndStickers=${options.autoGifsAndStickers}, titles=${options.autoTitles}, captions=${options.autoCaptions}. ")
-            append("\nMotion & lighting telemetry (avgMotion=${String.format("%.2f", digest.avgMotionIntensity)}, avgLuma=${String.format("%.2f", digest.avgLuminance)}): ")
-            append(motionSummary.ifBlank { "steady handheld clip" })
-            append("\nFace/subject-safe overlay anchor: x=${String.format("%.2f", digest.safeOverlayAnchorX)}, y=${String.format("%.2f", digest.safeOverlayAnchorY)}. ")
-            if (beatsSummary.isNotBlank()) {
-                append("\nDetected audio/rhythm beats: [$beatsSummary]. ")
-            }
-            if (digest.transcriptExcerpt.isNotBlank()) {
-                append("\nSpoken transcript / notes:\n${digest.transcriptExcerpt.take(700)}\n")
-            }
-            append("\nAvailable colorPresetId choices (pick one exact ID): $presetsList. ")
-            append("\nRules: Keep all timestamps strictly within 0.2s..${String.format("%.1f", maxTime)}s. ")
-            append("If avgMotion > 0.55, choose smoother motion (KEN_BURNS or NONE) instead of shaky zoom. ")
-            append("Place gifStickerCues near the face-safe anchor so stickers never cover the subject's face. ")
-            append("Use concrete 2-3 word visual queries for brollCues (e.g. 'city night lights', 'coffee pour', 'ocean waves') and 1-2 word queries for gifStickerCues (e.g. 'fire', 'mind blown', 'sparkles'). ")
-            append("Sync sfxCues to cut transitions, hook reveal, and sticker/callout entrances.")
+            append("Layers:cut=${options.autoCutSilence},cap=${options.autoCaptions},col=${options.autoColorAndFx},mot=${options.autoMotionAndCuts},mus=${options.autoMusic},sfx=${options.autoSfx},broll=${options.autoBroll},gif=${options.autoGifsAndStickers},ttl=${options.autoTitles}. ")
+            append("Mot(avg=${"%.2f".format(digest.avgMotionIntensity)},luma=${"%.2f".format(digest.avgLuminance)}):$motionSummary. ")
+            append("SafeAnchor=(${"%.2f".format(digest.safeOverlayAnchorX)},${"%.2f".format(digest.safeOverlayAnchorY)}). ")
+            if (beatsSummary.isNotBlank()) append("Beats(s):[$beatsSummary]. ")
+            if (digest.transcriptExcerpt.isNotBlank()) append("Speech:${digest.transcriptExcerpt.take(360)}. ")
+            append("ColorIDs:[$presetsList]. ")
+            append("Keep times in 0.2..${"%.1f".format(maxTime)}s; keep overlays away from subject face; if avgMotion>0.55 use KEN_BURNS or NONE.")
         }
 
         val request = content {
-            previewFrames.take(4).forEach { bitmap ->
+            previewFrames.take(2).forEach { bitmap ->
                 image(bitmap)
             }
             text(instruction)
@@ -976,7 +960,7 @@ class KimoGeminiGateway(
         val outcome = streamStructuredJson(
             schema = autonomousEditBlueprintSchema,
             requestContent = request,
-            maxOutputTokens = 8192,
+            maxOutputTokens = 4096,
             onStatusUpdate = onStatusUpdate
         )
 

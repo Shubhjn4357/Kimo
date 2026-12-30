@@ -428,6 +428,7 @@ fun StudioTransportBar(
     onAddMediaInline: () -> Unit,
     onStackMediaLayer: () -> Unit,
     onOpenAiAnalyze: () -> Unit,
+    onOpenCopilot: () -> Unit = {},
     onOpenSubtitles: () -> Unit,
     onOpenFillerRemoval: () -> Unit = {},
     onOpenSoundLibrary: () -> Unit = {},
@@ -798,8 +799,16 @@ fun StudioTransportBar(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text(stringResource(R.string.studio_ai_analyze_title)) },
+                            text = { Text(stringResource(R.string.studio_copilot_title)) },
                             leadingIcon = { Icon(AppIcons.Sparkle, contentDescription = null) },
+                            onClick = {
+                                onSetShowMoreMenu(false)
+                                onOpenCopilot()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.studio_ai_analyze_title)) },
+                            leadingIcon = { Icon(EditorIcons.Effects, contentDescription = null) },
                             onClick = {
                                 onSetShowMoreMenu(false)
                                 onOpenAiAnalyze()

@@ -569,6 +569,7 @@ private fun StudioShellReadyBody(
                     onOpenBulkUploadInline = projectActions.onOpenBulkUploadInline,
                     onOpenBulkUploadStack = projectActions.onOpenBulkUploadStack,
                     onOpenAiAnalyzeDrawer = { ui.showAiAnalyzeDrawer = true },
+                    onOpenCopilotDrawer = { ui.showCopilotDrawer = true },
                     onOpenSubtitlesDrawer = { ui.showSubtitlesDrawer = true },
                     onOpenFillerRemovalDrawer = { ui.showFillerRemovalDrawer = true },
                     onOpenSoundLibraryDrawer = { replaceId ->

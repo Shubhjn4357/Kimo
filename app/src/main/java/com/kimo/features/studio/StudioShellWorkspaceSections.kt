@@ -633,6 +633,7 @@ internal fun StudioMainWorkspacePane(
     onOpenBulkUploadInline: (String?) -> Unit,
     onOpenBulkUploadStack: (Long) -> Unit,
     onOpenAiAnalyzeDrawer: () -> Unit,
+    onOpenCopilotDrawer: () -> Unit = {},
     onOpenSubtitlesDrawer: () -> Unit,
     onOpenFillerRemovalDrawer: () -> Unit,
     onOpenSoundLibraryDrawer: (String?) -> Unit,
@@ -939,6 +940,10 @@ internal fun StudioMainWorkspacePane(
                 onOpenAiAnalyze = {
                     onPauseForScrub()
                     onOpenAiAnalyzeDrawer()
+                },
+                onOpenCopilot = {
+                    onPauseForScrub()
+                    onOpenCopilotDrawer()
                 },
                 onOpenSubtitles = {
                     onPauseForScrub()

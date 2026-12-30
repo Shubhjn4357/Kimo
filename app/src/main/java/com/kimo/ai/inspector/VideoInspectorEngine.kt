@@ -256,8 +256,7 @@ class VideoInspectorEngine(
         val avgLuma: Float
     )
 
-    @OptIn(UnstableApi::class)
-    private suspend fun sampleFramesForProject(
+    private fun sampleFramesForProject(
         project: EditorProject,
         durationMs: Long
     ): List<ExtractedFrameSample> {
@@ -271,7 +270,7 @@ class VideoInspectorEngine(
         val stepMs = max(1000L, durationMs / ContactSheetBuilder.MAX_CELLS.toLong())
         val denseTimestampsMs = mutableListOf<Long>()
         var t = 150L
-        while (t < durationMs && denseTimestampsMs.size < 24) {
+        while (t < durationMs && denseTimestampsMs.size < ContactSheetBuilder.MAX_CELLS) {
             denseTimestampsMs.add(t)
             t += stepMs.coerceAtLeast(900L)
         }
@@ -280,31 +279,38 @@ class VideoInspectorEngine(
         // Include explicit clip boundary timestamps as guaranteed shot-boundary candidates
         val clipCutTimestamps = visualClips.map { it.timelineStartUs / 1_000L }.toSet()
 
+        val retrievers = mutableMapOf<String, MediaMetadataRetriever?>()
         val samples = mutableListOf<ExtractedFrameSample>()
         var prevLuma = -1f
-        for (tsMs in denseTimestampsMs) {
-            val timelineUs = tsMs * 1_000L
-            val clip = visualClips.firstOrNull {
-                val end = it.timelineStartUs + TimelineEngine.clipDurationUs(it)
-                timelineUs in it.timelineStartUs..end
-            } ?: visualClips.last()
-            val asset = assetMap[clip.assetId] ?: continue
+        try {
+            for (tsMs in denseTimestampsMs) {
+                val timelineUs = tsMs * 1_000L
+                val clip = visualClips.firstOrNull {
+                    val end = it.timelineStartUs + TimelineEngine.clipDurationUs(it)
+                    timelineUs in it.timelineStartUs..end
+                } ?: visualClips.last()
+                val asset = assetMap[clip.assetId] ?: continue
 
-            val sourceUs = clip.sourceStartUs + ((timelineUs - clip.timelineStartUs) * clip.speed)
-                .toLong().coerceAtLeast(0L)
-            val bmp = extractSingleFrame(asset, sourceUs / 1_000L) ?: continue
-            val luma = computeAverageLuma(bmp)
-            val isVisualJump = prevLuma >= 0f && abs(luma - prevLuma) >= 0.22f
-            val nearCut = clipCutTimestamps.any { abs(it - tsMs) <= 450L }
-            samples.add(
-                ExtractedFrameSample(
-                    timestampMs = tsMs,
-                    bitmap = bmp,
-                    isShotBoundary = isVisualJump || nearCut,
-                    avgLuma = luma
+                val sourceUs = clip.sourceStartUs + ((timelineUs - clip.timelineStartUs) * clip.speed)
+                    .toLong().coerceAtLeast(0L)
+                val bmp = extractSingleFrameFast(asset, sourceUs / 1_000L, retrievers) ?: continue
+                val luma = computeAverageLuma(bmp)
+                val isVisualJump = prevLuma >= 0f && abs(luma - prevLuma) >= 0.22f
+                val nearCut = clipCutTimestamps.any { abs(it - tsMs) <= 450L }
+                samples.add(
+                    ExtractedFrameSample(
+                        timestampMs = tsMs,
+                        bitmap = bmp,
+                        isShotBoundary = isVisualJump || nearCut,
+                        avgLuma = luma
+                    )
                 )
-            )
-            prevLuma = luma
+                prevLuma = luma
+            }
+        } finally {
+            retrievers.values.forEach { retriever ->
+                runCatching { retriever?.release() }
+            }
         }
 
         // Select up to 12 frames keeping shot boundaries prioritized cleanly in chronological order
@@ -328,8 +334,11 @@ class VideoInspectorEngine(
         return chosen
     }
 
-    @OptIn(UnstableApi::class)
-    private suspend fun extractSingleFrame(asset: MediaAsset, positionMs: Long): Bitmap? {
+    private fun extractSingleFrameFast(
+        asset: MediaAsset,
+        positionMs: Long,
+        retrievers: MutableMap<String, MediaMetadataRetriever?>
+    ): Bitmap? {
         if (asset.mediaType == MediaType.IMAGE) {
             val file = asset.localPath?.let { File(it) }?.takeIf { it.exists() }
             val raw = if (file != null) {
@@ -344,33 +353,22 @@ class VideoInspectorEngine(
             return raw?.let { scaleDownMaxEdge(it, 280) }
         }
 
-        val mediaUri = asset.localPath?.let { File(it) }?.takeIf { it.exists() }?.let { Uri.fromFile(it) }
-            ?: runCatching { Uri.parse(asset.uri) }.getOrNull()
-
-        // Prefer Media3 FrameExtractor when available on device; fall back to MediaMetadataRetriever cleanly
-        if (mediaUri != null) {
-            val media3Bitmap = runCatching {
-                val mediaItem = MediaItem.fromUri(mediaUri)
-                FrameExtractor.Builder(context, mediaItem).build().use { extractor ->
-                    val frame = withTimeoutOrNull(2_500L) {
-                        extractor.getFrame(positionMs.coerceAtLeast(0L)).awaitFuture()
+        val retriever = retrievers.getOrPut(asset.id) {
+            try {
+                MediaMetadataRetriever().apply {
+                    val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() }
+                    if (localFile != null) {
+                        setDataSource(localFile.absolutePath)
+                    } else {
+                        setDataSource(context, Uri.parse(asset.uri))
                     }
-                    frame?.bitmap
                 }
-            }.getOrNull()
-            if (media3Bitmap != null && !media3Bitmap.isRecycled) {
-                return scaleDownMaxEdge(media3Bitmap, 280)
+            } catch (_: Throwable) {
+                null
             }
-        }
+        } ?: return null
 
-        val retriever = MediaMetadataRetriever()
         return try {
-            val localFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() }
-            if (localFile != null) {
-                retriever.setDataSource(localFile.absolutePath)
-            } else {
-                retriever.setDataSource(context, Uri.parse(asset.uri))
-            }
             val raw = retriever.getFrameAtTime(
                 positionMs.coerceAtLeast(0L) * 1_000L,
                 MediaMetadataRetriever.OPTION_CLOSEST_SYNC
@@ -378,8 +376,6 @@ class VideoInspectorEngine(
             raw?.let { scaleDownMaxEdge(it, 280) }
         } catch (_: Throwable) {
             null
-        } finally {
-            runCatching { retriever.release() }
         }
     }
 

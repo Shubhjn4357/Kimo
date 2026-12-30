@@ -1,6 +1,7 @@
 package com.kimo.features.studio
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -266,7 +267,13 @@ fun StudioAiCopilotSheet(
                     if (state.messages.isEmpty()) {
                         StudioSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                             Text(
-                                text = "Ask Kimo Copilot to tighten pauses, place behind-subject hooks, add curved shoulder captions, insert 3D fanned cards, or run the 6-axis Self-Grade critic.",
+                                text = "Local-first AI Copilot",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Video analysis runs on-device. AI sends a tiny edit plan, and Kimo handles cuts, depth titles, curved captions, shaders, and SFX automatically.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -280,6 +287,33 @@ fun StudioAiCopilotSheet(
                             )
                         }
                     }
+                }
+            }
+
+            // 1-Tap Quick Prompts Row (keeps common edits effortless without typing)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("copilot_quick_prompts_row"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val quickPrompts = listOf(
+                    "Trim pauses" to "Trim silent pauses cleanly",
+                    "Hook title" to "Add a bold behind-subject hook title",
+                    "Curved caption" to "Add a curved caption below shoulders",
+                    "Punch-ins" to "Add punch-in zooms on beats",
+                    "Cinema grade" to "Apply high-contrast cinema color grade"
+                )
+                quickPrompts.forEach { (label, fullPrompt) ->
+                    StudioBorderlessButton(
+                        text = label,
+                        enabled = !state.isWorking,
+                        onClick = { onSendPrompt(fullPrompt) },
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        testTag = "copilot_quick_${label.lowercase().replace(' ', '_').replace('-', '_')}"
+                    )
                 }
             }
 

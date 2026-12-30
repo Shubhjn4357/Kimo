@@ -134,78 +134,85 @@ class AutonomousAiEditPipeline(
         var workingProject = project
         var generatedCaptionsCount = 0
 
-        // Stage 1A: Optional Auto-Captions before Gemini planning so Gemini reads the spoken context
+        // Stage 1A: Optional Auto-Captions (bounded to <= 12s so ASR never stalls Step 1)
         if (options.autoCaptions && workingProject.subtitles.isEmpty() && onEnsureCaptions != null) {
-            onStageUpdate("1/5 Transcribing speech for context & captions…")
-            val captioned = runCatching { onEnsureCaptions(workingProject) }.getOrNull()
+            onStageUpdate("1/4 Transcribing speech locally…")
+            val captioned = withTimeoutOrNull(12_000L) {
+                runCatching { onEnsureCaptions(workingProject) }.getOrNull()
+            }
             if (captioned != null && captioned.subtitles.isNotEmpty()) {
                 generatedCaptionsCount = captioned.subtitles.size
                 workingProject = captioned
             }
         }
 
-        // Stage 1B: Video, Motion, Silence, Contact Sheet & Beat Analysis
-        onStageUpdate("1/5 Analyzing video frames, motion & audio beats…")
+        // Stage 1B: Fast Local Video, Motion, Silence & Beat Analysis (bounded to <= 6.5s)
+        onStageUpdate("1/4 Analyzing frames & beats locally…")
         val manifest = videoInspectorEngine?.let { inspector ->
-            runCatching {
-                inspector.inspectProject(
-                    project = workingProject,
-                    waveformsByKey = waveformsByKey
-                )
-            }.getOrNull()
+            withTimeoutOrNull(6_500L) {
+                runCatching {
+                    inspector.inspectProject(
+                        project = workingProject,
+                        waveformsByKey = waveformsByKey
+                    )
+                }.getOrNull()
+            }
         }
-        val sampledFrames = withContext(Dispatchers.IO) {
-            extractContextKeyframes(workingProject, maxFrames = 4)
+        // Reuse contact sheet thumbnail when available instead of decoding the entire video a second time
+        val contactSheetBmp: Bitmap? = withContext(Dispatchers.IO) {
+            manifest?.contactSheetPath
+                ?.let { File(it) }
+                ?.takeIf { it.exists() && it.length() > 128L }
+                ?.let { file -> runCatching { android.graphics.BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
+        }
+        val sampledFrames: List<Pair<Long, Bitmap>> = if (contactSheetBmp != null) {
+            listOf(0L to contactSheetBmp)
+        } else {
+            withTimeoutOrNull(4_000L) {
+                withContext(Dispatchers.IO) {
+                    extractContextKeyframes(workingProject, maxFrames = 3)
+                }
+            }.orEmpty()
         }
         val digest = try {
-            val baseDigest = buildVideoContextDigest(
-                project = workingProject,
-                visualTrack = visualTrack,
-                sampledFrames = sampledFrames,
-                waveformsByKey = waveformsByKey
-            )
             if (manifest != null) {
-                val inspectedDigest = videoInspectorEngine.toVideoContextDigest(workingProject, manifest)
-                baseDigest.copy(
-                    safeOverlayAnchorX = inspectedDigest.safeOverlayAnchorX,
-                    safeOverlayAnchorY = inspectedDigest.safeOverlayAnchorY,
-                    silenceGapCount = maxOf(baseDigest.silenceGapCount, inspectedDigest.silenceGapCount),
-                    silenceDurationSec = maxOf(baseDigest.silenceDurationSec, inspectedDigest.silenceDurationSec),
-                    beatTimesSec = baseDigest.beatTimesSec.ifEmpty { inspectedDigest.beatTimesSec },
-                    transcriptExcerpt = baseDigest.transcriptExcerpt.ifBlank { inspectedDigest.transcriptExcerpt }
-                )
+                videoInspectorEngine.toVideoContextDigest(workingProject, manifest)
             } else {
-                baseDigest
+                buildVideoContextDigest(
+                    project = workingProject,
+                    visualTrack = visualTrack,
+                    sampledFrames = sampledFrames,
+                    waveformsByKey = waveformsByKey
+                )
             }
         } catch (e: Exception) {
             Log.w(PIPELINE_TAG, "Context analysis fallback used: ${e.localizedMessage}")
-            manifest?.let { videoInspectorEngine.toVideoContextDigest(workingProject, it) }
-                ?: VideoContextDigest(
-                    durationSec = (workingProject.durationUs.coerceAtLeast(3_000_000L)) / 1_000_000.0,
-                    clipCount = visualTrack.clips.size,
-                    avgMotionIntensity = 0.25f,
-                    avgLuminance = 0.5f,
-                    safeOverlayAnchorX = 0.78f,
-                    safeOverlayAnchorY = 0.22f,
-                    silenceGapCount = 0,
-                    silenceDurationSec = 0.0,
-                    beatTimesSec = emptyList(),
-                    motionSegments = emptyList(),
-                    transcriptExcerpt = workingProject.subtitles.take(12).joinToString(" ") { it.originalText }
-                )
+            VideoContextDigest(
+                durationSec = (workingProject.durationUs.coerceAtLeast(3_000_000L)) / 1_000_000.0,
+                clipCount = visualTrack.clips.size,
+                avgMotionIntensity = 0.25f,
+                avgLuminance = 0.5f,
+                safeOverlayAnchorX = 0.78f,
+                safeOverlayAnchorY = 0.22f,
+                silenceGapCount = 0,
+                silenceDurationSec = 0.0,
+                beatTimesSec = emptyList(),
+                motionSegments = emptyList(),
+                transcriptExcerpt = workingProject.subtitles.take(10).joinToString(" ") { it.originalText }
+            )
         }
 
-        // Stage 2: Gemini Multimodal Autonomous Edit Director
-        onStageUpdate("2/5 Directing cuts, color, motion, B-roll, GIFs & audio…")
+        // Stage 2: Compact Low-Token AI Planning (Cloud Gemini with seamless local-first fallback)
+        onStageUpdate("2/4 Planning edit (low-token summary)…")
         val availablePresetIds = ColorGradingEngine.builtInPresets.map { it.id }
         val gatewayOutcome = try {
             geminiGateway.planAutonomousVideoEdit(
                 projectName = workingProject.name,
                 options = options,
                 digest = digest,
-                previewFrames = sampledFrames.map { it.second },
+                previewFrames = sampledFrames.take(2).map { it.second },
                 availableColorPresetIds = availablePresetIds,
-                onStatusUpdate = { status -> onStageUpdate("2/5 $status") }
+                onStatusUpdate = { status -> onStageUpdate("2/4 $status") }
             )
         } finally {
             sampledFrames.forEach { (_, bmp) -> if (!bmp.isRecycled) bmp.recycle() }
@@ -214,15 +221,19 @@ class AutonomousAiEditPipeline(
         val (blueprint, modelUsed) = when (gatewayOutcome) {
             is GeminiGatewayOutcome.Success -> gatewayOutcome.data to gatewayOutcome.modelUsed
             is GeminiGatewayOutcome.Unavailable -> {
-                return@withContext AutonomousAiPipelineOutcome.Failure(
-                    message = gatewayOutcome.reason,
-                    isOffline = gatewayOutcome.isOffline
-                )
+                Log.i(PIPELINE_TAG, "Using local-first AI director (${gatewayOutcome.reason})")
+                onStageUpdate("2/4 Using fast on-device edit planner…")
+                buildLocalAutonomousBlueprint(
+                    project = workingProject,
+                    options = options,
+                    digest = digest,
+                    availablePresetIds = availablePresetIds
+                ) to "local_on_device"
             }
         }
 
         // Stage 3: Parallel Free + Optional GIPHY Asset Resolution
-        onStageUpdate("3/5 Sourcing music, SFX, B-roll & animated GIFs…")
+        onStageUpdate("3/4 Adding music, SFX, B-roll & accents…")
         val resolvedAssets = resolveAssetsForBlueprint(
             project = workingProject,
             blueprint = blueprint,
@@ -230,7 +241,7 @@ class AutonomousAiEditPipeline(
         )
 
         // Stage 4: Atomic Non-Destructive Timeline Assembly
-        onStageUpdate("4/5 Auto-cutting, grading, syncing motion & overlays…")
+        onStageUpdate("4/4 Applying cuts, grade & motion locally…")
         val (assembledProject, report) = applyBlueprintToProject(
             context = context,
             project = workingProject,
@@ -243,12 +254,108 @@ class AutonomousAiEditPipeline(
             captionsGeneratedCount = generatedCaptionsCount
         )
 
-        onStageUpdate("5/5 Mastering audio ducking & finalizing timeline…")
         AutonomousAiPipelineOutcome.Success(
             updatedProject = assembledProject,
             report = report
         )
     }
+
+    internal fun buildLocalAutonomousBlueprint(
+        project: EditorProject,
+        options: AiAutoEditOptions,
+        digest: VideoContextDigest,
+        availablePresetIds: List<String>
+    ): AutonomousAiEditBlueprint {
+        val dur = digest.durationSec.coerceAtLeast(3.0)
+        val firstBeat = digest.beatTimesSec.firstOrNull { it in 0.4..(dur - 0.8) } ?: (dur * 0.25).coerceIn(0.6, 2.5)
+        val secondBeat = digest.beatTimesSec.firstOrNull { it > firstBeat + 1.2 && it < dur - 0.8 }
+            ?: (dur * 0.62).coerceIn(firstBeat + 1.0, (dur - 0.8).coerceAtLeast(firstBeat + 1.0))
+
+        val (colorId, fx, motion, transition, ramp, musicMood, captionId) = when (options.vibe) {
+            AiAutoEditVibe.VIRAL_REEL -> LocalVibeRecipe("cinema_teal_orange", "NONE", MotionPresetId.KEN_BURNS.name, "WHIP_PAN", "PULSE_DROP", "UPBEAT", "hormozi")
+            AiAutoEditVibe.CINEMATIC_VLOG -> LocalVibeRecipe("film_fuji_pastel", VisualEffectPresetId.FILM_HALATION.name, MotionPresetId.KEN_BURNS.name, "CROSS_DISSOLVE", "SMOOTH_SURGE", "LOFI", "minimal_cinema")
+            AiAutoEditVibe.CLEAN_EXPLAINER -> LocalVibeRecipe("clean_natural", "NONE", MotionPresetId.NONE.name, "CROSS_DISSOLVE", "NONE", "ACOUSTIC", "clean_box")
+            AiAutoEditVibe.HIGH_ENERGY_MONTAGE -> LocalVibeRecipe("moody_contrast", "NONE", MotionPresetId.KEN_BURNS.name, "ZOOM_BURST", "PULSE_DROP", "UPBEAT", "neon_pop")
+            AiAutoEditVibe.PODCAST_CLIP -> LocalVibeRecipe("warm_studio", "NONE", MotionPresetId.NONE.name, "CROSS_DISSOLVE", "NONE", "AMBIENT", "clean_box")
+            AiAutoEditVibe.RETRO_FILM -> LocalVibeRecipe("film_kodak_gold", VisualEffectPresetId.FILM_HALATION.name, MotionPresetId.KEN_BURNS.name, "FLASH_CUT", "HERO_SLOWMO", "LOFI", "editorial_serif")
+        }
+        val resolvedColor = availablePresetIds.firstOrNull { it.equals(colorId, ignoreCase = true) }
+            ?: availablePresetIds.firstOrNull()
+            ?: "natural"
+        val hookWord = project.subtitles.firstOrNull()?.originalText
+            ?.split(Regex("\\s+"))
+            ?.firstOrNull { it.length in 3..10 }
+            ?.uppercase()
+            ?: project.name.split(Regex("\\s+")).firstOrNull()?.take(10)?.uppercase()?.ifBlank { "WATCH THIS" }
+            ?: "WATCH THIS"
+
+        val punchIns = if (options.autoMotionAndCuts && dur >= 3.2) {
+            listOfNotNull(
+                AiPunchInCue(timeSec = firstBeat, durationSec = 1.5, zoomScale = 1.14),
+                if (secondBeat < dur - 1.2) AiPunchInCue(timeSec = secondBeat, durationSec = 1.4, zoomScale = 1.12) else null
+            )
+        } else emptyList()
+
+        val sfxCues = if (options.autoSfx) {
+            listOf(
+                AiSfxCue(timeSec = 0.25, soundQuery = "whoosh", category = "WHOOSHES", volume = 0.65),
+                AiSfxCue(timeSec = firstBeat, soundQuery = "hit", category = "IMPACTS", volume = 0.55)
+            )
+        } else emptyList()
+
+        return AutonomousAiEditBlueprint(
+            summary = "Smart on-device ${options.vibe.label} edit applied locally using detected motion, safe zones, and beats.",
+            detectedTopic = project.name.take(24).ifBlank { "Creator Reel" },
+            detectedMood = options.vibe.label,
+            colorPresetId = resolvedColor,
+            colorIntensity = 0.72,
+            cameraGpuFx = fx,
+            cameraGpuFxIntensity = 0.42,
+            motionPreset = if (digest.avgMotionIntensity > 0.55f) MotionPresetId.NONE.name else motion,
+            transitionType = transition,
+            speedRampStyle = ramp,
+            enableVoiceDenoise = true,
+            captionStyleId = captionId,
+            musicMood = musicMood,
+            musicSearchQuery = musicMood.lowercase(),
+            musicVolume = 0.26,
+            applyDepthTypography = options.autoTitles,
+            depthTypography = DepthTypographySuggestion(
+                headline = hookWord,
+                kicker = options.vibe.label.uppercase(),
+                fontId = "anton",
+                revealStyle = "RISE_BEHIND"
+            ),
+            punchIns = punchIns,
+            brollCues = emptyList(),
+            gifStickerCues = if (options.autoGifsAndStickers && dur >= 4.0) {
+                listOf(
+                    AiGifStickerCue(
+                        timeSec = firstBeat,
+                        durationSec = 1.6,
+                        searchQuery = "sparkles",
+                        preferSticker = true,
+                        anchorX = digest.safeOverlayAnchorX.toDouble(),
+                        anchorY = digest.safeOverlayAnchorY.toDouble()
+                    )
+                )
+            } else emptyList(),
+            sfxCues = sfxCues,
+            textCallouts = if (options.autoTitles && dur >= 5.0) {
+                listOf(AiTextCalloutCue(timeSec = secondBeat, durationSec = 1.6, text = "KEY TAKEAWAY"))
+            } else emptyList()
+        )
+    }
+
+    private data class LocalVibeRecipe(
+        val colorPresetId: String,
+        val fx: String,
+        val motion: String,
+        val transition: String,
+        val ramp: String,
+        val musicMood: String,
+        val captionId: String
+    )
 
     internal suspend fun buildVideoContextDigest(
         project: EditorProject,

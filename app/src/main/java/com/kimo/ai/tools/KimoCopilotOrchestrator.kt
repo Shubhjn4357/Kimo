@@ -51,8 +51,9 @@ class KimoCopilotOrchestrator(
 ) {
     companion object {
         private const val TAG = "KimoCopilot"
-        private const val MAX_TOOL_ROUNDS = 8
-        private const val TURN_TIMEOUT_MS = 35_000L
+        private const val MAX_TOOL_ROUNDS = 4
+        private const val TURN_TIMEOUT_MS = 20_000L
+        private const val INSPECT_TIMEOUT_MS = 6_000L
     }
 
     suspend fun runCopilotTurn(
@@ -69,61 +70,43 @@ class KimoCopilotOrchestrator(
         var workingManifest = manifest
         val pills = mutableListOf<ToolExecutionPill>()
 
-        // Always inspect raw footage once if missing so the AI never edits blind
+        // Always inspect raw footage once with a strict timeout so Step 1 never hangs
         val inspector = videoInspectorEngine
         if (workingManifest == null && inspector != null) {
-            onStatus?.invoke("Inspecting video frames & speech timing…")
-            workingManifest = runCatching {
-                inspector.inspectProject(workingProject, waveformsByKey)
-            }.getOrNull()
+            onStatus?.invoke("Inspecting frames & beats locally…")
+            workingManifest = kotlinx.coroutines.withTimeoutOrNull(INSPECT_TIMEOUT_MS) {
+                runCatching {
+                    inspector.inspectProject(workingProject, waveformsByKey)
+                }.getOrNull()
+            }
         }
 
         val lower = userMessage.lowercase()
         val isBarsolPresetShortcut = ("barsol" in lower && ("apply" in lower || "template" in lower || "style" in lower || "edit" in lower))
         if (!geminiGateway.hasNetworkConnectivity()) {
-            return if (isBarsolPresetShortcut) {
-                val styled = BarsolEditorialV1.applyEditorialPass(
-                    project = workingProject,
-                    manifest = workingManifest,
-                    config = BarsolEditorialConfig()
-                )
-                val pill = ToolExecutionPill(
-                    id = "pill_barsol_offline",
-                    toolName = "barsol_editorial_v1",
-                    label = "Applied Barsol Editorial Template",
-                    seekTimeUs = 0L,
-                    didMutate = true
-                )
-                onToolPillEmitted?.invoke(pill)
-                CopilotTurnOutcome(
-                    assistantMessage = "Applied the Barsol Media Editorial template locally with dead-air cuts, behind-subject headlines, curved captions, 3D fanned cards, and shader transitions.",
-                    updatedProject = styled,
-                    updatedManifest = workingManifest,
-                    executedPills = listOf(pill),
-                    modelUsed = "local_preset"
-                )
-            } else {
-                snapshotManager.restoreSnapshot(initialSnapshot.id)
-                CopilotTurnOutcome(
-                    assistantMessage = "Device is offline — connect to the internet for live Gemini Copilot reasoning, or tap 'Apply Barsol Editorial Template' to run locally.",
-                    updatedProject = project,
-                    updatedManifest = workingManifest,
-                    executedPills = emptyList(),
-                    modelUsed = "offline",
-                    errorMessage = "Device is offline"
-                )
-            }
+            return executeLocalSmartIntent(
+                userMessage = userMessage,
+                project = workingProject,
+                manifest = workingManifest,
+                waveformsByKey = waveformsByKey,
+                isBarsolPresetShortcut = isBarsolPresetShortcut,
+                onToolPillEmitted = onToolPillEmitted,
+                reason = "Offline mode"
+            )
         }
 
+        // Ultra-compact digest keeps token usage minimal while preserving exact timestamps & bounds
         val manifestSummary = workingManifest?.let { m ->
             buildString {
-                appendLine("Duration: ${m.durationMs}ms | ${m.width}x${m.height}")
-                appendLine("Transcript: ${m.transcriptText.take(400)}")
-                appendLine("Silence gaps (>280ms): ${m.silenceIntervals.joinToString { "${it.startMs}-${it.endMs}ms" }}")
-                appendLine("Beat peaks ms: ${m.beatPeaksMs.take(12).joinToString()}")
-                appendLine("Subject bounds: left=${m.subjectBounds.left}, top=${m.subjectBounds.top}, right=${m.subjectBounds.right}, bottom=${m.subjectBounds.bottom}")
+                append("dur=${m.durationMs}ms ${m.width}x${m.height} ")
+                append("gaps=${m.silenceIntervals.take(6).joinToString(",") { "${it.startMs}-${it.endMs}" }} ")
+                append("beats=${m.beatPeaksMs.take(8).joinToString(",")} ")
+                append("safe=[${"%.2f".format(m.subjectBounds.left)},${"%.2f".format(m.subjectBounds.top)},${"%.2f".format(m.subjectBounds.right)},${"%.2f".format(m.subjectBounds.bottom)}]")
+                if (m.transcriptText.isNotBlank()) {
+                    append("\nSpeech: ${m.transcriptText.take(240)}")
+                }
             }
-        } ?: "Project duration: ${workingProject.durationUs / 1000L}ms"
+        } ?: "dur=${workingProject.durationUs / 1000L}ms"
 
         val systemInstruction = EditorialToolRegistry.buildBarsolSystemInstruction(
             styleMemoryPromptSection = styleMemoryStore.buildPromptSection(),
@@ -133,7 +116,20 @@ class KimoCopilotOrchestrator(
         val contactSheetBitmap: Bitmap? = workingManifest?.contactSheetPath
             ?.let { File(it) }
             ?.takeIf { it.exists() && it.length() > 128L }
-            ?.let { file -> runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() }
+            ?.let { file ->
+                runCatching {
+                    val decoded = BitmapFactory.decodeFile(file.absolutePath) ?: return@runCatching null
+                    if (decoded.width > 640 || decoded.height > 640) {
+                        val scale = 640f / maxOf(decoded.width, decoded.height)
+                        Bitmap.createScaledBitmap(
+                            decoded,
+                            (decoded.width * scale).toInt().coerceAtLeast(64),
+                            (decoded.height * scale).toInt().coerceAtLeast(64),
+                            true
+                        ).also { if (it !== decoded && !decoded.isRecycled) decoded.recycle() }
+                    } else decoded
+                }.getOrNull()
+            }
 
         val firstTurnContent: Content = content {
             if (contactSheetBitmap != null) {
@@ -144,7 +140,7 @@ class KimoCopilotOrchestrator(
 
         var usedFallback = false
         return try {
-            onStatus?.invoke("Gemini Copilot is planning edits…")
+            onStatus?.invoke("Gemini Copilot planning edits…")
             val result = try {
                 executeToolLoop(
                     modelName = PRIMARY_GEMINI_MODEL,
@@ -202,19 +198,162 @@ class KimoCopilotOrchestrator(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.e(TAG, "Copilot turn failed", e)
+            Log.w(TAG, "Cloud Copilot unavailable, falling back to local tools: ${e.localizedMessage}")
             if (contactSheetBitmap != null && !contactSheetBitmap.isRecycled) {
                 contactSheetBitmap.recycle()
             }
-            CopilotTurnOutcome(
-                assistantMessage = "Could not complete cloud Copilot edit: ${e.localizedMessage ?: "unknown error"}.",
-                updatedProject = workingProject,
-                updatedManifest = workingManifest,
-                executedPills = pills,
-                modelUsed = "error",
-                errorMessage = e.localizedMessage
+            if (pills.isNotEmpty()) {
+                CopilotTurnOutcome(
+                    assistantMessage = "Applied ${pills.size} local edit tool${if (pills.size == 1) "" else "s"} before cloud connection dropped.",
+                    updatedProject = workingProject,
+                    updatedManifest = workingManifest,
+                    executedPills = pills,
+                    modelUsed = "local_tools"
+                )
+            } else {
+                executeLocalSmartIntent(
+                    userMessage = userMessage,
+                    project = workingProject,
+                    manifest = workingManifest,
+                    waveformsByKey = waveformsByKey,
+                    isBarsolPresetShortcut = isBarsolPresetShortcut,
+                    onToolPillEmitted = onToolPillEmitted,
+                    reason = "Cloud AI unavailable — ran locally"
+                )
+            }
+        }
+    }
+
+    private suspend fun executeLocalSmartIntent(
+        userMessage: String,
+        project: EditorProject,
+        manifest: MediaManifest?,
+        waveformsByKey: Map<String, List<Float>>,
+        isBarsolPresetShortcut: Boolean,
+        onToolPillEmitted: ((ToolExecutionPill) -> Unit)?,
+        reason: String
+    ): CopilotTurnOutcome {
+        val lower = userMessage.lowercase()
+        var currentProj = project
+        var currentManifest = manifest
+        val emitted = mutableListOf<ToolExecutionPill>()
+
+        if (isBarsolPresetShortcut) {
+            val styled = BarsolEditorialV1.applyEditorialPass(
+                project = currentProj,
+                manifest = currentManifest,
+                config = BarsolEditorialConfig()
+            )
+            val pill = ToolExecutionPill(
+                id = "pill_barsol_local",
+                toolName = "barsol_editorial_v1",
+                label = "Barsol Editorial Pass",
+                seekTimeUs = 0L,
+                didMutate = true
+            )
+            emitted += pill
+            onToolPillEmitted?.invoke(pill)
+            return CopilotTurnOutcome(
+                assistantMessage = "Applied Barsol Media Editorial locally ($reason): dead-air cuts, behind-subject headlines, curved captions, 3D fanned cards, and shader transitions.",
+                updatedProject = styled,
+                updatedManifest = currentManifest,
+                executedPills = emitted,
+                modelUsed = "local_preset"
             )
         }
+
+        val plannedCalls = mutableListOf<Pair<String, Map<String, kotlinx.serialization.json.JsonElement>>>()
+        if (listOf("pause", "silence", "dead air", "trim", "cut", "tight").any { it in lower }) {
+            plannedCalls += "remove_dead_air" to mapOf(
+                "minSilenceMs" to kotlinx.serialization.json.JsonPrimitive(320),
+                "thresholdDbfs" to kotlinx.serialization.json.JsonPrimitive(-38.0)
+            )
+        }
+        if (listOf("hook", "headline", "title", "behind", "depth").any { it in lower }) {
+            val word = userMessage.split(Regex("\\s+"))
+                .firstOrNull { it.length in 3..10 && it.all(Char::isLetter) && it.lowercase() !in setOf("add", "make", "with", "behind", "subject", "title", "hook", "this", "that") }
+                ?.uppercase() ?: "WATCH THIS"
+            plannedCalls += "add_behind_subject_text" to mapOf(
+                "headline" to kotlinx.serialization.json.JsonPrimitive(word),
+                "startMs" to kotlinx.serialization.json.JsonPrimitive(250),
+                "durationMs" to kotlinx.serialization.json.JsonPrimitive(2200),
+                "color" to kotlinx.serialization.json.JsonPrimitive("WHITE")
+            )
+        }
+        if (listOf("caption", "subtitle", "curved", "arc").any { it in lower }) {
+            val phrase = currentProj.subtitles.firstOrNull()?.originalText?.take(36) ?: "Don't skip this"
+            plannedCalls += "add_curved_path_caption" to mapOf(
+                "text" to kotlinx.serialization.json.JsonPrimitive(phrase),
+                "pathMode" to kotlinx.serialization.json.JsonPrimitive("ARC_BELOW_SHOULDERS"),
+                "startMs" to kotlinx.serialization.json.JsonPrimitive(400),
+                "durationMs" to kotlinx.serialization.json.JsonPrimitive(2400)
+            )
+        }
+        if (listOf("zoom", "punch", "dynamic", "beat").any { it in lower }) {
+            val beatMs = currentManifest?.beatPeaksMs?.firstOrNull() ?: 1200L
+            plannedCalls += "split_and_punch_in" to mapOf(
+                "timestampMs" to kotlinx.serialization.json.JsonPrimitive(beatMs),
+                "scale" to kotlinx.serialization.json.JsonPrimitive(1.15)
+            )
+        }
+        if (listOf("color", "grade", "cinema", "contrast", "dark", "mood").any { it in lower }) {
+            plannedCalls += "apply_color_grade" to mapOf(
+                "contrast" to kotlinx.serialization.json.JsonPrimitive(0.14),
+                "saturation" to kotlinx.serialization.json.JsonPrimitive(0.06),
+                "vignette" to kotlinx.serialization.json.JsonPrimitive(0.18)
+            )
+        }
+        if (listOf("sfx", "sound", "whoosh", "hit", "slam").any { it in lower }) {
+            plannedCalls += "add_sfx_cue" to mapOf(
+                "sfxPreset" to kotlinx.serialization.json.JsonPrimitive("whoosh_whip"),
+                "timestampMs" to kotlinx.serialization.json.JsonPrimitive(250)
+            )
+        }
+        if (listOf("music", "bgm", "duck", "audio").any { it in lower }) {
+            plannedCalls += "mix_bgm_with_ducking" to mapOf(
+                "duckDb" to kotlinx.serialization.json.JsonPrimitive(-10.0)
+            )
+        }
+        if (plannedCalls.isEmpty()) {
+            // Default balanced local polish pass
+            plannedCalls += "remove_dead_air" to mapOf(
+                "minSilenceMs" to kotlinx.serialization.json.JsonPrimitive(380),
+                "thresholdDbfs" to kotlinx.serialization.json.JsonPrimitive(-38.0)
+            )
+            plannedCalls += "apply_color_grade" to mapOf(
+                "contrast" to kotlinx.serialization.json.JsonPrimitive(0.12),
+                "saturation" to kotlinx.serialization.json.JsonPrimitive(0.05),
+                "vignette" to kotlinx.serialization.json.JsonPrimitive(0.15)
+            )
+            plannedCalls += "add_behind_subject_text" to mapOf(
+                "headline" to kotlinx.serialization.json.JsonPrimitive("FOCUS"),
+                "startMs" to kotlinx.serialization.json.JsonPrimitive(200),
+                "durationMs" to kotlinx.serialization.json.JsonPrimitive(2000),
+                "color" to kotlinx.serialization.json.JsonPrimitive("WHITE")
+            )
+        }
+
+        for ((toolName, args) in plannedCalls) {
+            val res = toolExecutor.execute(
+                toolName = toolName,
+                args = args,
+                currentProject = currentProj,
+                currentManifest = currentManifest,
+                waveformsByKey = waveformsByKey
+            )
+            currentProj = res.updatedProject
+            currentManifest = res.updatedManifest ?: currentManifest
+            emitted += res.pill
+            onToolPillEmitted?.invoke(res.pill)
+        }
+
+        return CopilotTurnOutcome(
+            assistantMessage = "Executed ${emitted.size} local editor tool${if (emitted.size == 1) "" else "s"} automatically ($reason). Use Undo anytime to revert.",
+            updatedProject = currentProj,
+            updatedManifest = currentManifest,
+            executedPills = emitted,
+            modelUsed = "local_tools"
+        )
     }
 
     private suspend fun executeToolLoop(
@@ -234,7 +373,7 @@ class KimoCopilotOrchestrator(
             tools = listOf(Tool.functionDeclarations(EditorialToolRegistry.allDeclarations)),
             systemInstruction = content { text(systemInstruction) },
             generationConfig = generationConfig {
-                maxOutputTokens = 4096
+                maxOutputTokens = 2048
                 thinkingConfig = thinkingConfig {
                     this.thinkingLevel = thinkingLevel
                 }

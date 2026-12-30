@@ -164,12 +164,12 @@ fun StudioAiAnalyzeDrawer(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Autonomous AI Auto-Edit",
+                        text = "AI Auto-Edit",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (giphyEnabled) "GIPHY + Free" else "100% Free Assets",
+                        text = if (giphyEnabled) "GIPHY + Local" else "Local-First",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.testTag("ai_autonomous_gif_source_badge")
@@ -177,7 +177,7 @@ fun StudioAiAnalyzeDrawer(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Analyzes video frames, motion, speech & beats to auto-cut, grade, animate, caption, and add music, SFX, B-roll & GIFs in one undoable pass.",
+                    text = "Analyzes frames and beats locally on-device. AI sends a compact edit plan and Kimo executes every heavy cut, grade, title, and SFX automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -263,7 +263,7 @@ fun StudioAiAnalyzeDrawer(
                 OutlinedTextField(
                     value = directorPrompt,
                     onValueChange = { directorPrompt = it },
-                    placeholder = { Text("Optional direction, e.g. travel vlog with warm film mist & upbeat cuts") },
+                    placeholder = { Text("Optional style note (e.g. punchy hook, warm film)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
