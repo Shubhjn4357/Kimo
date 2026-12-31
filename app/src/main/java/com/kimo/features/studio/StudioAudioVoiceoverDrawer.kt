@@ -77,14 +77,11 @@ import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.EditsCustomActionPill
 import com.kimo.design.components.EditsCustomCategoryRow
 import com.kimo.design.components.EditsCustomDivider
-import com.kimo.design.components.EditsCustomDrawerHeader
 import com.kimo.design.components.EditsCustomPrimaryCta
 import com.kimo.design.components.EditsCustomSectionContainer
 import com.kimo.design.components.EditsCustomSegmentedBar
 import com.kimo.design.components.EditsCustomSlider
 import com.kimo.design.components.EditsCustomToggleRow
-import com.kimo.design.components.EditsUnderlineTabRow
-import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioLoadingSpinner
 import com.kimo.design.components.StudioNotificationBanner
@@ -231,42 +228,37 @@ fun StudioAudioVoiceoverDrawer(
         }
     }
 
-    StudioBottomDrawer(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = KimoSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            EditsCustomDrawerHeader(
-                title = headerTitle,
-                isSubPage = isNestedPage,
-                onBack = {
-                    when (activeTab) {
-                        AudioStudioTab.DENOISE -> denoisePage = VoiceDenoisePage.MAIN
-                        AudioStudioTab.RECORD_MIC -> recordMicPage = RecordMicSubPage.MAIN
-                        AudioStudioTab.AI_VOICE -> aiVoicePage = AiVoiceSubPage.MAIN
-                    }
-                },
-                onClose = onDismiss,
-                hapticsEnabled = hapticsEnabled,
-                backTestTag = "audio_subpage_back",
-                closeTestTag = "audio_drawer_close"
-            )
+    val audioDrawerTabs = remember {
+        listOf(
+            EditsIconTabItem(AudioStudioTab.DENOISE, "Denoise", "audio_drawer_tab_0", icon = AudioIcons.Waveform),
+            EditsIconTabItem(AudioStudioTab.RECORD_MIC, "Record Mic", "audio_drawer_tab_1", icon = AudioIcons.Microphone),
+            EditsIconTabItem(AudioStudioTab.AI_VOICE, "AI Voice", "audio_drawer_tab_2", icon = AppIcons.Sparkle)
+        )
+    }
 
-            if (!isNestedPage) {
-                EditsUnderlineTabRow(
-                    items = AudioStudioTab.entries,
-                    selectedItem = activeTab,
-                    labelProvider = { it.label },
-                    onSelect = { activeTab = it },
-                    hapticsEnabled = hapticsEnabled,
-                    testTagPrefix = "audio_drawer_tab"
-                )
-            }
-
+    KimoToolDrawer(
+        title = headerTitle,
+        tabs = audioDrawerTabs,
+        selectedTab = activeTab,
+        onSelectTab = { activeTab = it },
+        onDismiss = onDismiss,
+        hapticsEnabled = hapticsEnabled,
+        isSubPage = isNestedPage,
+        onBack = {
             when (activeTab) {
+                AudioStudioTab.DENOISE -> denoisePage = VoiceDenoisePage.MAIN
+                AudioStudioTab.RECORD_MIC -> recordMicPage = RecordMicSubPage.MAIN
+                AudioStudioTab.AI_VOICE -> aiVoicePage = AiVoiceSubPage.MAIN
+            }
+        },
+        useCustomSubPageHeader = true,
+        backTestTag = "audio_subpage_back",
+        confirmTestTag = "audio_drawer_close",
+        scrollableBody = true,
+        verticalSpacing = 8.dp,
+        bottomPadding = KimoSpacing.md
+    ) { tab ->
+        when (tab) {
                 AudioStudioTab.DENOISE -> {
                     DenoiseStudioTab(
                         currentPage = denoisePage,
@@ -356,7 +348,6 @@ fun StudioAudioVoiceoverDrawer(
                         }
                     )
                 }
-            }
         }
     }
 }

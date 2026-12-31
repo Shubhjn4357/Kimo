@@ -52,6 +52,7 @@ import com.kimo.core.media.StockBrollTopic
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
+import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.components.StudioBorderlessButton
 import com.kimo.design.components.StudioLoadingSpinner
@@ -65,6 +66,13 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import kotlin.math.abs
+
+private enum class StockBrollScope(val label: String) {
+    ALL("All"),
+    VERTICAL("9:16"),
+    SAVED("Saved"),
+    CACHED("Cached")
+}
 
 enum class StockBrollDurationFilter(val label: String) {
     ALL("All"),
@@ -320,137 +328,107 @@ fun StudioStockBrollBrowser(
         modifier = modifier
             .fillMaxWidth()
             .testTag("studio_stock_broll_browser"),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Row 1: Vertical priority, Saved, Cached & Topic filter chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StockFilterChip(
-                label = if (verticalFirst) "9:16 First" else "All Ratios",
-                active = verticalFirst,
-                useSecondaryTone = true,
-                testTag = "stock_broll_vertical_toggle",
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    verticalFirst = !verticalFirst
-                }
-            )
-            StockFilterChip(
-                label = if (prefs.favoriteIds.isEmpty()) "Saved" else "Saved (${prefs.favoriteIds.size})",
-                active = savedOnly,
-                useSecondaryTone = true,
-                testTag = "stock_broll_saved_toggle",
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    savedOnly = !savedOnly
-                }
-            )
-            StockFilterChip(
-                label = "Cached",
-                active = cachedOnly,
-                useSecondaryTone = true,
-                testTag = "stock_broll_cached_toggle",
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    cachedOnly = !cachedOnly
-                }
-            )
-            StockBrollTopic.entries.forEach { topic ->
-                val active = !savedOnly && selectedTopic == topic
-                StockFilterChip(
-                    label = topic.label,
-                    active = active,
-                    testTag = "stock_broll_topic_${topic.name.lowercase()}",
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        savedOnly = false
-                        activeRecentOverride = ""
-                        selectedTopic = topic
-                    }
-                )
-            }
+        val activeScope = when {
+            savedOnly -> StockBrollScope.SAVED
+            cachedOnly -> StockBrollScope.CACHED
+            verticalFirst -> StockBrollScope.VERTICAL
+            else -> StockBrollScope.ALL
         }
-
-        // Row 2: Duration filters & recent searches
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            StockBrollDurationFilter.entries.forEach { filter ->
-                StockFilterChip(
-                    label = filter.label,
-                    active = durationFilter == filter,
-                    testTag = "stock_broll_duration_${filter.name.lowercase()}",
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        durationFilter = filter
+        val scopeTabs = remember {
+            listOf(
+                EditsIconTabItem(StockBrollScope.ALL, "All ratios", "stock_broll_all_toggle", icon = AppIcons.Grid),
+                EditsIconTabItem(StockBrollScope.VERTICAL, "9:16 First", "stock_broll_vertical_toggle", icon = EditorIcons.AspectRatio),
+                EditsIconTabItem(StockBrollScope.SAVED, "Saved", "stock_broll_saved_toggle", icon = AppIcons.HeartFilled),
+                EditsIconTabItem(StockBrollScope.CACHED, "Cached", "stock_broll_cached_toggle", icon = MediaIcons.CloudDone)
+            )
+        }
+        EditsIconTabBar(
+            items = scopeTabs,
+            selectedItem = activeScope,
+            onSelect = { next ->
+                when (next) {
+                    StockBrollScope.ALL -> {
+                        verticalFirst = false
+                        savedOnly = false
+                        cachedOnly = false
                     }
+                    StockBrollScope.VERTICAL -> {
+                        verticalFirst = true
+                        savedOnly = false
+                        cachedOnly = false
+                    }
+                    StockBrollScope.SAVED -> {
+                        savedOnly = true
+                        cachedOnly = false
+                    }
+                    StockBrollScope.CACHED -> {
+                        cachedOnly = true
+                        savedOnly = false
+                    }
+                }
+            },
+            hapticsEnabled = hapticsEnabled
+        )
+
+        EditsUnderlineTabRow(
+            items = StockBrollTopic.entries,
+            selectedItem = selectedTopic,
+            labelProvider = { it.label },
+            onSelect = { topic ->
+                savedOnly = false
+                cachedOnly = false
+                activeRecentOverride = ""
+                selectedTopic = topic
+            },
+            darkChrome = true,
+            hapticsEnabled = hapticsEnabled,
+            testTagPrefix = "stock_broll_topic"
+        )
+
+        EditsDrawerActionStrip(horizontalSpacing = 6.dp) {
+            StockBrollDurationFilter.entries.forEach { filter ->
+                EditsDrawerChip(
+                    label = filter.label,
+                    selected = durationFilter == filter,
+                    onClick = { durationFilter = filter },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "stock_broll_duration_${filter.name.lowercase()}"
                 )
             }
             if (prefs.recentSearches.isNotEmpty() && searchQuery.isBlank()) {
                 prefs.recentSearches.forEachIndexed { idx, recent ->
-                    StockFilterChip(
-                        label = "↺ $recent",
-                        active = activeRecentOverride.equals(recent, ignoreCase = true),
-                        useSecondaryTone = true,
-                        testTag = "stock_broll_recent_$idx",
+                    EditsDrawerChip(
+                        label = recent,
+                        leadingIcon = AppIcons.Clock,
+                        selected = activeRecentOverride.equals(recent, ignoreCase = true),
                         onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
                             activeRecentOverride = if (activeRecentOverride.equals(recent, ignoreCase = true)) "" else recent
-                        }
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        testTag = "stock_broll_recent_$idx"
                     )
                 }
             }
         }
 
         if (isLoading && items.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StudioLoadingSpinner(size = 28.dp, strokeWidth = 2.5.dp)
-                    Text(
-                        text = "Searching free Internet Archive & Commons clips…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            EditsDrawerEmptyState(
+                message = "Searching free Internet Archive & Commons clips…",
+                isLoading = true,
+                heightDp = 220
+            )
         } else if (items.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(200.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = when {
-                            savedOnly -> "No saved B-Roll clips yet. Tap the bookmark on any clip."
-                            cachedOnly -> "No offline cached clips match these filters yet."
-                            durationFilter != StockBrollDurationFilter.ALL -> "No clips match ${durationFilter.label}. Tap All to expand."
-                            else -> errorMessage ?: "No B-Roll clips found."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            EditsDrawerEmptyState(
+                message = when {
+                    savedOnly -> "No saved B-Roll clips yet. Tap the bookmark on any clip."
+                    cachedOnly -> "No offline cached clips match these filters yet."
+                    durationFilter != StockBrollDurationFilter.ALL -> "No clips match ${durationFilter.label}. Tap All to expand."
+                    else -> errorMessage ?: "No B-Roll clips found."
+                },
+                heightDp = 200,
+                actions = {
                     if (savedOnly || cachedOnly || durationFilter != StockBrollDurationFilter.ALL) {
                         StudioBorderlessButton(
                             text = "Reset Filters",
@@ -473,7 +451,7 @@ fun StudioStockBrollBrowser(
                         )
                     }
                 }
-            }
+            )
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 150.dp),
@@ -533,45 +511,6 @@ fun StudioStockBrollBrowser(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun StockFilterChip(
-    label: String,
-    active: Boolean,
-    testTag: String,
-    useSecondaryTone: Boolean = false,
-    onClick: () -> Unit
-) {
-    val bgColor = when {
-        active && useSecondaryTone -> MaterialTheme.colorScheme.secondaryContainer
-        active -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val fgColor = when {
-        active && useSecondaryTone -> MaterialTheme.colorScheme.onSecondaryContainer
-        active -> MaterialTheme.colorScheme.onPrimary
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = bgColor,
-        border = null,
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .testTag(testTag)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-            color = fgColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-        )
     }
 }
 

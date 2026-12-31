@@ -12,14 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import com.kimo.design.components.StudioLoadingSpinner
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,13 +37,11 @@ import com.kimo.core.audio.VideoAudioExtractor
 import com.kimo.core.model.TrackType
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.EditsMediaPreviewRow
 import com.kimo.design.components.EditsSearchPill
-import com.kimo.design.components.EditsSheetHeader
-import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
-import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.tokens.KimoSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -244,49 +236,48 @@ fun StudioSoundLibraryDrawer(
         }
     }
 
-    StudioBottomDrawer(onDismiss = {
+    val sfxIconTabs = remember {
+        listOf(
+            EditsIconTabItem(SfxTab.SAVED, "Saved", "sfx_tab_0", icon = AppIcons.HeartFilled),
+            EditsIconTabItem(SfxTab.FOR_YOU, "For you", "sfx_tab_1", icon = AppIcons.Sparkle),
+            EditsIconTabItem(SfxTab.FOLEY, "Free Foley", "sfx_tab_2", icon = AudioIcons.Microphone),
+            EditsIconTabItem(SfxTab.TRANSITIONS, "Transitions", "sfx_tab_3", icon = AppIcons.Swap),
+            EditsIconTabItem(SfxTab.CINEMATIC, "Cinematic", "sfx_tab_4", icon = MediaIcons.FilmSlate),
+            EditsIconTabItem(SfxTab.IMPACTS, "Action", "sfx_tab_5", icon = EditorIcons.Effects),
+            EditsIconTabItem(SfxTab.AMBIENT, "Background", "sfx_tab_6", icon = AudioIcons.Waveform),
+            EditsIconTabItem(SfxTab.UI, "UI", "sfx_tab_7", icon = AppIcons.Grid)
+        )
+    }
+
+    val closeDrawer: () -> Unit = {
         stopPreview()
         onDismiss()
-    }) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = KimoSpacing.md)
-                .testTag("studio_sound_library_drawer"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            EditsSheetHeader(
-                title = if (replaceTargetLabel != null) "Replace: $replaceTargetLabel" else "Sound effects",
-                trailingContent = {
-                    Text(
-                        text = "${filteredItems.size}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(end = 4.dp)
-                    )
-                },
-                confirmIcon = AppIcons.Close,
-                confirmContentDescription = "Close sound effects",
-                onConfirmOrDismiss = {
-                    stopPreview()
-                    onDismiss()
-                },
-                hapticsEnabled = hapticsEnabled,
-                confirmTestTag = "sound_library_close"
-            )
+    }
 
+    KimoToolDrawer(
+        title = if (replaceTargetLabel != null) "Replace: $replaceTargetLabel" else "Sound effects",
+        headerMetaText = "${selectedTab.label} · ${filteredItems.size}",
+        tabs = sfxIconTabs,
+        selectedTab = selectedTab,
+        onSelectTab = { selectedTab = it },
+        onDismiss = closeDrawer,
+        hapticsEnabled = hapticsEnabled,
+        confirmIcon = AppIcons.Close,
+        confirmContentDescription = "Close sound effects",
+        confirmTestTag = "sound_library_close",
+        drawerTestTag = "studio_sound_library_drawer",
+        bottomPadding = KimoSpacing.md,
+        searchBar = {
             EditsSearchPill(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = if (selectedTab == SfxTab.FOLEY) "Search free CC0 Foley SFX…" else "Search sound effects",
                 testTag = "sound_library_search"
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        }
+    ) { _ ->
+        val sfxQuickActions: @Composable () -> Unit = {
+            EditsDrawerActionStrip {
                 StudioBorderlessButton(
                     text = if (isExtractingAudio) "Extracting…" else "Extract from video",
                     leadingIcon = MediaIcons.VideoFile,
@@ -307,104 +298,86 @@ fun StudioSoundLibraryDrawer(
                     testTag = "sound_library_import_button"
                 )
             }
-
-            EditsUnderlineTabRow(
-                items = SfxTab.entries,
-                selectedItem = selectedTab,
-                labelProvider = { it.label },
-                onSelect = { selectedTab = it },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "sfx_tab"
+        }
+        if (isLoadingFoley && filteredItems.isEmpty()) {
+            sfxQuickActions()
+            EditsDrawerEmptyState(
+                message = "",
+                isLoading = true,
+                heightDp = 150
             )
-
-            if (isLoadingFoley && filteredItems.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(170.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    StudioLoadingSpinner(size = 26.dp, strokeWidth = 2.4.dp)
-                }
-            } else if (filteredItems.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(170.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = if (selectedTab == SfxTab.SAVED) {
-                            "Tap the heart on any sound effect to save it here."
-                        } else {
-                            "No sound effects matched \"$searchQuery\"."
+        } else if (filteredItems.isEmpty()) {
+            sfxQuickActions()
+            EditsDrawerEmptyState(
+                message = if (selectedTab == SfxTab.SAVED) {
+                    "Tap the heart on any sound effect to save it here."
+                } else {
+                    "No sound effects matched \"$searchQuery\"."
+                },
+                heightDp = 150
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items(filteredItems, key = { it.id }) { item ->
+                    val isSaved = item.id in prefs.favoriteIds
+                    val isRecent = item.id in prefs.recentIds
+                    val isPlayingItem = previewingSoundId == item.id
+                    val soundMeta = remember(item.id) { SoundLibraryCatalog.metadataFor(item.id) }
+                    val metaLabel = when {
+                        isRecent -> "${item.category.label} • Recents"
+                        item.id.startsWith("foley_") -> item.licenseAttribution
+                        soundMeta != null -> "${item.category.label} • ${soundMeta.formatCompact()}"
+                        else -> item.category.label
+                    }
+                    EditsMediaPreviewRow(
+                        title = item.name,
+                        subtitle = metaLabel,
+                        durationLabel = formatSfxDuration(item.durationMs),
+                        badgeColor = sfxCategoryBadgeColor(item.category),
+                        badgeIcon = AudioIcons.Waveform,
+                        isPlaying = isPlayingItem,
+                        isSaved = isSaved,
+                        isLoading = busyAddId == item.id,
+                        leadingFrameless = true,
+                        leadingArtwork = {
+                            SfxUniqueArtworkBadge(
+                                item = item,
+                                isPlaying = isPlayingItem
+                            )
                         },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        onTogglePreview = { togglePreview(item) },
+                        onToggleSave = {
+                            val nextFavs = if (isSaved) prefs.favoriteIds - item.id else prefs.favoriteIds + item.id
+                            prefs = prefs.copy(favoriteIds = nextFavs)
+                            SoundLibraryCatalog.savePrefs(context, prefs)
+                        },
+                        onAdd = {
+                            if (busyAddId != null) return@EditsMediaPreviewRow
+                            scope.launch {
+                                busyAddId = item.id
+                                stopPreview()
+                                val ready = SoundLibraryCatalog.ensureSoundFileReady(context, item)
+                                    .copy(targetTrackType = TrackType.SFX)
+                                busyAddId = null
+                                val nextRecent = (listOf(ready.id) + prefs.recentIds).distinct().take(20)
+                                prefs = prefs.copy(recentIds = nextRecent)
+                                SoundLibraryCatalog.savePrefs(context, prefs)
+                                onAddSoundToTimeline(ready, 150_000L)
+                                onDismiss()
+                            }
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        rowTestTag = "sfx_row_${item.id}",
+                        addTestTag = "sound_add_${item.id}"
                     )
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(filteredItems, key = { it.id }) { item ->
-                        val isSaved = item.id in prefs.favoriteIds
-                        val isRecent = item.id in prefs.recentIds
-                        val isPlayingItem = previewingSoundId == item.id
-                        val soundMeta = remember(item.id) { SoundLibraryCatalog.metadataFor(item.id) }
-                        val metaLabel = when {
-                            isRecent -> "${item.category.label} • Recents"
-                            item.id.startsWith("foley_") -> item.licenseAttribution
-                            soundMeta != null -> "${item.category.label} • ${soundMeta.formatCompact()}"
-                            else -> item.category.label
-                        }
-                        EditsMediaPreviewRow(
-                            title = item.name,
-                            subtitle = metaLabel,
-                            durationLabel = formatSfxDuration(item.durationMs),
-                            badgeColor = sfxCategoryBadgeColor(item.category),
-                            badgeIcon = AudioIcons.Waveform,
-                            isPlaying = isPlayingItem,
-                            isSaved = isSaved,
-                            isLoading = busyAddId == item.id,
-                            leadingFrameless = true,
-                            leadingArtwork = {
-                                SfxUniqueArtworkBadge(
-                                    item = item,
-                                    isPlaying = isPlayingItem
-                                )
-                            },
-                            onTogglePreview = { togglePreview(item) },
-                            onToggleSave = {
-                                val nextFavs = if (isSaved) prefs.favoriteIds - item.id else prefs.favoriteIds + item.id
-                                prefs = prefs.copy(favoriteIds = nextFavs)
-                                SoundLibraryCatalog.savePrefs(context, prefs)
-                            },
-                            onAdd = {
-                                if (busyAddId != null) return@EditsMediaPreviewRow
-                                scope.launch {
-                                    busyAddId = item.id
-                                    stopPreview()
-                                    val ready = SoundLibraryCatalog.ensureSoundFileReady(context, item)
-                                        .copy(targetTrackType = TrackType.SFX)
-                                    busyAddId = null
-                                    val nextRecent = (listOf(ready.id) + prefs.recentIds).distinct().take(20)
-                                    prefs = prefs.copy(recentIds = nextRecent)
-                                    SoundLibraryCatalog.savePrefs(context, prefs)
-                                    onAddSoundToTimeline(ready, 150_000L)
-                                    onDismiss()
-                                }
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            rowTestTag = "sfx_row_${item.id}",
-                            addTestTag = "sound_add_${item.id}"
-                        )
-                    }
-                    item { Spacer(modifier = Modifier.height(8.dp)) }
-                }
+                item(key = "sfx_quick_actions") { sfxQuickActions() }
+                item(key = "sfx_bottom_spacer") { Spacer(modifier = Modifier.height(8.dp)) }
             }
         }
     }

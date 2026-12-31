@@ -12,14 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -46,13 +40,11 @@ import com.kimo.core.audio.VideoAudioExtractor
 import com.kimo.core.model.TrackType
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
+import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.EditsMediaPreviewRow
 import com.kimo.design.components.EditsSearchPill
-import com.kimo.design.components.EditsSheetHeader
-import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
-import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.tokens.KimoSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -225,189 +217,174 @@ fun StudioMusicLibraryDrawer(
         isLoading = false
     }
 
-    StudioBottomDrawer(onDismiss = {
+    val musicIconTabs = remember {
+        listOf(
+            EditsIconTabItem(MusicLibraryTab.SAVED, "Saved", "music_tab_0", icon = AppIcons.HeartFilled),
+            EditsIconTabItem(MusicLibraryTab.DEVICE, "Device", "music_tab_1", icon = MediaIcons.Folder),
+            EditsIconTabItem(MusicLibraryTab.FOR_YOU, "For you", "music_tab_2", icon = AppIcons.Sparkle),
+            EditsIconTabItem(MusicLibraryTab.TRENDING, "Trending", "music_tab_3", icon = AudioIcons.MusicNotes),
+            EditsIconTabItem(MusicLibraryTab.ORIGINAL, "Original", "music_tab_4", icon = AudioIcons.MusicNote),
+            EditsIconTabItem(MusicLibraryTab.ROYALTY_FREE, "Royalty-free", "music_tab_5", icon = EditorIcons.Layers)
+        )
+    }
+
+    val closeDrawer: () -> Unit = {
         stopPreview()
         onDismiss()
-    }) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 620.dp)
-                .padding(bottom = KimoSpacing.md)
-                .testTag("studio_music_library_drawer"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            EditsSheetHeader(
-                title = "Music",
-                trailingContent = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        StudioBorderlessButton(
-                            text = if (isExtractingAudio) "Extracting…" else "Extract",
-                            leadingIcon = MediaIcons.VideoFile,
-                            enabled = !isExtractingAudio,
-                            onClick = {
-                                extractVideoAudioLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                )
-                            },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "music_library_extract_button"
-                        )
-                        StudioBorderlessButton(
-                            text = "Import",
-                            leadingIcon = MediaIcons.FolderOpen,
-                            onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "music_library_import_button"
-                        )
-                    }
-                },
-                confirmIcon = AppIcons.Close,
-                confirmContentDescription = "Close music library",
-                onConfirmOrDismiss = {
-                    stopPreview()
-                    onDismiss()
-                },
-                hapticsEnabled = hapticsEnabled,
-                confirmTestTag = "music_library_close"
-            )
+    }
 
+    KimoToolDrawer(
+        title = "Music",
+        headerMetaText = "${selectedTab.label} · ${tracks.size}",
+        tabs = musicIconTabs,
+        selectedTab = selectedTab,
+        onSelectTab = { selectedTab = it },
+        onDismiss = closeDrawer,
+        hapticsEnabled = hapticsEnabled,
+        confirmIcon = AppIcons.Close,
+        confirmContentDescription = "Close music library",
+        confirmTestTag = "music_library_close",
+        drawerTestTag = "studio_music_library_drawer",
+        maxHeightDp = 620,
+        bottomPadding = KimoSpacing.md,
+        searchBar = {
             EditsSearchPill(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = "Search music…",
                 testTag = "music_library_search"
             )
-
-            EditsUnderlineTabRow(
-                items = MusicLibraryTab.entries,
-                selectedItem = selectedTab,
-                labelProvider = { it.label },
-                onSelect = { selectedTab = it },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "music_tab"
-            )
-
-            if (isLoading && tracks.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(200.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    com.kimo.design.components.StudioLoadingSpinner(size = 26.dp, strokeWidth = 2.5.dp)
-                }
-            } else if (tracks.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = when (selectedTab) {
-                                MusicLibraryTab.SAVED -> "No saved music tracks yet"
-                                MusicLibraryTab.DEVICE -> "No imported device tracks yet"
-                                else -> "No tracks matched \"$searchQuery\""
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+        }
+    ) { _ ->
+        val musicQuickActions: @Composable () -> Unit = {
+            EditsDrawerActionStrip {
+                StudioBorderlessButton(
+                    text = if (isExtractingAudio) "Extracting…" else "Extract from video",
+                    leadingIcon = MediaIcons.VideoFile,
+                    enabled = !isExtractingAudio,
+                    onClick = {
+                        extractVideoAudioLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                         )
-                        if (selectedTab == MusicLibraryTab.DEVICE) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                StudioBorderlessButton(
-                                    text = "Import Audio",
-                                    leadingIcon = MediaIcons.FolderOpen,
-                                    onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "music_library_empty_import"
+                    },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "music_library_extract_button"
+                )
+                StudioBorderlessButton(
+                    text = "Import audio",
+                    leadingIcon = MediaIcons.FolderOpen,
+                    onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "music_library_import_button"
+                )
+            }
+        }
+        if (isLoading && tracks.isEmpty()) {
+            musicQuickActions()
+            EditsDrawerEmptyState(
+                message = "",
+                isLoading = true,
+                heightDp = 160
+            )
+        } else if (tracks.isEmpty()) {
+            musicQuickActions()
+            EditsDrawerEmptyState(
+                message = when (selectedTab) {
+                    MusicLibraryTab.SAVED -> "No saved music tracks yet"
+                    MusicLibraryTab.DEVICE -> "No imported device tracks yet"
+                    else -> "No tracks matched \"$searchQuery\""
+                },
+                heightDp = 150,
+                actions = if (selectedTab == MusicLibraryTab.DEVICE) {
+                    {
+                        StudioBorderlessButton(
+                            text = "Import Audio",
+                            leadingIcon = MediaIcons.FolderOpen,
+                            onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "music_library_empty_import"
+                        )
+                        StudioBorderlessButton(
+                            text = "Extract Video",
+                            leadingIcon = MediaIcons.VideoFile,
+                            onClick = {
+                                extractVideoAudioLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                 )
-                                StudioBorderlessButton(
-                                    text = "Extract Video",
-                                    leadingIcon = MediaIcons.VideoFile,
-                                    onClick = {
-                                        extractVideoAudioLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                        )
-                                    },
-                                    hapticsEnabled = hapticsEnabled,
-                                    testTag = "music_library_empty_extract"
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(tracks, key = { it.id }) { track ->
-                        val isSaved = track.id in prefs.favoriteIds
-                        val isPlayingTrack = previewingId == track.id
-                        val isTrendingStyle = selectedTab == MusicLibraryTab.TRENDING ||
-                            selectedTab == MusicLibraryTab.FOR_YOU
-                        EditsMediaPreviewRow(
-                            title = track.title,
-                            subtitle = track.artist,
-                            durationLabel = formatMusicDuration(track.durationMs),
-                            badgeColor = Color(track.accentColorHex),
-                            badgeIcon = AudioIcons.MusicNote,
-                            isPlaying = isPlayingTrack,
-                            isSaved = isSaved,
-                            isLoading = busyAddId == track.id,
-                            showTrendingArrow = isTrendingStyle,
-                            leadingArtwork = {
-                                MusicUniqueCoverArt(
-                                    track = track,
-                                    isPlaying = isPlayingTrack
-                                )
-                            },
-                            onTogglePreview = { togglePreview(track) },
-                            onToggleSave = {
-                                val nextFavs = if (isSaved) prefs.favoriteIds - track.id else prefs.favoriteIds + track.id
-                                prefs = prefs.copy(favoriteIds = nextFavs)
-                                SoundLibraryCatalog.savePrefs(context, prefs)
-                            },
-                            onAdd = {
-                                if (busyAddId != null) return@EditsMediaPreviewRow
-                                scope.launch {
-                                    busyAddId = track.id
-                                    stopPreview()
-                                    val file = musicRepository.ensureLocalFile(track)
-                                    busyAddId = null
-                                    if (file != null) {
-                                        val soundItem = track.offlineItem?.copy(
-                                            localPath = file.absolutePath,
-                                            targetTrackType = TrackType.MUSIC
-                                        ) ?: SoundLibraryItem(
-                                            id = track.id,
-                                            name = track.title,
-                                            category = SoundCategory.MUSIC,
-                                            durationMs = track.durationMs.coerceAtLeast(3_000L),
-                                            localPath = file.absolutePath,
-                                            waveformBars = track.waveformBars,
-                                            targetTrackType = TrackType.MUSIC,
-                                            licenseAttribution = track.licenseLabel
-                                        )
-                                        onAddMusicToTimeline(soundItem, 500_000L)
-                                        onDismiss()
-                                    }
-                                }
                             },
                             hapticsEnabled = hapticsEnabled,
-                            rowTestTag = "music_row_${track.id}",
-                            addTestTag = "music_add_${track.id}"
+                            testTag = "music_library_empty_extract"
                         )
                     }
-                    item { Spacer(modifier = Modifier.height(8.dp)) }
+                } else null
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items(tracks, key = { it.id }) { track ->
+                    val isSaved = track.id in prefs.favoriteIds
+                    val isPlayingTrack = previewingId == track.id
+                    val isTrendingStyle = selectedTab == MusicLibraryTab.TRENDING ||
+                        selectedTab == MusicLibraryTab.FOR_YOU
+                    EditsMediaPreviewRow(
+                        title = track.title,
+                        subtitle = track.artist,
+                        durationLabel = formatMusicDuration(track.durationMs),
+                        badgeColor = Color(track.accentColorHex),
+                        badgeIcon = AudioIcons.MusicNote,
+                        isPlaying = isPlayingTrack,
+                        isSaved = isSaved,
+                        isLoading = busyAddId == track.id,
+                        showTrendingArrow = isTrendingStyle,
+                        leadingArtwork = {
+                            MusicUniqueCoverArt(
+                                track = track,
+                                isPlaying = isPlayingTrack
+                            )
+                        },
+                        onTogglePreview = { togglePreview(track) },
+                        onToggleSave = {
+                            val nextFavs = if (isSaved) prefs.favoriteIds - track.id else prefs.favoriteIds + track.id
+                            prefs = prefs.copy(favoriteIds = nextFavs)
+                            SoundLibraryCatalog.savePrefs(context, prefs)
+                        },
+                        onAdd = {
+                            if (busyAddId != null) return@EditsMediaPreviewRow
+                            scope.launch {
+                                busyAddId = track.id
+                                stopPreview()
+                                val file = musicRepository.ensureLocalFile(track)
+                                busyAddId = null
+                                if (file != null) {
+                                    val soundItem = track.offlineItem?.copy(
+                                        localPath = file.absolutePath,
+                                        targetTrackType = TrackType.MUSIC
+                                    ) ?: SoundLibraryItem(
+                                        id = track.id,
+                                        name = track.title,
+                                        category = SoundCategory.MUSIC,
+                                        durationMs = track.durationMs.coerceAtLeast(3_000L),
+                                        localPath = file.absolutePath,
+                                        waveformBars = track.waveformBars,
+                                        targetTrackType = TrackType.MUSIC,
+                                        licenseAttribution = track.licenseLabel
+                                    )
+                                    onAddMusicToTimeline(soundItem, 500_000L)
+                                    onDismiss()
+                                }
+                            }
+                        },
+                        hapticsEnabled = hapticsEnabled,
+                        rowTestTag = "music_row_${track.id}",
+                        addTestTag = "music_add_${track.id}"
+                    )
                 }
+                item(key = "music_quick_actions") { musicQuickActions() }
+                item(key = "music_bottom_spacer") { Spacer(modifier = Modifier.height(8.dp)) }
             }
         }
     }

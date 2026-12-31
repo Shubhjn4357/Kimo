@@ -32,11 +32,10 @@ import com.kimo.core.motion.TimelineTransitionPreviewTile
 import com.kimo.core.motion.TimelineTransitionType
 import com.kimo.core.motion.TransitionCategory
 import com.kimo.core.ui.icons.AppIcons
-import com.kimo.design.components.EditsSheetHeader
+import com.kimo.core.ui.icons.EditorIcons
+import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.EditsSliderRow
-import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioBorderlessButton
-import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.tokens.KimoSpacing
 import java.util.Locale
 
@@ -77,91 +76,89 @@ fun StudioTransitionsDrawer(
     )
     val phaseProvider = remember(previewPhaseState) { { previewPhaseState.value } }
 
-    StudioBottomDrawer(onDismiss = onDismiss) {
-        Column(
+    val categoryTabs = remember {
+        listOf(
+            EditsIconTabItem(TransitionCategory.ALL, "All", "transition_cat_0", icon = AppIcons.Grid),
+            EditsIconTabItem(TransitionCategory.BASIC, "Basic", "transition_cat_1", icon = EditorIcons.Layers),
+            EditsIconTabItem(TransitionCategory.MOVEMENT, "Movement", "transition_cat_2", icon = AppIcons.Swap),
+            EditsIconTabItem(TransitionCategory.ZOOM, "Zoom", "transition_cat_3", icon = EditorIcons.Fullscreen),
+            EditsIconTabItem(TransitionCategory.LIGHT, "Light", "transition_cat_4", icon = AppIcons.Sparkle),
+            EditsIconTabItem(TransitionCategory.GLITCH, "Glitch", "transition_cat_5", icon = EditorIcons.Effects),
+            EditsIconTabItem(TransitionCategory.SPIN, "Spin", "transition_cat_6", icon = AppIcons.Refresh)
+        )
+    }
+
+    KimoToolDrawer(
+        title = "Transitions",
+        subtitle = targetClipLabel?.let { "${selectedCategory.label} · Cut into $it" } ?: "${selectedCategory.label} · ${transitions.size}",
+        tabs = categoryTabs,
+        selectedTab = selectedCategory,
+        onSelectTab = { selectedCategory = it },
+        onDismiss = onDismiss,
+        hapticsEnabled = hapticsEnabled,
+        confirmIcon = AppIcons.Check,
+        confirmContentDescription = "Apply transition",
+        confirmTestTag = "transitions_drawer_done",
+        drawerTestTag = "studio_transitions_drawer",
+        bottomPadding = KimoSpacing.md,
+        headerTrailingContent = {
+            StudioBorderlessButton(
+                text = "Apply to all",
+                onClick = {
+                    onApplyToAllCuts(selectedTypeId, durationMs)
+                    onDismiss()
+                },
+                hapticsEnabled = hapticsEnabled,
+                testTag = "transitions_apply_all"
+            )
+        }
+    ) { _ ->
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(vertical = 4.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = KimoSpacing.md)
-                .testTag("studio_transitions_drawer"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .weight(1f, fill = false)
+                .heightIn(min = 180.dp)
+                .testTag("transitions_grid")
         ) {
-            EditsSheetHeader(
-                title = "Transitions",
-                subtitle = targetClipLabel?.let { "Cut into $it" },
-                trailingContent = {
-                    StudioBorderlessButton(
-                        text = "Apply to all",
-                        onClick = {
-                            onApplyToAllCuts(selectedTypeId, durationMs)
-                            onDismiss()
-                        },
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "transitions_apply_all"
-                    )
-                },
-                confirmIcon = AppIcons.Check,
-                confirmContentDescription = "Apply transition",
-                onConfirmOrDismiss = onDismiss,
-                hapticsEnabled = hapticsEnabled,
-                confirmTestTag = "transitions_drawer_done"
-            )
-
-            EditsUnderlineTabRow(
-                items = TransitionCategory.entries,
-                selectedItem = selectedCategory,
-                labelProvider = { it.label },
-                onSelect = { selectedCategory = it },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "transition_cat"
-            )
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 4.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .heightIn(min = 180.dp)
-                    .testTag("transitions_grid")
-            ) {
-                items(transitions, key = { it.id }) { transition ->
-                    TimelineTransitionPreviewTile(
-                        transition = transition,
-                        liveBitmap = liveBitmap,
-                        previewModel = previewModel,
-                        phase = 0f,
-                        phaseProvider = phaseProvider,
-                        selected = selectedTypeId == transition.id,
-                        onClick = {
-                            selectedTypeId = transition.id
-                            onSelectTransition(transition.id, durationMs)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                EditsSliderRow(
-                    label = "Duration",
-                    valueText = String.format(Locale.US, "%.1fs", durationMs / 1000f),
-                    value = durationMs.toFloat(),
-                    onValueChange = { next ->
-                        val clamped = next.toLong().coerceIn(200L, 2000L)
-                        durationMs = clamped
-                        onSelectTransition(selectedTypeId, clamped)
+            items(transitions, key = { it.id }) { transition ->
+                TimelineTransitionPreviewTile(
+                    transition = transition,
+                    liveBitmap = liveBitmap,
+                    previewModel = previewModel,
+                    phase = 0f,
+                    phaseProvider = phaseProvider,
+                    selected = selectedTypeId == transition.id,
+                    onClick = {
+                        selectedTypeId = transition.id
+                        onSelectTransition(transition.id, durationMs)
                     },
-                    valueRange = 200f..2000f,
-                    onReset = {
-                        durationMs = 500L
-                        onSelectTransition(selectedTypeId, 500L)
-                    },
-                    hapticsEnabled = hapticsEnabled,
-                    testTag = "transitions_duration_slider"
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
+        }
+
+        Row(modifier = Modifier.fillMaxWidth()) {
+            EditsSliderRow(
+                label = "Duration",
+                valueText = String.format(Locale.US, "%.1fs", durationMs / 1000f),
+                value = durationMs.toFloat(),
+                onValueChange = { next ->
+                    val clamped = next.toLong().coerceIn(200L, 2000L)
+                    durationMs = clamped
+                    onSelectTransition(selectedTypeId, clamped)
+                },
+                valueRange = 200f..2000f,
+                onReset = {
+                    durationMs = 500L
+                    onSelectTransition(selectedTypeId, 500L)
+                },
+                hapticsEnabled = hapticsEnabled,
+                testTag = "transitions_duration_slider"
+            )
         }
     }
 }

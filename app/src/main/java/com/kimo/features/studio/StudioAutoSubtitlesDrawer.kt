@@ -86,7 +86,6 @@ import com.kimo.core.ui.icons.MediaIcons
 import com.kimo.design.components.EditsCustomActionPill
 import com.kimo.design.components.EditsCustomCategoryRow
 import com.kimo.design.components.EditsCustomDivider
-import com.kimo.design.components.EditsCustomDrawerHeader
 import com.kimo.design.components.EditsCustomPrimaryCta
 import com.kimo.design.components.EditsCustomSectionContainer
 import com.kimo.design.components.EditsCustomSegmentedBar
@@ -94,7 +93,6 @@ import com.kimo.design.components.EditsCustomSlider
 import com.kimo.design.components.EditsCustomToggleRow
 import com.kimo.design.components.KimoEditsColorPanel
 import com.kimo.design.components.StudioAlertDialog
-import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioLoadingSpinner
 import com.kimo.design.components.StudioNotificationBanner
@@ -266,26 +264,36 @@ fun StudioAutoSubtitlesDrawer(
         showAddDialog = true
     }
 
-    StudioBottomDrawer(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            EditsCustomDrawerHeader(
-                title = currentPage.title,
-                isSubPage = currentPage != SubtitlesSheetPage.MAIN,
-                onBack = { currentPage = SubtitlesSheetPage.MAIN },
-                onClose = onDismiss,
-                hapticsEnabled = hapticsEnabled,
-                backTestTag = "subtitles_subpage_back",
-                closeTestTag = "subtitles_drawer_close"
-            )
+    val subtitleModeTabs = remember {
+        listOf(
+            EditsIconTabItem(SubtitlesSheetPage.MAIN, "Captions", "subtitles_tab_main", icon = EditorIcons.CaptionTrack),
+            EditsIconTabItem(SubtitlesSheetPage.LANGUAGE, "Spoken language", "subtitles_tab_language", icon = AudioIcons.Waveform),
+            EditsIconTabItem(SubtitlesSheetPage.STYLES, "Styles", "subtitles_tab_styles", isColorWheel = true),
+            EditsIconTabItem(SubtitlesSheetPage.CONTROLS, "Controls", "subtitles_tab_controls", icon = EditorIcons.Tune),
+            EditsIconTabItem(SubtitlesSheetPage.CUES_TRANSLATE, "Cues & translate", "subtitles_tab_cues", icon = EditorIcons.Translate),
+            EditsIconTabItem(SubtitlesSheetPage.TEXT_DOC_EDIT, "Edit by text", "subtitles_tab_doc", textGlyph = "Aa")
+        )
+    }
 
-            AnimatedContent(
-                targetState = currentPage,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "captions_sheet_page"
-            ) { page ->
-                when (page) {
+    KimoToolDrawer(
+        title = currentPage.title,
+        headerMetaText = if (subtitles.isEmpty()) null else "${subtitles.size} cues",
+        tabs = subtitleModeTabs,
+        selectedTab = currentPage,
+        onSelectTab = { currentPage = it },
+        onDismiss = onDismiss,
+        hapticsEnabled = hapticsEnabled,
+        isSubPage = currentPage != SubtitlesSheetPage.MAIN,
+        onBack = { currentPage = SubtitlesSheetPage.MAIN },
+        useCustomSubPageHeader = true,
+        showTabs = true,
+        animateTabChanges = true,
+        backTestTag = "subtitles_subpage_back",
+        confirmTestTag = "subtitles_drawer_close",
+        bottomPadding = 0.dp,
+        verticalSpacing = 6.dp
+    ) { page ->
+        when (page) {
                     SubtitlesSheetPage.MAIN -> {
                         CaptionsMainPage(
                             subtitles = subtitles,
@@ -415,8 +423,6 @@ fun StudioAutoSubtitlesDrawer(
                             )
                         }
                     }
-                }
-            }
         }
     }
 

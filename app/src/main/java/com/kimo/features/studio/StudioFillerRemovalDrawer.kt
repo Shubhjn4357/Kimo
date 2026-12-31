@@ -21,7 +21,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,13 +43,11 @@ import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.design.components.EditsCustomActionPill
 import com.kimo.design.components.EditsCustomChip
-import com.kimo.design.components.EditsCustomDrawerHeader
 import com.kimo.design.components.EditsCustomPrimaryCta
 import com.kimo.design.components.EditsCustomSectionContainer
 import com.kimo.design.components.EditsCustomSegmentedBar
 import com.kimo.design.components.EditsCustomSlider
 import com.kimo.design.components.EditsCustomToggleRow
-import com.kimo.design.components.StudioBottomDrawer
 import com.kimo.design.components.StudioIconButton
 import com.kimo.design.components.StudioLoadingSpinner
 import com.kimo.design.components.StudioNotificationBanner
@@ -55,6 +55,11 @@ import com.kimo.design.components.StudioNotificationType
 import com.kimo.design.tokens.KimoSpacing
 import java.util.Locale
 import kotlin.math.roundToInt
+
+private enum class FillerDrawerTab(val label: String) {
+    SCAN("Scan"),
+    REVIEW("Review")
+}
 
 data class FillerRemovalUiState(
     val isAnalyzing: Boolean = false,
@@ -87,46 +92,55 @@ fun StudioFillerRemovalDrawer(
     var customDictionary by rememberSaveable { mutableStateOf("") }
     var minPauseMs by rememberSaveable { mutableLongStateOf(650L) }
 
+    var activeTab by rememberSaveable { mutableStateOf(FillerDrawerTab.SCAN) }
+    var previousCandidateCount by rememberSaveable { mutableIntStateOf(uiState.candidates.size) }
+
+    LaunchedEffect(uiState.candidates.size) {
+        if (previousCandidateCount == 0 && uiState.candidates.isNotEmpty()) {
+            activeTab = FillerDrawerTab.REVIEW
+        }
+        previousCandidateCount = uiState.candidates.size
+    }
+
     val acceptedCount = uiState.candidates.count { it.accepted }
     val acceptedSavingsSec = uiState.candidates
         .filter { it.accepted }
         .sumOf { (it.targetCutEndTimelineUs - it.startTimelineUs).coerceAtLeast(0L) } / 1_000_000f
 
-    StudioBottomDrawer(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = KimoSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            EditsCustomDrawerHeader(
-                title = "Filler & Pause Removal",
-                isSubPage = false,
-                onBack = onDismiss,
-                onClose = onDismiss,
-                trailingContent = if (uiState.hasAppliedFillerCuts) {
-                    {
-                        EditsCustomActionPill(
-                            text = "Undo All",
-                            leadingIcon = EditorIcons.Undo,
-                            onClick = onUndoAllFillerCuts,
-                            hapticsEnabled = hapticsEnabled,
-                            testTag = "filler_undo_all_button"
-                        )
-                    }
-                } else null,
-                hapticsEnabled = hapticsEnabled,
-                closeTestTag = "filler_drawer_close"
-            )
+    val fillerTabs = listOf(
+        EditsIconTabItem(FillerDrawerTab.SCAN, "Scan", "filler_tab_0", icon = EditorIcons.Effects),
+        EditsIconTabItem(FillerDrawerTab.REVIEW, "Review", "filler_tab_1", icon = EditorIcons.Split)
+    )
 
-            Text(
-                text = "English + Hindi/Hinglish fillers • Non-destructive ripple cuts",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
-
+    KimoToolDrawer(
+        title = "Filler & Pause Removal",
+        subtitle = if (uiState.candidates.isEmpty()) {
+            "${activeTab.label} · English + Hindi/Hinglish"
+        } else {
+            "${activeTab.label} · $acceptedCount/${uiState.candidates.size} selected"
+        },
+        tabs = fillerTabs,
+        selectedTab = activeTab,
+        onSelectTab = { activeTab = it },
+        onDismiss = onDismiss,
+        hapticsEnabled = hapticsEnabled,
+        confirmTestTag = "filler_drawer_close",
+        scrollableBody = true,
+        animateTabChanges = true,
+        bottomPadding = KimoSpacing.lg,
+        headerTrailingContent = if (uiState.hasAppliedFillerCuts) {
+            {
+                EditsCustomActionPill(
+                    text = "Undo All",
+                    leadingIcon = EditorIcons.Undo,
+                    onClick = onUndoAllFillerCuts,
+                    hapticsEnabled = hapticsEnabled,
+                    testTag = "filler_undo_all_button"
+                )
+            }
+        } else null
+    ) { tab ->
+        if (tab == FillerDrawerTab.SCAN) {
             EditsCustomSectionContainer {
                 Text(
                     text = "Audio Source",
@@ -250,15 +264,37 @@ fun StudioFillerRemovalDrawer(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-
-            if (uiState.candidates.isNotEmpty()) {
+        } else {
+            if (uiState.candidates.isEmpty()) {
+                EditsDrawerEmptyState(
+                    message = if (uiState.isAnalyzing) {
+                        "Scanning speech windows and pauses…"
+                    } else {
+                        "Run a scan first to review filler words and pauses."
+                    },
+                    isLoading = uiState.isAnalyzing,
+                    heightDp = 170,
+                    actions = if (!uiState.isAnalyzing) {
+                        {
+                            EditsCustomActionPill(
+                                text = "Go to Scan",
+                                leadingIcon = EditorIcons.Effects,
+                                selected = true,
+                                onClick = { activeTab = FillerDrawerTab.SCAN },
+                                hapticsEnabled = hapticsEnabled,
+                                testTag = "filler_go_to_scan_button"
+                            )
+                        }
+                    } else null
+                )
+            } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Review (${acceptedCount}/${uiState.candidates.size} • -${String.format(Locale.US, "%.1f", acceptedSavingsSec)}s)",
+                        text = "Review ($acceptedCount/${uiState.candidates.size} • -${String.format(Locale.US, "%.1f", acceptedSavingsSec)}s)",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface

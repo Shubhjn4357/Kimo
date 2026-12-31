@@ -54,7 +54,6 @@ import com.kimo.design.components.EditsCustomSectionContainer
 import com.kimo.design.components.EditsCustomSegmentedBar
 import com.kimo.design.components.EditsCustomSlider
 import com.kimo.design.components.EditsCustomToggleRow
-import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioOdometerText
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
@@ -232,7 +231,8 @@ fun StudioAudioCustomPanel(
                 Text(
                     text = String.format(
                         Locale.US,
-                        "%.1fs · %d%% · %.2fx",
+                        "%s · %.1fs · %d%% · %.2fx",
+                        activeTab.label,
                         clipDurUs / 1_000_000.0,
                         (spec.volume * 100f).roundToInt(),
                         clip.speed
@@ -272,13 +272,17 @@ fun StudioAudioCustomPanel(
             displayBars = displayBars
         )
 
-        EditsUnderlineTabRow(
-            items = AudioSimpleTab.entries,
+        val audioIconTabs = remember {
+            listOf(
+                EditsIconTabItem(AudioSimpleTab.ESSENTIALS, "Essentials", "audio_custom_tab_0", icon = EditorIcons.Tune),
+                EditsIconTabItem(AudioSimpleTab.TONE_PRO, "Tone & Pro", "audio_custom_tab_1", icon = AudioIcons.Waveform)
+            )
+        }
+        EditsIconTabBar(
+            items = audioIconTabs,
             selectedItem = activeTab,
-            labelProvider = { it.label },
             onSelect = { activeTab = it },
-            hapticsEnabled = hapticsEnabled,
-            testTagPrefix = "audio_custom_tab"
+            hapticsEnabled = hapticsEnabled
         )
 
         when (activeTab) {

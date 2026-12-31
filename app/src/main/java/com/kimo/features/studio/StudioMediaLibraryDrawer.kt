@@ -95,8 +95,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 import com.kimo.design.components.EditsSearchPill
-import com.kimo.design.components.EditsSheetHeader
-import com.kimo.design.components.EditsUnderlineTabRow
 import com.kimo.design.components.StudioExpressiveButtonGroup
 
 private enum class MediaKindTab(val label: String) {
@@ -212,51 +210,59 @@ fun StudioMediaLibraryDrawer(
         }
     }
 
-    StudioBottomDrawer(onDismiss = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 640.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            EditsSheetHeader(
-                title = "Project Media (${mediaLibraryState.assets.size})",
-                subtitle = if (selectedIds.isEmpty()) {
-                    "Select clips to preview, add, or replace"
-                } else {
-                    "${selectedIds.size} selected"
-                },
-                trailingContent = {
-                    if (mediaLibraryState.isImporting) {
-                        com.kimo.design.components.StudioLoadingSpinner(
-                            modifier = Modifier.padding(end = 4.dp),
-                            size = 20.dp,
-                            strokeWidth = 2.dp
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            isGridView = !isGridView
-                        },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("media_library_view_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (isGridView) AppIcons.ListView else AppIcons.Grid,
-                            contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                confirmIcon = AppIcons.Close,
-                confirmContentDescription = "Close media library",
-                onConfirmOrDismiss = onDismiss,
-                hapticsEnabled = hapticsEnabled,
-                confirmTestTag = "media_library_close"
-            )
+    val mediaKindTabs = remember {
+        listOf(
+            EditsIconTabItem(MediaKindTab.ALL, "All", "media_kind_tab_0", icon = AppIcons.Grid),
+            EditsIconTabItem(MediaKindTab.VIDEO, "Videos", "media_kind_tab_1", icon = MediaIcons.Video),
+            EditsIconTabItem(MediaKindTab.PHOTOS, "Photos", "media_kind_tab_2", icon = MediaIcons.Image),
+            EditsIconTabItem(MediaKindTab.AUDIO, "Audio", "media_kind_tab_3", icon = AudioIcons.MusicNote),
+            EditsIconTabItem(MediaKindTab.STOCK_BROLL, "Stock B-Roll", "media_kind_tab_4", icon = MediaIcons.FilmStrip)
+        )
+    }
 
+    KimoToolDrawer(
+        title = "Project Media (${mediaLibraryState.assets.size})",
+        subtitle = if (selectedIds.isEmpty()) {
+            "${selectedKindTab.label} · Select clips to preview, add, or replace"
+        } else {
+            "${selectedKindTab.label} · ${selectedIds.size} selected"
+        },
+        tabs = mediaKindTabs,
+        selectedTab = selectedKindTab,
+        onSelectTab = { selectedKindTab = it },
+        onDismiss = onDismiss,
+        hapticsEnabled = hapticsEnabled,
+        confirmIcon = AppIcons.Close,
+        confirmContentDescription = "Close media library",
+        confirmTestTag = "media_library_close",
+        maxHeightDp = 640,
+        bottomPadding = 0.dp,
+        verticalSpacing = 8.dp,
+        headerTrailingContent = {
+            if (mediaLibraryState.isImporting) {
+                com.kimo.design.components.StudioLoadingSpinner(
+                    modifier = Modifier.padding(end = 4.dp),
+                    size = 20.dp,
+                    strokeWidth = 2.dp
+                )
+            }
+            IconButton(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    isGridView = !isGridView
+                },
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("media_library_view_toggle")
+            ) {
+                Icon(
+                    imageVector = if (isGridView) AppIcons.ListView else AppIcons.Grid,
+                    contentDescription = if (isGridView) "Switch to list view" else "Switch to grid view",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        searchBar = {
             EditsSearchPill(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -267,15 +273,10 @@ fun StudioMediaLibraryDrawer(
                 },
                 testTag = "media_library_search_input"
             )
-
-            // Reimagined Sleek Media Start Hub: one-tap minimal cards for starting/adding any media source
-            if (searchQuery.isBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+        },
+        actionStrip = if (searchQuery.isBlank()) {
+            {
+                EditsDrawerActionStrip {
                     MediaStartQuickTile(
                         label = "Google Photos & Gallery",
                         icon = MediaIcons.Gallery,
@@ -330,15 +331,6 @@ fun StudioMediaLibraryDrawer(
                         testTag = "media_start_stock_broll_tile"
                     )
                     MediaStartQuickTile(
-                        label = "Stock B-Roll",
-                        icon = MediaIcons.FilmStrip,
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            selectedKindTab = MediaKindTab.STOCK_BROLL
-                        },
-                        testTag = "media_start_stock_broll_tile"
-                    )
-                    MediaStartQuickTile(
                         label = "Assets",
                         icon = MediaIcons.Sticker,
                         onClick = {
@@ -360,15 +352,8 @@ fun StudioMediaLibraryDrawer(
                     )
                 }
             }
-
-            EditsUnderlineTabRow(
-                items = MediaKindTab.entries,
-                selectedItem = selectedKindTab,
-                labelProvider = { it.label },
-                onSelect = { selectedKindTab = it },
-                hapticsEnabled = hapticsEnabled,
-                testTagPrefix = "media_kind_tab"
-            )
+        } else null
+    ) { _ ->
 
             if (selectedKindTab == MediaKindTab.STOCK_BROLL) {
                 StudioStockBrollBrowser(
@@ -603,7 +588,6 @@ fun StudioMediaLibraryDrawer(
             }
             }
             Spacer(modifier = Modifier.height(KimoSpacing.sm))
-        }
     }
 
     // Confirmation when removing media referenced on timeline
