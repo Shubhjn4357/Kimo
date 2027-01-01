@@ -1096,7 +1096,9 @@ private fun StudioTimelineHeaderBars(
         onToggleSnap = hostCallbacks.onToggleSnap,
         onToggleRipple = hostCallbacks.onToggleRipple,
         onToggleAudioEnvelopeEditMode = hostCallbacks.onToggleAudioEnvelopeEditMode,
-        onAddMarkerAtPlayhead = hostCallbacks.onAddMarkerAtUs?.let { addFn -> { addFn(latestPlayheadUsProvider()) } },
+        onAddMarkerAtPlayhead = if (state.compoundBreadcrumbLabels.isEmpty()) {
+            hostCallbacks.onAddMarkerAtUs?.let { addFn -> { addFn(latestPlayheadUsProvider()) } }
+        } else null,
         onToggleCompoundMultiSelectMode = clipCallbacks.onToggleCompoundMultiSelectMode,
         onCreateCompoundFromMultiSelect = clipCallbacks.onCreateCompoundFromMultiSelect,
         onEnterSelectedCompound = if (state.selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {

@@ -1428,7 +1428,7 @@ class MainViewModel(
                 val videoTrack = result.tracks.firstOrNull { it.type == TrackType.VIDEO }
                 val updatedTracks = if (videoTrack != null) {
                     result.tracks.map { tr ->
-                        if (tr.id == videoTrack.id) tr.copy(clips = tr.clips + clip) else tr
+                        if (tr.id == videoTrack.id) tr.copy(clips = (tr.clips + clip).sortedBy { it.timelineStartUs }) else tr
                     }
                 } else {
                     result.tracks + EditorTrack(

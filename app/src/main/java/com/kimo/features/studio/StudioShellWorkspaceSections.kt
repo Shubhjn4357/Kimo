@@ -1289,8 +1289,8 @@ internal fun StudioMainWorkspacePane(
                     onUngroupActiveCompound = onUngroupActiveCompoundScope
                 )
             }
+            val latestProject by rememberUpdatedState(project)
             val hostCallbacks = remember(
-                project,
                 selectedDepthTextId,
                 stablePlayheadUsProvider,
                 onTimelineZoomChange,
@@ -1369,10 +1369,11 @@ internal fun StudioMainWorkspacePane(
                     onToggleExternalLockedFramePrecision = { isLockedFramePrecision = !isLockedFramePrecision },
                     onSelectDepthTextLayer = {
                         onPausePlayback()
-                        val dt = project.effectiveDepthTypographyItems()
+                        val currentProject = latestProject
+                        val dt = currentProject.effectiveDepthTypographyItems()
                             .firstOrNull { it.id == selectedDepthTextId }
-                            ?: project.effectiveDepthTypographyItems().firstOrNull()
-                            ?: project.depthTypography
+                            ?: currentProject.effectiveDepthTypographyItems().firstOrNull()
+                            ?: currentProject.depthTypography
                         onSelectDepthText?.invoke(dt.id)
                         if (stablePlayheadUsProvider() !in dt.startUs..dt.endUs) {
                             onSeekToUs(dt.startUs, true)

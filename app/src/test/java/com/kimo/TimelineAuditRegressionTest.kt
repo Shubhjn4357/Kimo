@@ -916,4 +916,226 @@ class TimelineAuditRegressionTest {
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
     }
+
+    @Test
+    fun reorderClipInTrack_withUnsortedClips_reordersByTimelineOrder() {
+        val c1 = EditorClip(id = "c1", assetId = "a1", label = "First", timelineStartUs = 0L, sourceStartUs = 0L, sourceEndUs = 2_000_000L)
+        val c2 = EditorClip(id = "c2", assetId = "a2", label = "Second", timelineStartUs = 2_000_000L, sourceStartUs = 0L, sourceEndUs = 2_000_000L)
+        val c3 = EditorClip(id = "c3", assetId = "a3", label = "Third", timelineStartUs = 4_000_000L, sourceStartUs = 0L, sourceEndUs = 2_000_000L)
+        // Stored out of timelineStartUs order
+        val project = EditorProject(
+            id = "p_unsorted",
+            name = "Unsorted",
+            tracks = listOf(
+                EditorTrack(id = "t_video", name = "Video", type = TrackType.VIDEO, clips = listOf(c3, c1, c2))
+            )
+        )
+        // Swap timeline index 0 ("c1") -> index 2 (after c3)
+        val reordered = TimelineEngine.reorderClipInTrack(project, "t_video", fromIndex = 0, toIndex = 2)
+        val orderedIds = reordered.tracks.first().clips.sortedBy { it.timelineStartUs }.map { it.id }
+        assertEquals(listOf("c2", "c3", "c1"), orderedIds)
+    }
+
+    @Test
+    fun trimClipStartAndSplit_sliceAndShiftKeyframesBeatMarkersAndLinkedAudio() {
+        val videoAsset = MediaAsset(id = "a_vid", uri = "file:///v.mp4", displayName = "V", mediaType = MediaType.VIDEO, durationUs = 10_000_000L)
+        val audioAsset = MediaAsset(id = "a_aud", uri = "file:///a.wav", displayName = "A", mediaType = MediaType.AUDIO, durationUs = 10_000_000L)
+        val vidClip = EditorClip(
+            id = "c_vid",
+            assetId = "a_vid",
+            label = "Vid",
+            timelineStartUs = 0L,
+            sourceStartUs = 0L,
+            sourceEndUs = 6_000_000L,
+            linkedAudioClipId = "c_aud",
+            keyframes = listOf(
+                Keyframe(id = "kf_early", timeOffsetUs = 500_000L, property = KeyframeProperty.SCALE, value = 1.1f),
+                Keyframe(id = "kf_mid", timeOffsetUs = 2_500_000L, property = KeyframeProperty.SCALE, value = 1.3f),
+                Keyframe(id = "kf_late", timeOffsetUs = 4_500_000L, property = KeyframeProperty.SCALE, value = 1.5f)
+            ),
+            beatMarkersUs = listOf(400_000L, 2_200_000L, 4_200_000L)
+        )
+        val audClip = EditorClip(
+            id = "c_aud",
+            assetId = "a_aud",
+            label = "Aud",
+            timelineStartUs = 0L,
+            sourceStartUs = 0L,
+            sourceEndUs = 6_000_000L,
+            sourceVideoClipId = "c_vid",
+            beatMarkersUs = listOf(400_000L, 2_200_000L, 4_200_000L)
+        )
+        val project = EditorProject(
+            id = "p_trim_split",
+            name = "TrimSplit",
+            assets = listOf(videoAsset, audioAsset),
+            tracks = listOf(
+                EditorTrack(id = "t_video", name = "Video", type = TrackType.VIDEO, clips = listOf(vidClip)),
+                EditorTrack(id = "t_audio", name = "Audio", type = TrackType.AUDIO, clips = listOf(audClip))
+            )
+        )
+
+        // Trim start by +1s: early 0.5s keyframe & 0.4s beat dropped, remaining shifted by -1s
+        val trimmed = TimelineEngine.trimClipStart(
+            project = project,
+            trackId = "t_video",
+            clipId = "c_vid",
+            deltaUs = 1_000_000L,
+            playheadUs = 0L,
+            snapEnabled = false,
+            rippleGap = false
+        )
+        val trimmedVid = trimmed.tracks[0].clips.single()
+        val trimmedAud = trimmed.tracks[1].clips.single()
+        assertEquals(listOf(1_500_000L, 3_500_000L), trimmedVid.keyframes.map { it.timeOffsetUs })
+        assertEquals(listOf(1_200_000L, 3_200_000L), trimmedVid.beatMarkersUs)
+        assertEquals(listOf(1_200_000L, 3_200_000L), trimmedAud.beatMarkersUs)
+
+        // Split trimmed clip (starts at 1s, len 5s -> ends 6s) at playhead 3s (offset 2s from 1s)
+        val split = TimelineEngine.splitClipAtPlayhead(trimmed, "t_video", "c_vid", playheadUs = 3_000_000L)!!
+        val vidHalves = split.tracks[0].clips.sortedBy { it.timelineStartUs }
+        val audHalves = split.tracks[1].clips.sortedBy { it.timelineStartUs }
+        assertEquals(listOf(1_500_000L), vidHalves[0].keyframes.map { it.timeOffsetUs })
+        assertEquals(listOf(1_200_000L), vidHalves[0].beatMarkersUs)
+        assertEquals(listOf(1_500_000L), vidHalves[1].keyframes.map { it.timeOffsetUs })
+        assertEquals(listOf(1_200_000L), vidHalves[1].beatMarkersUs)
+        assertEquals(listOf(1_200_000L), audHalves[0].beatMarkersUs)
+        assertEquals(listOf(1_200_000L), audHalves[1].beatMarkersUs)
+    }
+
+    @Test
+    fun deleteClipWithRipple_shiftsDownstreamLinkedAudioClipStart() {
+        val c1 = EditorClip(id = "c1", assetId = "a1", label = "One", timelineStartUs = 0L, sourceStartUs = 0L, sourceEndUs = 2_000_000L)
+        val c2 = EditorClip(
+            id = "c2",
+            assetId = "a2",
+            label = "Two",
+            timelineStartUs = 2_000_000L,
+            sourceStartUs = 0L,
+            sourceEndUs = 3_000_000L,
+            linkedAudioClipId = "aud_2",
+            offsetMs = 0L
+        )
+        val aud2 = EditorClip(
+            id = "aud_2",
+            assetId = "a_aud",
+            label = "Aud Two",
+            timelineStartUs = 2_000_000L,
+            sourceStartUs = 0L,
+            sourceEndUs = 3_000_000L,
+            sourceVideoClipId = "c2"
+        )
+        val project = EditorProject(
+            id = "p_del_ripple",
+            name = "RippleDel",
+            tracks = listOf(
+                EditorTrack(id = "t_video", name = "Video", type = TrackType.VIDEO, clips = listOf(c1, c2)),
+                EditorTrack(id = "t_audio", name = "Audio", type = TrackType.AUDIO, clips = listOf(aud2))
+            )
+        )
+
+        val afterDelete = TimelineEngine.deleteClip(project, "t_video", "c1", rippleGap = true)
+        val nextC2 = afterDelete.tracks[0].clips.single()
+        val nextAud2 = afterDelete.tracks[1].clips.single()
+        assertEquals(0L, nextC2.timelineStartUs)
+        assertEquals(0L, nextAud2.timelineStartUs)
+    }
+
+    @Test
+    fun compoundScope_allowsVolumeEnvelopeEdits_andBlocksRootMarkers() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val container = KimoContainer(context)
+        val vm = MainViewModel(container)
+        val base = twoClipProject()
+        val created = TimelineEngine.createCompoundClip(base, setOf("c2"), name = "CompEnv")!!
+        vm._activeProjectState.value = ProjectLoadState.Ready(created.project)
+
+        vm.enterCompoundClip("t_video", created.compoundClipId)
+        val innerProject = vm.currentScopedProject()!!
+        val innerClip = innerProject.tracks.first().clips.first()
+        val innerTrackId = innerProject.tracks.first().id
+
+        // Root marker mutation must be blocked while inside compound scope
+        vm.addTimelineMarkerAt(500_000L)
+        // Volume envelope upsert + delete must apply to inner clip inside compound scope
+        vm.upsertClipVolumeEnvelopePoint(innerTrackId, innerClip.id, pointId = null, timeOffsetUs = 400_000L, gainLinear = 0.5f, recordUndo = true)
+        val afterUpsert = vm.currentScopedProject()!!
+        val volKfs = afterUpsert.tracks.first().clips.first().keyframes.filter { it.property == KeyframeProperty.VOLUME }
+        assertEquals(1, volKfs.size)
+        assertEquals(0.5f, volKfs.first().value, 0.001f)
+
+        vm.deleteClipVolumeEnvelopePoint(innerTrackId, innerClip.id, volKfs.first().id)
+        val afterDelete = vm.currentScopedProject()!!
+        assertTrue(afterDelete.tracks.first().clips.first().keyframes.none { it.property == KeyframeProperty.VOLUME })
+
+        vm.popCompoundEditPath()
+        val rootAfter = (vm.activeProjectState.value as ProjectLoadState.Ready).project
+        assertEquals(base.markers.size, rootAfter.markers.size)
+    }
+
+    @Test
+    fun unselectedOverlayItems_hideTrimHandles_soTapSelectionWorksOnCompactBars() {
+        val depthItem = DepthTypographySpec(
+            id = "dt_compact",
+            enabled = true,
+            headline = "Short",
+            startUs = 0L,
+            endUs = 400_000L // Narrow bar: 40dp -> coerced to 56dp
+        )
+        val propItem = VisualElement(
+            id = "ve_compact",
+            templateId = "badge",
+            type = VisualElementType.BADGE,
+            text = "Pin",
+            startTimeMs = 0L,
+            durationMs = 400L
+        )
+        var selectedDepthId: String? = null
+        var selectedPropId: String? = null
+
+        composeRule.setContent {
+            KimoTheme {
+                Column(modifier = Modifier.width(300.dp)) {
+                    DepthTextTimelineLayerRow(
+                        laneItems = listOf(depthItem),
+                        selectedDepthTextId = selectedDepthId,
+                        totalDurationUs = 4_000_000L,
+                        canvasWidth = 300.dp,
+                        leadOffsetDp = 0.dp,
+                        pxPerSecDp = 60.dp,
+                        pxPerSecPx = 60f,
+                        isSelected = false,
+                        hapticsEnabled = false,
+                        onSelect = { selectedDepthId = it.id },
+                        onUpdateDepthTypography = {}
+                    )
+                    VisualElementTimelineLayerRow(
+                        laneElements = listOf(propItem),
+                        allElements = listOf(propItem),
+                        selectedElementId = selectedPropId,
+                        totalDurationUs = 4_000_000L,
+                        canvasWidth = 300.dp,
+                        leadOffsetDp = 0.dp,
+                        pxPerSecDp = 60.dp,
+                        pxPerSecPx = 60f,
+                        hapticsEnabled = false,
+                        onSelectElement = { selectedPropId = it.id },
+                        onUpdateElements = { _, _ -> }
+                    )
+                }
+            }
+        }
+
+        // Trim handles should not exist until the overlay item is selected
+        composeRule.onNodeWithTag("timeline_depth_text_trim_start").assertDoesNotExist()
+        composeRule.onNodeWithTag("timeline_depth_text_trim_end").assertDoesNotExist()
+        composeRule.onNodeWithTag("timeline_prop_trim_start_ve_compact").assertDoesNotExist()
+        composeRule.onNodeWithTag("timeline_prop_trim_end_ve_compact").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("timeline_depth_text_clip").performClick()
+        composeRule.onNodeWithTag("timeline_prop_clip_ve_compact").performClick()
+        composeRule.waitForIdle()
+        assertEquals("dt_compact", selectedDepthId)
+        assertEquals("ve_compact", selectedPropId)
+    }
 }

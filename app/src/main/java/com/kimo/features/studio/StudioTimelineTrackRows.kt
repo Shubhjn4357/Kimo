@@ -427,7 +427,8 @@ internal fun TimelineTrackRow(
             }
         }
 
-        track.clips.forEachIndexed { index, clip ->
+        val orderedClips = remember(track.clips) { track.clips.sortedBy { it.timelineStartUs } }
+        orderedClips.forEachIndexed { index, clip ->
             key(clip.id) {
                 val isSelected = clip.id == selectedClipId
                 val clipDurUs = TimelineEngine.clipDurationUs(clip)
@@ -440,7 +441,7 @@ internal fun TimelineTrackRow(
                 }
                 val startDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f) + splitNudgeDp
                 val rawWidthDp = pxPerSecDp * (clipDurUs / 1_000_000f)
-                val nextClip = track.clips.getOrNull(index + 1)
+                val nextClip = orderedClips.getOrNull(index + 1)
                 val spanToNextDp = if (nextClip != null && nextClip.timelineStartUs > clip.timelineStartUs) {
                     pxPerSecDp * ((nextClip.timelineStartUs - clip.timelineStartUs) / 1_000_000f)
                 } else {
@@ -485,7 +486,7 @@ internal fun TimelineTrackRow(
                     rowHeightsPx = rowHeightsPx,
                     rowSpacingPx = rowSpacingPx,
                     clipIndex = index,
-                    clipCount = track.clips.size,
+                    clipCount = orderedClips.size,
                     offsetX = startDp,
                     widthDp = widthDp,
                     pxPerSecPx = pxPerSecPx,
@@ -541,9 +542,9 @@ internal fun TimelineTrackRow(
             }
         }
 
-        if (track.type == TrackType.VIDEO && !track.locked && onOpenTransitionForClip != null && track.clips.size > 1) {
-            track.clips.forEachIndexed { index, clip ->
-                val prevClip = track.clips.getOrNull(index - 1)
+        if (track.type == TrackType.VIDEO && !track.locked && onOpenTransitionForClip != null && orderedClips.size > 1) {
+            orderedClips.forEachIndexed { index, clip ->
+                val prevClip = orderedClips.getOrNull(index - 1)
                 val adjacentTrimHandleActive = isExpanded && (clip.id == selectedClipId || prevClip?.id == selectedClipId)
                 if (index > 0 && !adjacentTrimHandleActive) {
                     val junctionDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f)

@@ -105,6 +105,8 @@ internal fun StudioTimelinePrecisionRulerOverlay(
         }
     }
 
+    val latestHapticsEnabled by rememberUpdatedState(state.hapticsEnabled)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -160,12 +162,12 @@ internal fun StudioTimelinePrecisionRulerOverlay(
                             if (isDoubleTap && latestOnAddMarkerAtUs != null) {
                                 lastRulerTapMs = 0L
                                 lastRulerTapX = Float.NaN
-                                KimoHaptics.performConfirm(view, state.hapticsEnabled)
+                                KimoHaptics.performConfirm(view, latestHapticsEnabled)
                                 latestOnAddMarkerAtUs?.invoke(targetUs)
                             } else {
                                 lastRulerTapMs = nowMs
                                 lastRulerTapX = startX
-                                KimoHaptics.performSnapTick(view, state.hapticsEnabled)
+                                KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                                 latestOnSeekToUs(targetUs)
                             }
                         }
@@ -196,7 +198,7 @@ internal fun StudioTimelinePrecisionRulerOverlay(
                                     val quarter = (nextZoom * 4f).roundToInt()
                                     if (quarter != lastTickQuarter) {
                                         lastTickQuarter = quarter
-                                        KimoHaptics.performSnapTick(view, state.hapticsEnabled)
+                                        KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                                     }
                                     actions.onZoomAnchorRequested(zoomAnchorUs)
                                     latestOnZoomChange(nextZoom)
@@ -218,7 +220,7 @@ internal fun StudioTimelinePrecisionRulerOverlay(
                         var lastPrecisionUs = precisionAnchorUs
                         var precisionAccumulatedX = 0f
                         var lastX = currentX
-                        KimoHaptics.performConfirm(view, state.hapticsEnabled)
+                        KimoHaptics.performConfirm(view, latestHapticsEnabled)
                         latestOnScrubToUs(precisionAnchorUs)
                         try {
                             while (true) {
@@ -240,7 +242,7 @@ internal fun StudioTimelinePrecisionRulerOverlay(
                                     if (nextFrameUs != lastPrecisionUs) {
                                         lastPrecisionUs = nextFrameUs
                                         actions.setScrubbingPlayheadUs(nextFrameUs)
-                                        KimoHaptics.performSnapTick(view, state.hapticsEnabled)
+                                        KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                                         val hitKeyframe = latestKeyframeTimestampsUs.any { kfUs ->
                                             abs(kfUs - nextFrameUs) <= metrics.frameDurationUs / 2L
                                         }
@@ -488,6 +490,7 @@ internal fun StudioTimelinePlayheadOverlay(
     val latestOnScrubStart by rememberUpdatedState(callbacks.onScrubStart)
     val latestOnScrubToUs by rememberUpdatedState(callbacks.onScrubToUs)
     val latestOnScrubEnd by rememberUpdatedState(callbacks.onScrubEnd)
+    val latestHapticsEnabled by rememberUpdatedState(state.hapticsEnabled)
 
     val handleScale by animateFloatAsState(
         targetValue = when {
@@ -618,11 +621,11 @@ internal fun StudioTimelinePlayheadOverlay(
                         if (precisionMode) {
                             actions.setHoldPrecisionExpanded(true)
                             actions.setScrubbingPlayheadUs(precisionAnchorUs)
-                            KimoHaptics.performConfirm(view, state.hapticsEnabled)
+                            KimoHaptics.performConfirm(view, latestHapticsEnabled)
                             latestOnScrubToUs(precisionAnchorUs)
                         } else {
                             actions.setScrubbingPlayheadUs(initialPlayheadUs)
-                            KimoHaptics.performSnapTick(view, state.hapticsEnabled)
+                            KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                             firstMove.consume()
                         }
 
@@ -648,7 +651,7 @@ internal fun StudioTimelinePlayheadOverlay(
                                         if (nextFrameUs != lastPrecisionUs) {
                                             lastPrecisionUs = nextFrameUs
                                             actions.setScrubbingPlayheadUs(nextFrameUs)
-                                            KimoHaptics.performSnapTick(view, state.hapticsEnabled)
+                                            KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                                             val hitKeyframe = latestKeyframeTimestampsUs.any { kfUs ->
                                                 abs(kfUs - nextFrameUs) <= metrics.frameDurationUs / 2L
                                             }
@@ -673,7 +676,7 @@ internal fun StudioTimelinePlayheadOverlay(
                                         val resolvedUs = (snappedUs ?: rawScrubUs).coerceIn(0L, currentMaxUs)
                                         if (snappedUs != null && snappedUs != lastSnappedBoundaryUs) {
                                             lastSnappedBoundaryUs = snappedUs
-                                            KimoHaptics.performSnapTick(view, state.hapticsEnabled)
+                                            KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                                             coroutineScope.launch {
                                                 metrics.snapFlashAlpha.snapTo(1f)
                                                 metrics.snapFlashAlpha.animateTo(0f, animationSpec = tween(durationMillis = 240))

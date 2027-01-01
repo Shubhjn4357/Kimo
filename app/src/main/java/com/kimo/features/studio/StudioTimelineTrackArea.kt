@@ -148,7 +148,7 @@ internal fun StudioTimelineScrollableTracks(
 
                 visualElementLanes.forEachIndexed { laneIdx, laneItems ->
                     key("props_lane_$laneIdx") {
-                        val laneSnapTargetsProvider = remember(latestProject, latestPlayheadUsProvider) {
+                        val laneSnapTargetsProvider = remember {
                             { excludeElementId: String ->
                                 collectTimelineSnapTargetsUs(
                                     project = latestProject,
@@ -180,7 +180,7 @@ internal fun StudioTimelineScrollableTracks(
 
                 depthTextLanes.forEachIndexed { laneIdx, laneItems ->
                     key("depth_text_layer_$laneIdx") {
-                        val depthSnapTargetsProvider = remember(latestProject, latestPlayheadUsProvider) {
+                        val depthSnapTargetsProvider = remember {
                             {
                                 collectTimelineSnapTargetsUs(
                                     project = latestProject,

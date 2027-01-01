@@ -111,6 +111,7 @@ fun StudioAudioEnvelopeOverlay(
     val latestOnUpsert by rememberUpdatedState(onUpsertPoint)
     val latestOnDelete by rememberUpdatedState(onDeletePoint)
     val latestBaseGain by rememberUpdatedState(baseGain)
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
 
     var activeDotId by remember(clip.id) { mutableStateOf<String?>(null) }
     var activeHudText by remember(clip.id) { mutableStateOf<String?>(null) }
@@ -166,7 +167,7 @@ fun StudioAudioEnvelopeOverlay(
                     liveDragFracX = (hitKf.timeOffsetUs.toFloat() / safeDurUs.toFloat()).coerceIn(0f, 1f)
                     liveDragGain = hitKf.value
                     activeHudText = AudioDuckingEnvelopeEngine.formatGainDbLabel(hitKf.value)
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                     down.consume()
                 }
 
@@ -198,13 +199,13 @@ fun StudioAudioEnvelopeOverlay(
                         val offClip = pos.y < -26f || pos.y > h + 26f
                         if (offClip != isDraggingOffToDelete) {
                             isDraggingOffToDelete = offClip
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                         }
                         val nextFracX = (pos.x / w).coerceIn(0f, 1f)
                         val nextGain = yToGain(pos.y, h)
                         if (nextGain == 1.0f && !snappedUnity) {
                             snappedUnity = true
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                         } else if (nextGain != 1.0f) {
                             snappedUnity = false
                         }
@@ -229,13 +230,13 @@ fun StudioAudioEnvelopeOverlay(
 
                 if (isDraggingOffToDelete && draggingId != null) {
                     latestOnDelete(draggingId)
-                    KimoHaptics.performConfirm(view, hapticsEnabled)
+                    KimoHaptics.performConfirm(view, latestHapticsEnabled)
                 } else if (!moved && hitKf == null) {
                     // Single tap on rubber-band inserts a new envelope point cleanly
                     val tapTimeUs = ((down.position.x / w).coerceIn(0f, 1f) * safeDurUs).toLong()
                     val tapGain = yToGain(down.position.y, h)
                     latestOnUpsert(null, tapTimeUs, tapGain, true)
-                    KimoHaptics.performConfirm(view, hapticsEnabled)
+                    KimoHaptics.performConfirm(view, latestHapticsEnabled)
                 } else if (moved && draggingId != null) {
                     latestOnUpsert(draggingId, latestTimeUs, latestGain, true)
                 }

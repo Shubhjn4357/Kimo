@@ -174,7 +174,7 @@ internal fun StudioTimelineTrackGutter(
                     isHighlighted = isHoveredTarget || track.id == selectedTrackId,
                     hapticsEnabled = hapticsEnabled,
                     onSelectTrack = {
-                        val leadClip = track.clips.firstOrNull()
+                        val leadClip = track.clips.minByOrNull { it.timelineStartUs }
                         if (leadClip != null) {
                             onSelectClip(track.id, leadClip.id, null)
                         }

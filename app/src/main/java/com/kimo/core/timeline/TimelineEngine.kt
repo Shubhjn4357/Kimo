@@ -535,10 +535,11 @@ object TimelineEngine {
     ): EditorProject {
         val track = project.tracks.firstOrNull { it.id == trackId } ?: return project
         if (track.locked) return project
-        if (fromIndex !in track.clips.indices || toIndex !in track.clips.indices || fromIndex == toIndex) {
+        val sortedClips = track.clips.sortedBy { it.timelineStartUs }
+        if (fromIndex !in sortedClips.indices || toIndex !in sortedClips.indices || fromIndex == toIndex) {
             return project
         }
-        val reordered = track.clips.toMutableList()
+        val reordered = sortedClips.toMutableList()
         val moved = reordered.removeAt(fromIndex)
         reordered.add(toIndex, moved)
 
@@ -627,10 +628,24 @@ object TimelineEngine {
                     val newDur = (endTimeline - clampedStart).coerceAtLeast(MIN_CLIP_DURATION_US)
                     val newSourceEnd = (newDur * speed).toLong().coerceAtLeast(MIN_CLIP_DURATION_US)
                     appliedTimelineShiftUs = clampedStart - clip.timelineStartUs
+                    val shiftedKeyframes = if (appliedTimelineShiftUs != 0L && clip.keyframes.isNotEmpty()) {
+                        clip.keyframes.mapNotNull { kf ->
+                            val nextOffset = kf.timeOffsetUs - appliedTimelineShiftUs
+                            if (nextOffset >= 0L) kf.copy(timeOffsetUs = nextOffset) else null
+                        }
+                    } else clip.keyframes
+                    val shiftedBeats = if (appliedTimelineShiftUs != 0L && clip.beatMarkersUs.isNotEmpty()) {
+                        clip.beatMarkersUs.mapNotNull { b ->
+                            val nextBeat = b - appliedTimelineShiftUs
+                            if (nextBeat >= 0L) nextBeat else null
+                        }.distinct().sorted()
+                    } else clip.beatMarkersUs
                     clip.copy(
                         timelineStartUs = if (rippleGap && appliedTimelineShiftUs > 0L) clip.timelineStartUs else clampedStart,
                         sourceStartUs = 0L,
-                        sourceEndUs = newSourceEnd
+                        sourceEndUs = newSourceEnd,
+                        keyframes = shiftedKeyframes,
+                        beatMarkersUs = shiftedBeats
                     )
                 } else {
                     val minSourceSpan = (MIN_CLIP_DURATION_US * speed).toLong().coerceAtLeast(1L)
@@ -648,9 +663,23 @@ object TimelineEngine {
                     }
                     syncedAudioTimelineStart = (finalTlStart + clip.offsetMs * 1000L).coerceAtLeast(0L)
                     syncedAudioSourceStart = newSourceStart
+                    val shiftedKeyframes = if (appliedTimelineShiftUs != 0L && clip.keyframes.isNotEmpty()) {
+                        clip.keyframes.mapNotNull { kf ->
+                            val nextOffset = kf.timeOffsetUs - appliedTimelineShiftUs
+                            if (nextOffset >= 0L) kf.copy(timeOffsetUs = nextOffset) else null
+                        }
+                    } else clip.keyframes
+                    val shiftedBeats = if (appliedTimelineShiftUs != 0L && clip.beatMarkersUs.isNotEmpty()) {
+                        clip.beatMarkersUs.mapNotNull { b ->
+                            val nextBeat = b - appliedTimelineShiftUs
+                            if (nextBeat >= 0L) nextBeat else null
+                        }.distinct().sorted()
+                    } else clip.beatMarkersUs
                     clip.copy(
                         timelineStartUs = finalTlStart,
-                        sourceStartUs = newSourceStart
+                        sourceStartUs = newSourceStart,
+                        keyframes = shiftedKeyframes,
+                        beatMarkersUs = shiftedBeats
                     )
                 }
             }
@@ -691,9 +720,24 @@ object TimelineEngine {
                                 !clip.audioDetached &&
                                 syncedAudioTimelineStart != null &&
                                 syncedAudioSourceStart != null -> {
+                                val audioShiftUs = ((syncedAudioSourceStart - clip.sourceStartUs) / clip.speed.coerceAtLeast(0.1f)).toLong()
+                                val shiftedAudioKfs = if (audioShiftUs != 0L && clip.keyframes.isNotEmpty()) {
+                                    clip.keyframes.mapNotNull { kf ->
+                                        val nextOffset = kf.timeOffsetUs - audioShiftUs
+                                        if (nextOffset >= 0L) kf.copy(timeOffsetUs = nextOffset) else null
+                                    }
+                                } else clip.keyframes
+                                val shiftedAudioBeats = if (audioShiftUs != 0L && clip.beatMarkersUs.isNotEmpty()) {
+                                    clip.beatMarkersUs.mapNotNull { b ->
+                                        val nextBeat = b - audioShiftUs
+                                        if (nextBeat >= 0L) nextBeat else null
+                                    }.distinct().sorted()
+                                } else clip.beatMarkersUs
                                 clip.copy(
                                     timelineStartUs = syncedAudioTimelineStart,
-                                    sourceStartUs = syncedAudioSourceStart
+                                    sourceStartUs = syncedAudioSourceStart,
+                                    keyframes = shiftedAudioKfs,
+                                    beatMarkersUs = shiftedAudioBeats
                                 )
                             }
                             clip.id in shiftedClipStarts && !clip.audioDetached -> {
@@ -876,7 +920,11 @@ object TimelineEngine {
             null
         }
 
-        val firstHalf = clip.copy(sourceEndUs = splitSourceUs)
+        val firstHalf = clip.copy(
+            sourceEndUs = splitSourceUs,
+            keyframes = clip.keyframes.filter { it.timeOffsetUs in 0L..offsetUs },
+            beatMarkersUs = clip.beatMarkersUs.filter { it in 0L..offsetUs }
+        )
         val secondHalf = clip.copy(
             id = secondClipId,
             timelineStartUs = playheadUs,
@@ -887,7 +935,11 @@ object TimelineEngine {
                 val shifted = kf.timeOffsetUs - offsetUs
                 if (shifted >= 0L) kf.copy(id = "kf_${UUID.randomUUID().toString().take(6)}", timeOffsetUs = shifted)
                 else null
-            }
+            },
+            beatMarkersUs = clip.beatMarkersUs.mapNotNull { beatUs ->
+                val shifted = beatUs - offsetUs
+                if (shifted >= 0L) shifted else null
+            }.distinct().sorted()
         )
 
         val updatedTracks = project.tracks.map { t ->
@@ -904,13 +956,20 @@ object TimelineEngine {
                         val audioOffsetUs = playheadUs - audioClip.timelineStartUs
                         val audioSplitSourceUs = audioClip.sourceStartUs + (audioOffsetUs * audioClip.speed).toLong()
                         listOf(
-                            audioClip.copy(sourceEndUs = audioSplitSourceUs),
+                            audioClip.copy(
+                                sourceEndUs = audioSplitSourceUs,
+                                beatMarkersUs = audioClip.beatMarkersUs.filter { it in 0L..audioOffsetUs }
+                            ),
                             audioClip.copy(
                                 id = secondLinkedAudioId,
                                 timelineStartUs = playheadUs,
                                 sourceStartUs = audioSplitSourceUs,
                                 sourceVideoClipId = secondClipId,
-                                keyframes = emptyList()
+                                keyframes = emptyList(),
+                                beatMarkersUs = audioClip.beatMarkersUs.mapNotNull { beatUs ->
+                                    val shifted = beatUs - audioOffsetUs
+                                    if (shifted >= 0L) shifted else null
+                                }.distinct().sorted()
                             )
                         )
                     }
@@ -977,7 +1036,8 @@ object TimelineEngine {
         val linkedAudioToDelete = if (!deletedClip.audioDetached) deletedClip.linkedAudioClipId else null
         val parentVideoToDetach = deletedClip.sourceVideoClipId
 
-        val updatedTracks = project.tracks.map { t ->
+        val shiftedLinkedAudioStarts = mutableMapOf<String, Long>()
+        val updatedPrimaryTracks = project.tracks.map { t ->
             val filtered = t.clips.mapNotNull { c ->
                 when {
                     t.id == trackId && c.id == clipId -> null
@@ -990,15 +1050,35 @@ object TimelineEngine {
             val finalClips = if (rippleGap && t.id == trackId && deletedDurUs > 0L) {
                 filtered.map { c ->
                     if (c.timelineStartUs > deletedStartUs) {
-                        c.copy(timelineStartUs = (c.timelineStartUs - deletedDurUs).coerceAtLeast(deletedStartUs))
+                        val nextStart = (c.timelineStartUs - deletedDurUs).coerceAtLeast(deletedStartUs)
+                        if (!c.audioDetached && c.linkedAudioClipId != null) {
+                            shiftedLinkedAudioStarts[c.linkedAudioClipId] = (nextStart + c.offsetMs * 1000L).coerceAtLeast(0L)
+                        }
+                        c.copy(timelineStartUs = nextStart)
                     } else {
                         c
                     }
-                }
+                }.sortedBy { it.timelineStartUs }
             } else {
                 filtered
             }
             t.copy(clips = finalClips)
+        }
+        val updatedTracks = if (shiftedLinkedAudioStarts.isNotEmpty()) {
+            updatedPrimaryTracks.map { t ->
+                t.copy(
+                    clips = t.clips.map { c ->
+                        val nextStart = shiftedLinkedAudioStarts[c.id]
+                        if (nextStart != null && !c.audioDetached) {
+                            c.copy(timelineStartUs = nextStart)
+                        } else {
+                            c
+                        }
+                    }.sortedBy { it.timelineStartUs }
+                )
+            }
+        } else {
+            updatedPrimaryTracks
         }
         val next = project.copy(tracks = pruneEmptyDynamicTracks(updatedTracks))
         return next.copy(durationUs = computeProjectDurationUs(next))

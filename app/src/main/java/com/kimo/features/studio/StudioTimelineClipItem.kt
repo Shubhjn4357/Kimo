@@ -257,7 +257,7 @@ internal fun TimelineDraggableClipItem(
                     } else null
                 )
             }
-            .pointerInput(clip.id, trackLocked, trimMode, isSelected, isAudioEnvelopeEditMode, isCompoundMultiSelectMode) {
+            .pointerInput(clip.id, trackLocked, trimMode, isSelected, isAudioEnvelopeEditMode, isCompoundMultiSelectMode, clip.audioEnhancement.muted) {
                 val envelopeInteractive = isAudioEnvelopeEditMode &&
                     isSelected &&
                     (trackType.isAudioTrack || (trackType == TrackType.VIDEO && !latestClip.audioEnhancement.muted))
@@ -495,7 +495,8 @@ internal fun TimelineDraggableClipItem(
                     TimelineClipMarkerTicks(
                         clip = clip,
                         clipDurUs = clipDurUs,
-                        widthDp = widthDp,
+                        baseWidthDp = widthDp,
+                        effectiveWidthDp = effectiveWidthDp,
                         clampedLeftTrimPx = clampedLeftTrimPx
                     )
 
@@ -529,7 +530,9 @@ internal fun TimelineDraggableClipItem(
                     clipId = clip.id,
                     clipStartUs = clip.timelineStartUs,
                     clipDurUs = clipDurUs,
+                    baseWidthDp = widthDp,
                     effectiveWidthDp = effectiveWidthDp,
+                    clampedLeftTrimPx = clampedLeftTrimPx,
                     keyframeOffsets = keyframeOffsets,
                     playheadUsProvider = playheadUsProvider,
                     isSelected = isSelected,
@@ -1160,17 +1163,22 @@ private fun BoxScope.TimelineClipStatusOverlays(
 private fun BoxScope.TimelineClipMarkerTicks(
     clip: EditorClip,
     clipDurUs: Long,
-    widthDp: Dp,
+    baseWidthDp: Dp,
+    effectiveWidthDp: Dp,
     clampedLeftTrimPx: Float
 ) {
     val density = LocalDensity.current
 
     if (clip.beatMarkersUs.isNotEmpty()) {
-        val clipWidthPx = with(density) { widthDp.toPx() }
-        val usableWidthPx = (clipWidthPx - 12f).coerceAtLeast(12f)
+        val baseWidthPx = with(density) { baseWidthDp.toPx() }
+        val effWidthPx = with(density) { effectiveWidthDp.toPx() }
+        val dotHalfPx = with(density) { 2.5.dp.toPx() }
+        val usableWidthPx = (baseWidthPx - 12f).coerceAtLeast(12f)
         clip.beatMarkersUs.forEachIndexed { beatIdx, beatUs ->
             val fraction = (beatUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
-            val xPx = (6f + fraction * usableWidthPx - clampedLeftTrimPx - 2.5f).roundToInt()
+            val centerXPx = 6f + fraction * usableWidthPx - clampedLeftTrimPx
+            if (centerXPx < 0f || centerXPx > effWidthPx) return@forEachIndexed
+            val xPx = (centerXPx - dotHalfPx).roundToInt()
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -1189,7 +1197,9 @@ private fun BoxScope.TimelineClipKeyframeTicks(
     clipId: String,
     clipStartUs: Long,
     clipDurUs: Long,
+    baseWidthDp: Dp,
     effectiveWidthDp: Dp,
+    clampedLeftTrimPx: Float,
     keyframeOffsets: List<Long>,
     playheadUsProvider: () -> Long,
     isSelected: Boolean,
@@ -1202,15 +1212,18 @@ private fun BoxScope.TimelineClipKeyframeTicks(
     val latestOnJumpToKeyframe by rememberUpdatedState(onJumpToKeyframe)
     val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
 
-    val clipWidthPx = with(density) { effectiveWidthDp.toPx() }
+    val baseWidthPx = with(density) { baseWidthDp.toPx() }
+    val effWidthPx = with(density) { effectiveWidthDp.toPx() }
     val desiredInsetPx = with(density) { (if (isSelected && isTrackExpanded) 18.dp else 8.dp).toPx() }
-    val edgeInsetPx = desiredInsetPx.coerceAtMost(((clipWidthPx - 8f).coerceAtLeast(0f)) * 0.5f)
-    val usableWidthPx = (clipWidthPx - edgeInsetPx * 2f).coerceAtLeast(8f)
+    val edgeInsetPx = desiredInsetPx.coerceAtMost(((baseWidthPx - 8f).coerceAtLeast(0f)) * 0.5f)
+    val usableWidthPx = (baseWidthPx - edgeInsetPx * 2f).coerceAtLeast(8f)
     val currentPlayheadUs = playheadUsProvider()
     val halfTouchPx = with(density) { (if (isTrackExpanded) 24.dp else 3.5.dp).toPx() }.roundToInt()
     keyframeOffsets.forEachIndexed { kfIndex, offsetUs ->
         val fraction = (offsetUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
-        val xPx = (edgeInsetPx + fraction * usableWidthPx).roundToInt()
+        val centerXPx = edgeInsetPx + fraction * usableWidthPx - clampedLeftTrimPx
+        if (centerXPx < 0f || centerXPx > effWidthPx) return@forEachIndexed
+        val xPx = centerXPx.roundToInt()
         val isNearPlayhead = abs((clipStartUs + offsetUs) - currentPlayheadUs) <= 120_000L
         val hitMod = if (isTrackExpanded) {
             Modifier

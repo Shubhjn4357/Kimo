@@ -240,6 +240,10 @@ internal fun MainViewModel.toggleReverseSelectedClipImpl() {
 }
 
 internal fun MainViewModel.addTimelineMarkerAtImpl(timeUs: Long) {
+    if (_compoundEditPath.value.isNotEmpty()) {
+        showStudioNotification("Exit compound group to add timeline flags.", StudioNotificationType.INFO)
+        return
+    }
     val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
     val nextIndex = current.markers.size + 1
     val (updated, _) = TimelineEngine.addTimelineMarker(
@@ -294,7 +298,8 @@ internal fun MainViewModel.upsertClipVolumeEnvelopePointImpl(
     gainLinear: Float,
     recordUndo: Boolean
 ) {
-    val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+    val rootBefore = currentRootProject() ?: return
+    val current = currentScopedProject() ?: return
     val updated = TimelineEngine.upsertVolumeEnvelopePoint(
         project = current,
         trackId = trackId,
@@ -304,29 +309,32 @@ internal fun MainViewModel.upsertClipVolumeEnvelopePointImpl(
         gainLinear = gainLinear
     )
     if (updated != current) {
-        if (recordUndo) {
-            pushContinuousHistorySnapshot(current, "Audio Envelope")
-        }
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        if (recordUndo) {
-            scheduleDebouncedProjectSave(updated, actionLabel = "Audio Envelope")
-        }
+        commitScopedMutation(
+            rootBefore = rootBefore,
+            updatedScoped = updated,
+            undoLabel = if (recordUndo) "Audio Envelope" else null,
+            continuousUndo = recordUndo,
+            persistSave = recordUndo
+        )
     }
 }
 
 internal fun MainViewModel.deleteClipVolumeEnvelopePointImpl(trackId: String, clipId: String, pointId: String) {
-    val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+    val rootBefore = currentRootProject() ?: return
+    val current = currentScopedProject() ?: return
     val updated = TimelineEngine.deleteVolumeEnvelopePoint(current, trackId, clipId, pointId)
     if (updated != current) {
-        commandStack.pushBeforeEdit(current, "Remove Envelope Point")
-        syncUndoRedoFlags()
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        scheduleDebouncedProjectSave(updated, actionLabel = "Remove Envelope Point")
+        commitScopedMutation(
+            rootBefore = rootBefore,
+            updatedScoped = updated,
+            undoLabel = "Remove Envelope Point"
+        )
     }
 }
 
 internal fun MainViewModel.applyAutoDuckingEnvelopeToSelectedClipImpl(duckDepthDb: Float) {
-    val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+    val rootBefore = currentRootProject() ?: return
+    val current = currentScopedProject() ?: return
     val trackId = _selectedTrackId.value ?: return
     val clipId = _selectedClipId.value ?: return
     val track = current.tracks.firstOrNull { it.id == trackId } ?: return
@@ -377,10 +385,11 @@ internal fun MainViewModel.applyAutoDuckingEnvelopeToSelectedClipImpl(duckDepthD
         clipId = clipId,
         volumeKeyframes = keyframes
     )
-    commandStack.pushBeforeEdit(current, "Speech Auto-Duck")
-    syncUndoRedoFlags()
-    _activeProjectState.value = ProjectLoadState.Ready(updated)
-    scheduleDebouncedProjectSave(updated, actionLabel = "Speech Auto-Duck")
+    commitScopedMutation(
+        rootBefore = rootBefore,
+        updatedScoped = updated,
+        undoLabel = "Speech Auto-Duck"
+    )
     showStudioNotification(
         "Ducked under ${speechIntervals.size} speech segment(s) (${duckDepthDb.toInt()} dB).",
         StudioNotificationType.SUCCESS
@@ -388,7 +397,8 @@ internal fun MainViewModel.applyAutoDuckingEnvelopeToSelectedClipImpl(duckDepthD
 }
 
 internal fun MainViewModel.clearSelectedClipVolumeEnvelopeImpl() {
-    val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+    val rootBefore = currentRootProject() ?: return
+    val current = currentScopedProject() ?: return
     val trackId = _selectedTrackId.value ?: return
     val clipId = _selectedClipId.value ?: return
     val updated = TimelineEngine.replaceVolumeEnvelope(
@@ -398,10 +408,11 @@ internal fun MainViewModel.clearSelectedClipVolumeEnvelopeImpl() {
         volumeKeyframes = emptyList()
     )
     if (updated != current) {
-        commandStack.pushBeforeEdit(current, "Clear Volume Envelope")
-        syncUndoRedoFlags()
-        _activeProjectState.value = ProjectLoadState.Ready(updated)
-        scheduleDebouncedProjectSave(updated, actionLabel = "Clear Volume Envelope")
+        commitScopedMutation(
+            rootBefore = rootBefore,
+            updatedScoped = updated,
+            undoLabel = "Clear Volume Envelope"
+        )
         showStudioNotification("Volume envelope cleared.", StudioNotificationType.INFO)
     }
 }

@@ -213,8 +213,8 @@ class Phase5CompoundAndSlipSlideTest {
         )
         val flattened = TimelineEngine.flattenCompoundClipsForPlaybackAndExport(gradedRoot)
         assertTrue(flattened.tracks.flatMap { it.clips }.none { it.compoundSpecId != null })
-        val flatC2 = flattened.tracks.flatMap { it.clips }.first { it.id.contains("c2") }
-        val flatMu1 = flattened.tracks.flatMap { it.clips }.first { it.id.contains("mu1") }
+        val flatC2 = flattened.tracks.flatMap { it.clips }.first { it.id.endsWith("::c2") }
+        val flatMu1 = flattened.tracks.flatMap { it.clips }.first { it.id.endsWith("::mu1") }
         assertEquals(4_000_000L, flatC2.timelineStartUs)
         assertEquals(0.5f, flatC2.transform.opacity, 0.001f)
         assertEquals(ClipBlendMode.SCREEN, flatC2.blendMode)
