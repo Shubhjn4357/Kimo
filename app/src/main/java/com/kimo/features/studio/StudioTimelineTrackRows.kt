@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSizeIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -106,10 +107,17 @@ internal fun CompactTrackHeaderBadge(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clickable {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onToggleMute()
-                    }
+                    .requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .combinedClickable(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onToggleMute()
+                        },
+                        onLongClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            showTrackMenu = true
+                        }
+                    )
                     .testTag("track_mute_${track.id}")
             ) {
                 Icon(
@@ -124,10 +132,17 @@ internal fun CompactTrackHeaderBadge(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clickable {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onToggleVis()
-                    }
+                    .requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .combinedClickable(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onToggleVis()
+                        },
+                        onLongClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            showTrackMenu = true
+                        }
+                    )
                     .testTag("track_vis_${track.id}")
             ) {
                 Icon(
@@ -139,15 +154,21 @@ internal fun CompactTrackHeaderBadge(
             }
         }
 
-        // Subtle status dot when locked or hidden (on video tracks) so users spot track state immediately
-        if (track.locked || !track.visible) {
+        // Subtle status dot when locked, hidden, or pinned so users spot track state immediately
+        if (track.locked || !track.visible || isPinned) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = 5.dp, end = 5.dp)
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(if (track.locked) KimoPalette.TimelineSlideAmber else KimoPalette.TextSecondary)
+                    .background(
+                        when {
+                            track.locked -> KimoPalette.TimelineSlideAmber
+                            !track.visible -> KimoPalette.TextSecondary
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                    )
             )
         }
 
@@ -182,6 +203,22 @@ internal fun CompactTrackHeaderBadge(
                     modifier = Modifier.testTag("track_move_down_${track.id}")
                 )
             }
+            DropdownMenuItem(
+                text = { Text(if (isPinned) "Unpin row height" else "Pin row expanded", color = Color.White) },
+                leadingIcon = {
+                    Icon(
+                        AppIcons.Pin,
+                        contentDescription = null,
+                        tint = if (isPinned) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f)
+                    )
+                },
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    showTrackMenu = false
+                    onTogglePin()
+                },
+                modifier = Modifier.testTag("track_pin_${track.id}")
+            )
             DropdownMenuItem(
                 text = { Text(if (track.locked) "Unlock layer" else "Lock layer", color = Color.White) },
                 leadingIcon = {
@@ -264,6 +301,7 @@ internal fun TimelineTrackRow(
     waveformsByKey: Map<String, List<Float>>,
     hapticsEnabled: Boolean,
     snapEnabled: Boolean = true,
+    rippleEnabled: Boolean = false,
     snapTargetsProvider: (excludeClipId: String) -> List<Long> = { emptyList() },
     onMagneticSnapChanged: (Long?) -> Unit = {},
     onSelectClip: (EditorClip) -> Unit,
@@ -322,22 +360,29 @@ internal fun TimelineTrackRow(
         if (showCoverSlot) {
             val coverWidthDp = 46.dp
             val coverOffsetDp = (leadOffsetDp - coverWidthDp - 6.dp).coerceAtLeast(4.dp)
-            Surface(
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onOpenCoverOptions()
-                },
-                shape = RoundedCornerShape(8.dp),
-                color = KimoPalette.StudioSurfaceElevated,
-                border = if (!LocalStudioBorderless.current) BorderStroke(0.9.dp, Color.White.copy(alpha = 0.24f)) else null,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .offset(x = coverOffsetDp)
-                    .width(coverWidthDp)
-                    .height((rowHeight - 6.dp).coerceAtLeast(36.dp))
+                    .offset(x = (coverOffsetDp - 1.dp).coerceAtLeast(2.dp))
+                    .minimumInteractiveComponentSize()
+                    .requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onOpenCoverOptions()
+                    }
                     .testTag("timeline_cover_card")
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = KimoPalette.StudioSurfaceElevated,
+                    border = if (!LocalStudioBorderless.current) BorderStroke(0.9.dp, Color.White.copy(alpha = 0.24f)) else null,
+                    modifier = Modifier
+                        .width(coverWidthDp)
+                        .height((rowHeight - 6.dp).coerceAtLeast(36.dp))
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
                     if (coverPreviewModel != null) {
                         StudioPreviewModelImage(
                             model = coverPreviewModel,
@@ -377,6 +422,7 @@ internal fun TimelineTrackRow(
                             softWrap = false
                         )
                     }
+                    }
                 }
             }
         }
@@ -393,8 +439,38 @@ internal fun TimelineTrackRow(
                     else -> 0.dp
                 }
                 val startDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f) + splitNudgeDp
-                val widthDp = (pxPerSecDp * (clipDurUs / 1_000_000f)).coerceAtLeast(66.dp)
+                val rawWidthDp = pxPerSecDp * (clipDurUs / 1_000_000f)
+                val nextClip = track.clips.getOrNull(index + 1)
+                val spanToNextDp = if (nextClip != null && nextClip.timelineStartUs > clip.timelineStartUs) {
+                    pxPerSecDp * ((nextClip.timelineStartUs - clip.timelineStartUs) / 1_000_000f)
+                } else {
+                    Dp.Unspecified
+                }
+                val minFloorDp = if (spanToNextDp != Dp.Unspecified) {
+                    minOf(66.dp, spanToNextDp.coerceAtLeast(24.dp))
+                } else {
+                    66.dp
+                }
+                val widthDp = rawWidthDp.coerceAtLeast(minFloorDp)
                 val thumbs = thumbnailsByAssetId[clip.assetId].orEmpty()
+
+                val prevNeighborEndUs = if (!rippleEnabled) {
+                    track.clips
+                        .filter { it.id != clip.id }
+                        .mapNotNull { c ->
+                            val cEnd = c.timelineStartUs + TimelineEngine.clipDurationUs(c)
+                            if (cEnd <= clip.timelineStartUs + 1_000L) cEnd else null
+                        }
+                        .maxOrNull() ?: 0L
+                } else 0L
+                val nextNeighborStartUs = if (!rippleEnabled) {
+                    track.clips
+                        .filter { it.id != clip.id }
+                        .mapNotNull { c ->
+                            if (c.timelineStartUs >= clipEndUs - 1_000L) c.timelineStartUs else null
+                        }
+                        .minOrNull() ?: Long.MAX_VALUE
+                } else Long.MAX_VALUE
 
                 TimelineDraggableClipItem(
                     clip = clip,
@@ -437,6 +513,8 @@ internal fun TimelineTrackRow(
                     onReorderClip = { targetIdx -> onReorderClip(index, targetIdx) },
                     onTrimStart = { deltaUs -> onTrimStart(clip, deltaUs) },
                     onTrimEnd = { deltaUs -> onTrimEnd(clip, deltaUs) },
+                    minTrimStartUs = prevNeighborEndUs,
+                    maxTrimEndUs = nextNeighborStartUs,
                     onScrubStart = onScrubStart,
                     onScrubToUs = onScrubToUs,
                     onScrubEnd = onScrubEnd,
@@ -465,7 +543,9 @@ internal fun TimelineTrackRow(
 
         if (track.type == TrackType.VIDEO && !track.locked && onOpenTransitionForClip != null && track.clips.size > 1) {
             track.clips.forEachIndexed { index, clip ->
-                if (index > 0) {
+                val prevClip = track.clips.getOrNull(index - 1)
+                val adjacentTrimHandleActive = isExpanded && (clip.id == selectedClipId || prevClip?.id == selectedClipId)
+                if (index > 0 && !adjacentTrimHandleActive) {
                     val junctionDp = leadOffsetDp + pxPerSecDp * (clip.timelineStartUs / 1_000_000f)
                     val hasTransition = clip.inTransition.type != "none"
                     Box(
@@ -501,27 +581,33 @@ internal fun TimelineTrackRow(
         }
 
         if (!track.locked && track.type == TrackType.VIDEO) {
-            Surface(
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onAddInlineClick()
-                },
-                shape = RoundedCornerShape(9.dp),
-                color = Color.White,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .offset(x = inlineAddOffsetDp)
+                    .offset(x = (inlineAddOffsetDp - 7.dp).coerceAtLeast(0.dp))
                     .minimumInteractiveComponentSize()
-                    .size(34.dp)
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onAddInlineClick()
+                    }
                     .testTag("timeline_add_inline_${track.id}")
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = AppIcons.Add,
-                        contentDescription = "Add inline to ${track.name}",
-                        tint = KimoPalette.OnAccentDark,
-                        modifier = Modifier.size(20.dp)
-                    )
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = Color.White,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = AppIcons.Add,
+                            contentDescription = "Add inline to ${track.name}",
+                            tint = KimoPalette.OnAccentDark,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

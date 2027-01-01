@@ -189,7 +189,7 @@ class MultiTrackTimelineViewModel : ViewModel() {
                 trackLayers = layers,
                 playbackPositionUs = clampedPosition,
                 totalDurationUs = totalDurationUs,
-                zoomLevel = zoomLevel.coerceIn(0.5f, 3.0f),
+                zoomLevel = zoomLevel.coerceIn(0.35f, 4.0f),
                 snapEnabled = snapEnabled,
                 selectedTrackId = selectedTrackId,
                 selectedClipId = selectedClipId,

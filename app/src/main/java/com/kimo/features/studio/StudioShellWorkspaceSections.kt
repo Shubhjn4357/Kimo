@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -626,9 +627,12 @@ internal fun StudioMainWorkspacePane(
     onCanvasAssetDragActiveChanged: (Boolean) -> Unit,
     onTimelineClipDragActiveChanged: (Boolean) -> Unit,
     onMoveClipAcrossTracks: (String, String, String, Long, Boolean, Long) -> Boolean,
+    onMoveClipAcrossTracksPreSnapped: ((String, String, String, Long, Boolean, Long) -> Boolean)? = null,
     onReorderClipInTrack: (String, Int, Int) -> Unit,
     onTrimClipStart: (String, String, Long, Long) -> Unit,
+    onTrimClipStartPreSnapped: ((String, String, Long, Long) -> Unit)? = null,
     onTrimClipEnd: (String, String, Long, Long) -> Unit,
+    onTrimClipEndPreSnapped: ((String, String, Long, Long) -> Unit)? = null,
     onAddKeyframeAtPlayhead: (Long, KeyframeProperty, Float, EasingSpec) -> Unit,
     onRemoveKeyframesNearPlayhead: (Long) -> Unit,
     onToggleKeyframeAtPlayhead: (Long) -> Unit,
@@ -718,6 +722,7 @@ internal fun StudioMainWorkspacePane(
     aiOverlayState: CanvasAiOverlayState = CanvasAiOverlayState(),
     onCancelAiOverlay: () -> Unit = {},
     onUpdateProjectDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
+    onDisableProjectDepthTypographyItems: ((Set<String>) -> Unit)? = null,
     onAddProjectDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> String?)? = null,
     onRemoveProjectDepthTypography: ((String) -> Unit)? = null,
     selectedDepthTextId: String? = null,
@@ -759,6 +764,11 @@ internal fun StudioMainWorkspacePane(
         !snapEnabled ||
         isStoryboardMode ||
         isCompoundMultiSelectMode
+
+    val playheadUsState = rememberUpdatedState(playheadUs)
+    val stablePlayheadUsProvider: () -> Long = remember(playheadUsState) {
+        { playheadUsState.value }
+    }
 
     BoxWithConstraints(modifier = modifier) {
         val isWideWorkspace = maxWidth >= 760.dp
@@ -903,6 +913,7 @@ internal fun StudioMainWorkspacePane(
                 cutoutBrushRadiusNorm = cutoutBrushRadiusNorm,
                 onCommitManualCutoutStroke = onCommitManualCutoutStroke,
                 onCutoutBrushIsAddChange = onCutoutBrushIsAddChange,
+                onToggleFullscreen = onToggleFullscreen,
                 modifier = canvasModifier
             )
         }
@@ -1088,10 +1099,40 @@ internal fun StudioMainWorkspacePane(
 
         @Composable
         fun TimelineBlock(timelineModifier: Modifier) {
-            StudioTimelineSection(
-                state = StudioTimelineCoreState(
+            val timelineCoreState = remember(
+                project,
+                timelineSnapshot.totalDurationUs,
+                selectedTrackId,
+                selectedClipId,
+                timelineZoom,
+                thumbnailsByAssetId,
+                hapticsEnabled,
+                isPlaying,
+                showTimelineWaveforms,
+                waveformsByKey,
+                coverPreviewModel,
+                splitPulseNonce,
+                lastSplitCutUs,
+                stablePlayheadUsProvider,
+                snapEnabled,
+                rippleEnabled,
+                isAudioEnvelopeEditMode,
+                reversingProgressByClipId,
+                trimMode,
+                isCompoundMultiSelectMode,
+                multiSelectedClipIds,
+                compoundBreadcrumbLabels,
+                beatSnapEnabled,
+                simpleStudioMode,
+                isStoryboardMode,
+                isLockedFramePrecision,
+                activeTool,
+                selectedDepthTextId,
+                selectedVisualElementId
+            ) {
+                StudioTimelineCoreState(
                     project = project,
-                    playheadUs = playheadUs,
+                    playheadUs = 0L,
                     totalDurationUs = timelineSnapshot.totalDurationUs,
                     selectedTrackId = selectedTrackId,
                     selectedClipId = selectedClipId,
@@ -1103,6 +1144,7 @@ internal fun StudioMainWorkspacePane(
                     coverPreviewModel = coverPreviewModel,
                     splitPulseNonce = splitPulseNonce,
                     splitCutUs = lastSplitCutUs,
+                    playheadUsProvider = stablePlayheadUsProvider,
                     snapEnabled = snapEnabled,
                     rippleEnabled = rippleEnabled,
                     isAudioEnvelopeEditMode = isAudioEnvelopeEditMode,
@@ -1120,8 +1162,53 @@ internal fun StudioMainWorkspacePane(
                         project.effectiveDepthTypographyItems().any { it.enabled },
                     selectedDepthTextId = selectedDepthTextId,
                     selectedVisualElementId = selectedVisualElementId
-                ),
-                clipCallbacks = StudioTimelineClipCallbacks(
+                )
+            }
+            val clipCallbacks = remember(
+                selectedClip,
+                selectedTrackId,
+                selectedTrackType,
+                stablePlayheadUsProvider,
+                onSelectClip,
+                onSeekToUs,
+                onMoveClipAcrossTracks,
+                onMoveClipAcrossTracksPreSnapped,
+                onReorderClipInTrack,
+                onPauseForScrub,
+                onTrimClipStart,
+                onTrimClipStartPreSnapped,
+                onTrimClipEnd,
+                onTrimClipEndPreSnapped,
+                onAddKeyframeAtPlayhead,
+                onRemoveKeyframesNearPlayhead,
+                onToggleKeyframeAtPlayhead,
+                onPausePlayback,
+                onActiveToolChange,
+                onOpenTransitionsDrawer,
+                onDuplicateSelectedClip,
+                onOpenSoundLibraryDrawer,
+                onOpenMediaLibraryDrawer,
+                onShiftClipLayerOrder,
+                onRequestDeleteClipConfirm,
+                onDeleteClipById,
+                onSlipDragPreview,
+                onSlipDragCommit,
+                onSlipDragCancel,
+                onSlideDragPreview,
+                onSlideDragCommit,
+                onSlideDragCancel,
+                onUpsertVolumeEnvelopePoint,
+                onDeleteVolumeEnvelopePoint,
+                onToggleCompoundMultiSelectMode,
+                onToggleMultiSelectClipId,
+                onCreateCompoundFromMultiSelect,
+                onEnterCompoundClip,
+                onUngroupCompoundClip,
+                onJumpToCompoundBreadcrumb,
+                onExitCompoundScope,
+                onUngroupActiveCompoundScope
+            ) {
+                StudioTimelineClipCallbacks(
                     onSelectClip = { trackId, clipId, seekTargetUs ->
                         onSelectClip(trackId, clipId)
                         if (seekTargetUs != null) {
@@ -1129,22 +1216,25 @@ internal fun StudioMainWorkspacePane(
                         }
                     },
                     onMoveClipAcrossTracks = { srcTrackId, clipId, dstTrackId, newStartUs, createStack ->
-                        onMoveClipAcrossTracks(srcTrackId, clipId, dstTrackId, newStartUs, createStack, playheadUs)
+                        val moveFn = onMoveClipAcrossTracksPreSnapped ?: onMoveClipAcrossTracks
+                        moveFn(srcTrackId, clipId, dstTrackId, newStartUs, createStack, stablePlayheadUsProvider())
                     },
                     onReorderClipInTrack = onReorderClipInTrack,
                     onTrimClipStart = { trackId, clipId, deltaUs ->
                         onPauseForScrub()
-                        onTrimClipStart(trackId, clipId, deltaUs, playheadUs)
+                        val trimStartFn = onTrimClipStartPreSnapped ?: onTrimClipStart
+                        trimStartFn(trackId, clipId, deltaUs, stablePlayheadUsProvider())
                     },
                     onTrimClipEnd = { trackId, clipId, deltaUs ->
                         onPauseForScrub()
-                        onTrimClipEnd(trackId, clipId, deltaUs, playheadUs)
+                        val trimEndFn = onTrimClipEndPreSnapped ?: onTrimClipEnd
+                        trimEndFn(trackId, clipId, deltaUs, stablePlayheadUsProvider())
                     },
                     onAddKeyframeAtPlayhead = { prop, value, easing ->
-                        onAddKeyframeAtPlayhead(playheadUs, prop, value, easing)
+                        onAddKeyframeAtPlayhead(stablePlayheadUsProvider(), prop, value, easing)
                     },
-                    onRemoveKeyframesNearPlayhead = { onRemoveKeyframesNearPlayhead(playheadUs) },
-                    onToggleKeyframeAtPlayhead = { onToggleKeyframeAtPlayhead(playheadUs) },
+                    onRemoveKeyframesNearPlayhead = { onRemoveKeyframesNearPlayhead(stablePlayheadUsProvider()) },
+                    onToggleKeyframeAtPlayhead = { onToggleKeyframeAtPlayhead(stablePlayheadUsProvider()) },
                     onOpenTransitionForClip = { trackId, clipId ->
                         onPausePlayback()
                         onActiveToolChange(null)
@@ -1197,8 +1287,47 @@ internal fun StudioMainWorkspacePane(
                     onJumpToCompoundBreadcrumb = onJumpToCompoundBreadcrumb,
                     onExitCompoundScope = onExitCompoundScope,
                     onUngroupActiveCompound = onUngroupActiveCompoundScope
-                ),
-                hostCallbacks = StudioTimelineHostCallbacks(
+                )
+            }
+            val hostCallbacks = remember(
+                project,
+                selectedDepthTextId,
+                stablePlayheadUsProvider,
+                onTimelineZoomChange,
+                onSeekToUs,
+                onToggleTrackVisibility,
+                onToggleTrackMute,
+                onToggleTrackLock,
+                onPauseForScrub,
+                onOpenBulkUploadInline,
+                onOpenBulkUploadStack,
+                onOpenAddTextDialog,
+                onOpenAudioDrawer,
+                onPausePlayback,
+                onOpenCoverOptionsSheet,
+                onScrubStart,
+                onScrubToUs,
+                onScrubEnd,
+                onTimelineClipDragActiveChanged,
+                onToggleSnap,
+                onToggleRipple,
+                onToggleAudioEnvelopeEditMode,
+                onAddMarkerAtUs,
+                onUpdateMarker,
+                onDeleteMarker,
+                onTrimModeChange,
+                onToggleBeatSnap,
+                onToggleBeatMarkerAtPlayhead,
+                onMoveBeatMarker,
+                onSelectDepthText,
+                onActiveToolChange,
+                onUpdateProjectDepthTypography,
+                onDisableProjectDepthTypographyItems,
+                onReorderTrackLayer,
+                onSelectVisualElement,
+                onUpdateProjectVisualElements
+            ) {
+                StudioTimelineHostCallbacks(
                     onZoomChange = onTimelineZoomChange,
                     onSeekToUs = { targetUs -> onSeekToUs(targetUs, true) },
                     onToggleTrackVisibility = onToggleTrackVisibility,
@@ -1210,7 +1339,7 @@ internal fun StudioMainWorkspacePane(
                     },
                     onStackMediaOnNewLayer = {
                         onPauseForScrub()
-                        onOpenBulkUploadStack(playheadUs)
+                        onOpenBulkUploadStack(stablePlayheadUsProvider())
                     },
                     onAddTextClick = onOpenAddTextDialog,
                     onOpenAudioDrawer = {
@@ -1245,7 +1374,7 @@ internal fun StudioMainWorkspacePane(
                             ?: project.effectiveDepthTypographyItems().firstOrNull()
                             ?: project.depthTypography
                         onSelectDepthText?.invoke(dt.id)
-                        if (playheadUs !in dt.startUs..dt.endUs) {
+                        if (stablePlayheadUsProvider() !in dt.startUs..dt.endUs) {
                             onSeekToUs(dt.startUs, true)
                         }
                         onActiveToolChange(StudioToolOption.DEPTH_TEXT)
@@ -1253,19 +1382,20 @@ internal fun StudioMainWorkspacePane(
                     onSelectDepthTextItem = { dt ->
                         onPausePlayback()
                         onSelectDepthText?.invoke(dt.id)
-                        if (playheadUs !in dt.startUs..dt.endUs) {
+                        if (stablePlayheadUsProvider() !in dt.startUs..dt.endUs) {
                             onSeekToUs(dt.startUs, true)
                         }
                         onActiveToolChange(StudioToolOption.DEPTH_TEXT)
                     },
                     onUpdateDepthTypography = onUpdateProjectDepthTypography,
+                    onDisableDepthTypographyItems = onDisableProjectDepthTypographyItems,
                     onMoveTrackLayer = onReorderTrackLayer,
                     onSelectVisualElementLayer = { el ->
                         onPausePlayback()
                         onSelectVisualElement?.invoke(el.id)
                         val startUs = el.startTimeMs * 1_000L
                         val endUs = (el.startTimeMs + el.durationMs) * 1_000L
-                        if (playheadUs !in startUs..endUs) {
+                        if (stablePlayheadUsProvider() !in startUs..endUs) {
                             onSeekToUs(startUs, true)
                         }
                         onActiveToolChange(StudioToolOption.PROPS)
@@ -1275,7 +1405,12 @@ internal fun StudioMainWorkspacePane(
                         onActiveToolChange(StudioToolOption.PROPS)
                     },
                     onUpdateVisualElements = onUpdateProjectVisualElements
-                ),
+                )
+            }
+            StudioTimelineSection(
+                state = timelineCoreState,
+                clipCallbacks = clipCallbacks,
+                hostCallbacks = hostCallbacks,
                 modifier = timelineModifier
             )
         }

@@ -62,10 +62,13 @@ internal fun collectTimelineSnapTargetsUs(
     project.markers.forEach { marker ->
         if (marker.timeUs >= 0L) targets.add(marker.timeUs)
     }
-    if (!excludeDepthText && project.depthTypography.enabled) {
-        val dt = project.depthTypography
-        if (dt.startUs >= 0L) targets.add(dt.startUs)
-        if (dt.endUs > dt.startUs) targets.add(dt.endUs)
+    if (!excludeDepthText) {
+        project.effectiveDepthTypographyItems().forEach { dt ->
+            if (dt.enabled) {
+                if (dt.startUs >= 0L) targets.add(dt.startUs)
+                if (dt.endUs > dt.startUs) targets.add(dt.endUs)
+            }
+        }
     }
     project.visualElements.forEach { el ->
         if (el.id != excludeVisualElementId) {

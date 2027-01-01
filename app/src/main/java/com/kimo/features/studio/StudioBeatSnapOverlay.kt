@@ -21,11 +21,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -36,10 +39,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -150,6 +153,7 @@ fun StudioBeatSnapStrip(
                 color = if (beatSnapEnabled) BeatCyanSnapColor.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.14f)
             ),
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .defaultMinSize(minHeight = 28.dp)
                 .testTag("timeline_beat_snap_toggle")
         ) {
@@ -189,6 +193,7 @@ fun StudioBeatSnapStrip(
                 color = if (nearBeat) BeatGoldColor.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f)
             ),
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .defaultMinSize(minHeight = 28.dp)
                 .testTag("timeline_toggle_beat_pin")
         ) {
@@ -212,6 +217,7 @@ fun StudioBeatSnapStrip(
                 shape = CircleShape,
                 color = Color.White.copy(alpha = if (prevBeatUs != null) 0.10f else 0.04f),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .defaultMinSize(minHeight = 28.dp)
                     .testTag("timeline_prev_beat")
             ) {
@@ -232,6 +238,7 @@ fun StudioBeatSnapStrip(
                 shape = CircleShape,
                 color = Color.White.copy(alpha = if (nextBeatUs != null) 0.10f else 0.04f),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .defaultMinSize(minHeight = 28.dp)
                     .testTag("timeline_next_beat")
             ) {
@@ -248,31 +255,49 @@ fun StudioBeatSnapStrip(
 
 /**
  * Interactive draggable/tappable beat-drop pins aligned to the timeline ruler.
- * Tap a pin to snap the playhead onto the beat; drag horizontally to fine-tune the beat timestamp.
+ * Tap a pin to snap the playhead onto the beat; drag horizontally to fine-tune the beat timestamp
+ * with magnetic snapping and a live timestamp HUD.
  */
 @Composable
 fun InteractiveTimelineBeatPinsOverlay(
     beatEntries: List<TimelineBeatMarkerEntry>,
-    playheadUs: Long,
+    playheadUs: Long = 0L,
+    playheadUsProvider: () -> Long = { playheadUs },
     beatSnapEnabled: Boolean,
+    frameRate: Int = 30,
+    snapEnabled: Boolean = true,
+    snapTargetsProvider: () -> List<Long> = { emptyList() },
+    onMagneticSnapChanged: (Long?) -> Unit = {},
     halfViewportPx: Float,
     viewportWidthPx: Float,
     pxPerSecPx: Float,
-    scrollXPx: Int,
-    topPaddingDp: Dp,
+    scrollXPx: Int = 0,
+    scrollXPxProvider: () -> Int = { scrollXPx },
     hapticsEnabled: Boolean,
     onSeekToUs: (Long) -> Unit,
     onMoveBeatMarker: (trackId: String, clipId: String, beatIndex: Int, newOffsetUs: Long) -> Unit,
+    onPinDragActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (beatEntries.isEmpty()) return
     val view = LocalView.current
+    val density = LocalDensity.current
     val latestPxPerSec by rememberUpdatedState(pxPerSecPx.coerceAtLeast(1f))
+    val latestPlayheadUsProvider by rememberUpdatedState(playheadUsProvider)
+    val latestScrollXPxProvider by rememberUpdatedState(scrollXPxProvider)
+    val latestSnapEnabled by rememberUpdatedState(snapEnabled)
+    val latestSnapTargetsProvider by rememberUpdatedState(snapTargetsProvider)
+    val latestOnMagneticSnapChanged by rememberUpdatedState(onMagneticSnapChanged)
     val latestOnMove by rememberUpdatedState(onMoveBeatMarker)
     val latestOnSeek by rememberUpdatedState(onSeekToUs)
+    val latestOnPinDragActiveChanged by rememberUpdatedState(onPinDragActiveChanged)
+    val pinHalfPx = with(density) { 24.dp.toPx() }
 
-    // Magnetic beat-snap center pulse when playhead locks onto a beat
-    val isLockedOnBeat = beatSnapEnabled && findNearestBeatUs(beatEntries, playheadUs, 140_000L) != null
+    val isLockedOnBeat by remember(beatEntries, beatSnapEnabled) {
+        derivedStateOf {
+            beatSnapEnabled && findNearestBeatUs(beatEntries, latestPlayheadUsProvider(), 140_000L) != null
+        }
+    }
     if (isLockedOnBeat) {
         Box(
             modifier = modifier
@@ -284,60 +309,132 @@ fun InteractiveTimelineBeatPinsOverlay(
         )
     }
 
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+
     Box(
         modifier = Modifier
-            .padding(top = topPaddingDp)
             .fillMaxWidth()
-            .height(22.dp)
-            .zIndex(34.5f)
+            .height(52.dp)
+            .zIndex(36f)
     ) {
         beatEntries.forEachIndexed { idx, entry ->
-            key("${entry.clipId}_${entry.beatIndex}_${entry.offsetUs}") {
+            key("${entry.clipId}_${entry.beatIndex}") {
+                val latestEntry by rememberUpdatedState(entry)
                 var dragDeltaPx by remember { mutableFloatStateOf(0f) }
                 var isDraggingPin by remember { mutableStateOf(false) }
-                val baseXPx = halfViewportPx + (entry.globalTimeUs / 1_000_000f) * pxPerSecPx - scrollXPx
-                val renderedXPx = baseXPx + dragDeltaPx
-                if (renderedXPx in -40f..(viewportWidthPx + 40f)) {
-                    val isNearPlayhead = abs(entry.globalTimeUs - playheadUs) <= 140_000L
+                var dragStartEntry by remember { mutableStateOf(entry) }
+                var snappedGlobalUs by remember { mutableLongStateOf(entry.globalTimeUs) }
+
+                val isVisible by remember(halfViewportPx, viewportWidthPx, pxPerSecPx) {
+                    derivedStateOf {
+                        val renderedGlobalUs = if (isDraggingPin) snappedGlobalUs else latestEntry.globalTimeUs
+                        val xPx = halfViewportPx +
+                            (renderedGlobalUs / 1_000_000f) * pxPerSecPx -
+                            latestScrollXPxProvider()
+                        xPx in -64f..(viewportWidthPx + 64f)
+                    }
+                }
+                if (isVisible) {
+                    val isNearPlayhead by remember {
+                        derivedStateOf {
+                            abs(latestEntry.globalTimeUs - latestPlayheadUsProvider()) <= 140_000L
+                        }
+                    }
                     val pinColor = when {
                         isDraggingPin -> BeatCyanSnapColor
                         isNearPlayhead && beatSnapEnabled -> BeatCyanSnapColor
                         else -> BeatGoldColor
                     }
                     Box(
-                        contentAlignment = Alignment.Center,
+                        contentAlignment = Alignment.TopCenter,
                         modifier = Modifier
-                            .offset { IntOffset((renderedXPx - 14f).roundToInt(), 0) }
-                            .size(28.dp, 22.dp)
-                            .clickable {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                latestOnSeek(entry.globalTimeUs)
+                            .offset {
+                                val anchorGlobalUs = if (isDraggingPin) dragStartEntry.globalTimeUs else latestEntry.globalTimeUs
+                                val xPx = halfViewportPx +
+                                    (anchorGlobalUs / 1_000_000f) * pxPerSecPx -
+                                    latestScrollXPxProvider()
+                                IntOffset((xPx - pinHalfPx).roundToInt(), 0)
                             }
-                            .pointerInput(entry.clipId, entry.beatIndex, entry.offsetUs) {
+                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
+                            .clickable {
+                                KimoHaptics.performSnapTick(view, latestHapticsEnabled)
+                                latestOnSeek(latestEntry.globalTimeUs)
+                            }
+                            .pointerInput(entry.clipId, entry.beatIndex, frameRate) {
+                                var lastSnapLineUs: Long? = null
+                                var cachedTargets: List<Long> = emptyList()
                                 detectHorizontalDragGestures(
                                     onDragStart = {
+                                        val startEntry = latestEntry
+                                        dragStartEntry = startEntry
                                         isDraggingPin = true
                                         dragDeltaPx = 0f
-                                        KimoHaptics.performDragStart(view, hapticsEnabled)
+                                        snappedGlobalUs = startEntry.globalTimeUs
+                                        lastSnapLineUs = null
+                                        cachedTargets = if (latestSnapEnabled) {
+                                            latestSnapTargetsProvider().filterNot {
+                                                abs(it - startEntry.globalTimeUs) <= 1_000L
+                                            }
+                                        } else {
+                                            emptyList()
+                                        }
+                                        latestOnPinDragActiveChanged(true)
+                                        KimoHaptics.performDragStart(view, latestHapticsEnabled)
                                     },
                                     onDragCancel = {
                                         isDraggingPin = false
                                         dragDeltaPx = 0f
+                                        snappedGlobalUs = latestEntry.globalTimeUs
+                                        lastSnapLineUs = null
+                                        cachedTargets = emptyList()
+                                        latestOnMagneticSnapChanged(null)
+                                        latestOnPinDragActiveChanged(false)
                                     },
                                     onDragEnd = {
-                                        val deltaUs = ((dragDeltaPx / latestPxPerSec) * 1_000_000f).toLong()
-                                        val nextOffsetUs = (entry.offsetUs + deltaUs)
-                                            .coerceIn(0L, entry.clipDurationUs)
+                                        val startEntry = dragStartEntry
+                                        val clipStartUs = startEntry.globalTimeUs - startEntry.offsetUs
+                                        val finalOffsetUs = (snappedGlobalUs - clipStartUs)
+                                            .coerceIn(0L, startEntry.clipDurationUs)
+                                        val deltaUs = finalOffsetUs - startEntry.offsetUs
                                         isDraggingPin = false
                                         dragDeltaPx = 0f
+                                        lastSnapLineUs = null
+                                        cachedTargets = emptyList()
+                                        latestOnMagneticSnapChanged(null)
+                                        latestOnPinDragActiveChanged(false)
                                         if (abs(deltaUs) >= 15_000L) {
-                                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                            latestOnMove(entry.trackId, entry.clipId, entry.beatIndex, nextOffsetUs)
+                                            KimoHaptics.performSnapTick(view, latestHapticsEnabled)
+                                            latestOnMove(startEntry.trackId, startEntry.clipId, startEntry.beatIndex, finalOffsetUs)
                                         }
                                     },
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
+                                        val startEntry = dragStartEntry
+                                        val clipStartUs = startEntry.globalTimeUs - startEntry.offsetUs
                                         dragDeltaPx += dragAmount
+                                        val rawDeltaUs = ((dragDeltaPx / latestPxPerSec) * 1_000_000f).toLong()
+                                        val nextOffsetUs = (startEntry.offsetUs + rawDeltaUs)
+                                            .coerceIn(0L, startEntry.clipDurationUs)
+                                        val rawGlobalUs = clipStartUs + nextOffsetUs
+                                        snappedGlobalUs = if (latestSnapEnabled) {
+                                            val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                                            val snap = snapEdgeMagneticallyUs(rawGlobalUs, cachedTargets, thr)
+                                            if (snap.snapLineUs != lastSnapLineUs) {
+                                                lastSnapLineUs = snap.snapLineUs
+                                                latestOnMagneticSnapChanged(snap.snapLineUs)
+                                                if (snap.didSnap) {
+                                                    KimoHaptics.performSnapTick(view, latestHapticsEnabled)
+                                                }
+                                            }
+                                            snap.snappedUs.coerceIn(clipStartUs, clipStartUs + startEntry.clipDurationUs)
+                                        } else {
+                                            if (lastSnapLineUs != null) {
+                                                lastSnapLineUs = null
+                                                latestOnMagneticSnapChanged(null)
+                                            }
+                                            rawGlobalUs
+                                        }
                                     }
                                 )
                             }
@@ -345,11 +442,52 @@ fun InteractiveTimelineBeatPinsOverlay(
                     ) {
                         Box(
                             modifier = Modifier
+                                .offset {
+                                    val deltaPx = if (isDraggingPin) {
+                                        ((snappedGlobalUs - dragStartEntry.globalTimeUs) / 1_000_000f) * latestPxPerSec
+                                    } else {
+                                        0f
+                                    }
+                                    IntOffset(deltaPx.roundToInt(), 0)
+                                }
+                                .padding(top = 11.dp)
                                 .size(if (isDraggingPin || isNearPlayhead) 10.dp else 8.dp)
                                 .rotate(45f)
                                 .clip(RoundedCornerShape(2.dp))
                                 .background(pinColor)
                         )
+                    }
+
+                    if (isDraggingPin) {
+                        val hudHalfWidthPx = with(density) { 36.dp.toPx() }
+                        val hudMaxOffsetX = (viewportWidthPx - with(density) { 72.dp.toPx() })
+                            .roundToInt()
+                            .coerceAtLeast(0)
+                        Surface(
+                            shape = CircleShape,
+                            color = BeatCyanSnapColor,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .offset {
+                                    val xPx = halfViewportPx +
+                                        (snappedGlobalUs / 1_000_000f) * pxPerSecPx -
+                                        latestScrollXPxProvider()
+                                    IntOffset(
+                                        x = (xPx - hudHalfWidthPx).roundToInt().coerceIn(0, hudMaxOffsetX),
+                                        y = with(density) { 30.dp.toPx() }.roundToInt()
+                                    )
+                                }
+                                .zIndex(38f)
+                                .testTag("beat_pin_drag_hud")
+                        ) {
+                            Text(
+                                text = formatTimelineFrameClock(snappedGlobalUs, frameRate),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF061318),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }

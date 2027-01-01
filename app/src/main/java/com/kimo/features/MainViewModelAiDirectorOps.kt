@@ -326,8 +326,12 @@ internal fun MainViewModel.cancelCanvasAiJobImpl() {
 }
 
 internal fun MainViewModel.updateProjectDepthTypographyImpl(spec: com.kimo.core.model.DepthTypographySpec) {
+    if (_compoundEditPath.value.isNotEmpty()) {
+        showStudioNotification("Exit compound group to edit Depth Text.", StudioNotificationType.INFO)
+        return
+    }
     val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-    commandStack.pushBeforeEdit(current)
+    commandStack.pushBeforeEdit(current, label = "Update Depth Text")
     syncUndoRedoFlags()
     val updated = current.withUpdatedDepthTypographyItem(spec)
         .copy(updatedAt = System.currentTimeMillis())
@@ -335,9 +339,37 @@ internal fun MainViewModel.updateProjectDepthTypographyImpl(spec: com.kimo.core.
     persistProjectImmediately(updated)
 }
 
+internal fun MainViewModel.disableProjectDepthTypographyItemsImpl(ids: Set<String>) {
+    if (ids.isEmpty()) return
+    if (_compoundEditPath.value.isNotEmpty()) {
+        showStudioNotification("Exit compound group to edit Depth Text.", StudioNotificationType.INFO)
+        return
+    }
+    val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+    val items = current.effectiveDepthTypographyItems()
+    var nextProject = current
+    var changed = false
+    items.forEach { item ->
+        if (item.id in ids && item.enabled) {
+            nextProject = nextProject.withUpdatedDepthTypographyItem(item.copy(enabled = false))
+            changed = true
+        }
+    }
+    if (!changed) return
+    commandStack.pushBeforeEdit(current, label = "Hide Depth Text")
+    syncUndoRedoFlags()
+    val updated = nextProject.copy(updatedAt = System.currentTimeMillis())
+    _activeProjectState.value = ProjectLoadState.Ready(updated)
+    persistProjectImmediately(updated)
+}
+
 internal fun MainViewModel.addProjectDepthTypographyImpl(spec: com.kimo.core.model.DepthTypographySpec): String? {
+    if (_compoundEditPath.value.isNotEmpty()) {
+        showStudioNotification("Exit compound group to add Depth Text.", StudioNotificationType.INFO)
+        return null
+    }
     val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return null
-    commandStack.pushBeforeEdit(current)
+    commandStack.pushBeforeEdit(current, label = "Add Depth Text")
     syncUndoRedoFlags()
     val updated = current.withAddedDepthTypographyItem(spec)
         .copy(updatedAt = System.currentTimeMillis())
@@ -347,8 +379,12 @@ internal fun MainViewModel.addProjectDepthTypographyImpl(spec: com.kimo.core.mod
 }
 
 internal fun MainViewModel.removeProjectDepthTypographyImpl(id: String) {
+    if (_compoundEditPath.value.isNotEmpty()) {
+        showStudioNotification("Exit compound group to remove Depth Text.", StudioNotificationType.INFO)
+        return
+    }
     val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-    commandStack.pushBeforeEdit(current)
+    commandStack.pushBeforeEdit(current, label = "Remove Depth Text")
     syncUndoRedoFlags()
     val updated = current.withRemovedDepthTypographyItem(id)
         .copy(updatedAt = System.currentTimeMillis())
@@ -358,9 +394,14 @@ internal fun MainViewModel.removeProjectDepthTypographyImpl(id: String) {
 
 internal fun MainViewModel.updateProjectVisualElementsImpl(
     elements: List<com.kimo.core.visualelements.VisualElement>,
-    label: String) {
+    label: String
+) {
+    if (_compoundEditPath.value.isNotEmpty()) {
+        showStudioNotification("Exit compound group to edit Props.", StudioNotificationType.INFO)
+        return
+    }
     val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
-    commandStack.pushBeforeEdit(current)
+    commandStack.pushBeforeEdit(current, label = label.ifBlank { "Updated props" })
     syncUndoRedoFlags()
     val updated = current.copy(visualElements = elements, updatedAt = System.currentTimeMillis())
     _activeProjectState.value = ProjectLoadState.Ready(updated)

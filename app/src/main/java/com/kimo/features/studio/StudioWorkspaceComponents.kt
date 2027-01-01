@@ -5,7 +5,12 @@ import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.ui.icons.MediaIcons
 
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -923,11 +928,15 @@ fun StudioFullscreenPreviewOverlay(
 ) {
     val stageBg = KimoDesign.colors.mediaStageBackground
     val stageFg = KimoDesign.colors.mediaStageOnSurface
+    var showChrome by remember { mutableStateOf(true) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(stageBg)
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { showChrome = !showChrome })
+            }
             .testTag("studio_fullscreen_overlay")
     ) {
         StudioInteractiveCanvas(
@@ -953,162 +962,181 @@ fun StudioFullscreenPreviewOverlay(
             onCancelAiOverlay = onCancelAiOverlay,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 66.dp, bottom = 128.dp, start = 8.dp, end = 8.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(
+                    top = if (showChrome) 56.dp else 8.dp,
+                    bottom = if (showChrome) 118.dp else 8.dp,
+                    start = 8.dp,
+                    end = 8.dp
+                )
         )
 
         // Top frosted floating bar: Exit Fullscreen + Resolution + Render MP4
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
+            modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            Surface(
-                onClick = onExitFullscreen,
-                shape = CircleShape,
-                color = stageBg.copy(alpha = 0.72f),
-                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, stageFg.copy(alpha = 0.16f)) else null,
+            Row(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("fullscreen_exit_button")
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    onClick = onExitFullscreen,
+                    shape = CircleShape,
+                    color = stageBg.copy(alpha = 0.72f),
+                    border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, stageFg.copy(alpha = 0.16f)) else null,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("fullscreen_exit_button")
                 ) {
-                    Icon(
-                        imageVector = EditorIcons.FullscreenExit,
-                        contentDescription = "Exit fullscreen",
-                        tint = stageFg,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = EditorIcons.FullscreenExit,
+                            contentDescription = "Exit fullscreen",
+                            tint = stageFg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Exit",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = stageFg
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = stageBg.copy(alpha = 0.62f),
+                    border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, stageFg.copy(alpha = 0.14f)) else null
+                ) {
                     Text(
-                        text = "Exit",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = stageFg
+                        text = "${project.width}×${project.height} • ${project.frameRateNumerator}fps",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = stageFg.copy(alpha = 0.88f),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
-            }
 
-            Surface(
-                shape = CircleShape,
-                color = stageBg.copy(alpha = 0.62f),
-                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, stageFg.copy(alpha = 0.14f)) else null
-            ) {
-                Text(
-                    text = "${project.width}×${project.height} • ${project.frameRateNumerator}fps",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = stageFg.copy(alpha = 0.88f),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                StudioPrimaryPillButton(
+                    text = "Render MP4",
+                    leadingIcon = MediaIcons.FilmSlate,
+                    onClick = onOpenRenderExport,
+                    hapticsEnabled = hapticsEnabled,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .defaultMinSize(minHeight = 40.dp),
+                    testTag = "fullscreen_render_mp4_button"
                 )
             }
-
-            StudioPrimaryPillButton(
-                text = "Render MP4",
-                leadingIcon = MediaIcons.FilmSlate,
-                onClick = onOpenRenderExport,
-                hapticsEnabled = hapticsEnabled,
-                modifier = Modifier
-            .minimumInteractiveComponentSize()
-            .defaultMinSize(minHeight = 40.dp),
-                testTag = "fullscreen_render_mp4_button"
-            )
         }
 
         // Bottom frosted transport & scrub bar
-        Surface(
-            color = stageBg.copy(alpha = 0.78f),
-            shape = RoundedCornerShape(22.dp),
-            border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, stageFg.copy(alpha = 0.16f)) else null,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            Column(
+            Surface(
+                color = stageBg.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(22.dp),
+                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, stageFg.copy(alpha = 0.16f)) else null,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = formatClockUs(playheadUs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = stageFg
-                    )
-                    Text(
-                        text = formatClockUs(totalDurationUs),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = stageFg.copy(alpha = 0.72f)
-                    )
-                }
-                StudioSlider(
-                    label = "",
-                    valueText = "",
-                    value = playheadUs.toFloat().coerceIn(0f, totalDurationUs.toFloat()),
-                    onValueChange = { pos -> onScrubToUs(pos.toLong()) },
-                    onValueChangeFinished = { onScrubEnd(playheadUs) },
-                    valueRange = 0f..totalDurationUs.toFloat().coerceAtLeast(1f),
-                    compact = true,
-                    hapticsEnabled = hapticsEnabled,
-                    inactiveColor = stageFg.copy(alpha = 0.24f),
-                    testTag = "fullscreen_scrub_slider"
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StudioIconButton(
-                        icon = EditorIcons.SkipPrevious,
-                        contentDescription = "Previous clip",
-                        onClick = onPrevClip,
-                        containerColor = Color.Transparent,
-                        tint = stageFg,
-                        hapticsEnabled = hapticsEnabled,
-                        testTag = "fullscreen_prev_clip"
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Surface(
-                        onClick = onTogglePlayPause,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("fullscreen_play_pause")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.semantics {
-                                contentDescription = if (isPlaying) "Pause" else "Play"
-                            }
-                        ) {
-                            StudioMorphingPlayPauseIcon(
-                                isPlaying = isPlaying,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
+                        Text(
+                            text = formatClockUs(playheadUs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = stageFg
+                        )
+                        Text(
+                            text = formatClockUs(totalDurationUs),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = stageFg.copy(alpha = 0.72f)
+                        )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    StudioIconButton(
-                        icon = EditorIcons.SkipNext,
-                        contentDescription = "Next clip",
-                        onClick = onNextClip,
-                        containerColor = Color.Transparent,
-                        tint = stageFg,
+                    StudioSlider(
+                        label = "",
+                        valueText = "",
+                        value = playheadUs.toFloat().coerceIn(0f, totalDurationUs.toFloat()),
+                        onValueChange = { pos -> onScrubToUs(pos.toLong()) },
+                        onValueChangeFinished = { onScrubEnd(playheadUs) },
+                        valueRange = 0f..totalDurationUs.toFloat().coerceAtLeast(1f),
+                        compact = true,
                         hapticsEnabled = hapticsEnabled,
-                        testTag = "fullscreen_next_clip"
+                        inactiveColor = stageFg.copy(alpha = 0.24f),
+                        testTag = "fullscreen_scrub_slider"
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StudioIconButton(
+                            icon = EditorIcons.SkipPrevious,
+                            contentDescription = "Previous clip",
+                            onClick = onPrevClip,
+                            containerColor = Color.Transparent,
+                            tint = stageFg,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "fullscreen_prev_clip"
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Surface(
+                            onClick = onTogglePlayPause,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("fullscreen_play_pause")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.semantics {
+                                    contentDescription = if (isPlaying) "Pause" else "Play"
+                                }
+                            ) {
+                                StudioMorphingPlayPauseIcon(
+                                    isPlaying = isPlaying,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        StudioIconButton(
+                            icon = EditorIcons.SkipNext,
+                            contentDescription = "Next clip",
+                            onClick = onNextClip,
+                            containerColor = Color.Transparent,
+                            tint = stageFg,
+                            hapticsEnabled = hapticsEnabled,
+                            testTag = "fullscreen_next_clip"
+                        )
+                    }
                 }
             }
         }

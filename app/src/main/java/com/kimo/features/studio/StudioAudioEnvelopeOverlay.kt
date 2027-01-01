@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,11 +17,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -134,8 +137,9 @@ fun StudioAudioEnvelopeOverlay(
 
     val gestureMod = if (interactive) {
         Modifier.pointerInput(clip.id, safeDurUs) {
+            val touchSlop = viewConfiguration.touchSlop
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = true)
+                val down = awaitFirstDown(requireUnconsumed = false)
                 val w = size.width.toFloat().coerceAtLeast(1f)
                 val h = size.height.toFloat().coerceAtLeast(1f)
                 val kfs = latestKeyframes
@@ -151,6 +155,7 @@ fun StudioAudioEnvelopeOverlay(
 
                 var draggingId: String? = hitKf?.id
                 var moved = false
+                var yieldedToScroll = false
                 var snappedUnity = false
                 var latestTimeUs = hitKf?.timeOffsetUs
                     ?: ((down.position.x / w).coerceIn(0f, 1f) * safeDurUs).toLong()
@@ -162,20 +167,29 @@ fun StudioAudioEnvelopeOverlay(
                     liveDragGain = hitKf.value
                     activeHudText = AudioDuckingEnvelopeEngine.formatGainDbLabel(hitKf.value)
                     KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    down.consume()
                 }
-
-                down.consume()
 
                 while (true) {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) break
+                    if (hitKf == null && !moved && change.isConsumed) {
+                        yieldedToScroll = true
+                        break
+                    }
                     val pos = change.position
-                    val distFromDown = hypot((pos.x - down.position.x).toDouble(), (pos.y - down.position.y).toDouble()).toFloat()
-                    if (distFromDown > 6f) {
+                    val dx = abs(pos.x - down.position.x)
+                    val dy = abs(pos.y - down.position.y)
+                    val distFromDown = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                    if (!moved && distFromDown > touchSlop) {
+                        if (hitKf == null && dx > dy * 1.15f) {
+                            yieldedToScroll = true
+                            break
+                        }
                         moved = true
                         if (draggingId == null) {
-                            // Create a dot immediately on drag start
+                            // Create a dot when dragging vertically on the curve
                             draggingId = "kf_vol_${System.nanoTime()}"
                             activeDotId = draggingId
                         }
@@ -204,6 +218,13 @@ fun StudioAudioEnvelopeOverlay(
                         }
                         change.consume()
                     }
+                }
+
+                if (yieldedToScroll) {
+                    activeDotId = null
+                    activeHudText = null
+                    isDraggingOffToDelete = false
+                    return@awaitEachGesture
                 }
 
                 if (isDraggingOffToDelete && draggingId != null) {
@@ -398,27 +419,38 @@ fun StudioMarkerEditDialog(
                 )
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                 ) {
                     TIMELINE_MARKER_PALETTE.forEachIndexed { idx, hex ->
                         val selected = colorDraft == hex
                         Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(30.dp)
+                                .minimumInteractiveComponentSize()
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(Color(hex))
-                                .border(
-                                    width = if (selected) 2.5.dp else 1.dp,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
-                                    shape = CircleShape
-                                )
                                 .clickable {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     colorDraft = hex
                                 }
                                 .testTag("marker_color_$idx")
-                        )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(
+                                        width = if (selected) 2.5.dp else 1.dp,
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
+                                        shape = CircleShape
+                                    )
+                            )
+                        }
                     }
                 }
             }
@@ -427,7 +459,7 @@ fun StudioMarkerEditDialog(
             TextButton(
                 onClick = {
                     KimoHaptics.performConfirm(view, hapticsEnabled)
-                    onSave(labelDraft.trim().ifBlank { marker.label }, colorDraft, typeDraft)
+                    onSave(labelDraft.trim(), colorDraft, typeDraft)
                 },
                 modifier = Modifier.testTag("marker_edit_save_btn")
             ) {

@@ -479,6 +479,95 @@ internal fun snapAngleToCardinal(degrees: Float, thresholdDeg: Float = 3.5f): Pa
     return norm to null
 }
 
+internal data class SmartSnapResult(
+    val offsetX: Float,
+    val offsetY: Float,
+    val guideX: Float?,
+    val guideY: Float?
+)
+
+/**
+ * Resolves crisp magnetic snap targets in canvas-centered normalized offset space (`-0.5..+0.5`):
+ * center (`0f`), rule-of-thirds (`±1/6`), optional safe-zone margins, and other visible layer centers.
+ */
+internal fun computeSmartSnap(
+    rawOffsetX: Float,
+    rawOffsetY: Float,
+    includeSafeZone: Boolean = false,
+    otherLayerCentersX: List<Float> = emptyList(),
+    otherLayerCentersY: List<Float> = emptyList(),
+    centerThreshold: Float = 0.015f,
+    secondaryThreshold: Float = 0.011f
+): SmartSnapResult {
+    fun snapAxis(
+        raw: Float,
+        safeTargets: FloatArray,
+        otherTargets: List<Float>
+    ): Pair<Float, Float?> {
+        if (abs(raw) <= centerThreshold) return 0f to 0f
+
+        var bestTarget: Float? = null
+        var bestDist = secondaryThreshold
+
+        val thirds = floatArrayOf(-1f / 6f, 1f / 6f)
+        for (t in thirds) {
+            val d = abs(raw - t)
+            if (d <= bestDist) {
+                bestDist = d
+                bestTarget = t
+            }
+        }
+        if (includeSafeZone) {
+            for (t in safeTargets) {
+                val d = abs(raw - t)
+                if (d <= bestDist) {
+                    bestDist = d
+                    bestTarget = t
+                }
+            }
+        }
+        for (t in otherTargets) {
+            val d = abs(raw - t)
+            if (d <= bestDist) {
+                bestDist = d
+                bestTarget = t
+            }
+        }
+        return if (bestTarget != null) bestTarget to bestTarget else raw to null
+    }
+
+    val (sx, gx) = snapAxis(
+        raw = rawOffsetX,
+        safeTargets = floatArrayOf(-0.40f, 0.40f),
+        otherTargets = otherLayerCentersX
+    )
+    val (sy, gy) = snapAxis(
+        raw = rawOffsetY,
+        safeTargets = floatArrayOf(-0.35f, 0.30f),
+        otherTargets = otherLayerCentersY
+    )
+    return SmartSnapResult(offsetX = sx, offsetY = sy, guideX = gx, guideY = gy)
+}
+
+/**
+ * Prevents accidental black bars when panning unrotated base video by locking offset at 0
+ * when at Fit (<= 1.01x) and clamping pan strictly to the zoomed overflow region when > 1.01x.
+ */
+internal fun clampBaseVideoPan(
+    translateX: Float,
+    translateY: Float,
+    scaleX: Float,
+    scaleY: Float,
+    rotationDegrees: Float
+): Pair<Float, Float> {
+    if (abs(normalizeAngleDegrees(rotationDegrees)) >= 0.5f) {
+        return translateX.coerceIn(-1.0f, 1.0f) to translateY.coerceIn(-1.0f, 1.0f)
+    }
+    val maxPanX = if (scaleX <= 1.01f) 0f else ((scaleX - 1f) * 0.5f).coerceAtLeast(0f)
+    val maxPanY = if (scaleY <= 1.01f) 0f else ((scaleY - 1f) * 0.5f).coerceAtLeast(0f)
+    return translateX.coerceIn(-maxPanX, maxPanX) to translateY.coerceIn(-maxPanY, maxPanY)
+}
+
 internal fun decodeScaledVideoFrame(
     context: android.content.Context,
     asset: MediaAsset,
@@ -599,7 +688,7 @@ internal fun chainLiveCompositingRenderEffect(
             }
         }
     }
-    if (hasHsl && colorGrade != null) {
+    if (hasHsl) {
         val hslAgsl = com.kimo.core.color.HslSecondaryShaderEngine.buildLiveHslRenderEffect(colorGrade)
         if (hslAgsl != null) {
             currentAndroid = if (currentAndroid != null) {
@@ -609,7 +698,7 @@ internal fun chainLiveCompositingRenderEffect(
             }
         }
     }
-    if (hasOptical && colorGrade != null) {
+    if (hasOptical) {
         val opticalAgsl = com.kimo.core.color.LensAndDeflickerShaderEngine.buildLiveLensAndDeflickerRenderEffect(
             grade = colorGrade,
             surfaceWidthPx = widthPx,
@@ -623,7 +712,7 @@ internal fun chainLiveCompositingRenderEffect(
             }
         }
     }
-    if (hasFilm && colorGrade != null) {
+    if (hasFilm) {
         val filmAgsl = com.kimo.core.color.FilmFinishShaderEngine.buildLiveFilmFinishRenderEffect(
             grade = colorGrade,
             surfaceWidthPx = widthPx,

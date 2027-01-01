@@ -20,6 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -34,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
@@ -42,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kimo.core.model.EditorClip
+import com.kimo.core.model.TimelineMarker
 import com.kimo.core.model.TimelineTrimMode
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.AudioIcons
@@ -103,10 +107,14 @@ internal fun StudioSlimTimelineControlStrip(
     onToggleBeatMarkerAtPlayhead: (() -> Unit)? = null,
     onJumpToPrevBeat: (() -> Unit)? = null,
     onJumpToNextBeat: (() -> Unit)? = null,
+    markers: List<TimelineMarker> = emptyList(),
+    onSeekToMarker: ((TimelineMarker) -> Unit)? = null,
+    onEditMarker: ((TimelineMarker) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     var showModesPopover by remember { mutableStateOf(false) }
+    var showFlagsMenu by remember { mutableStateOf(false) }
 
     val hasNonDefaultProMode = trimMode != TimelineTrimMode.NORMAL ||
         isFramePrecisionExpanded ||
@@ -189,6 +197,7 @@ internal fun StudioSlimTimelineControlStrip(
                         color = ChromeCompoundTeal.copy(alpha = 0.2f),
                         border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeCompoundTeal),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .defaultMinSize(minHeight = 28.dp)
                             .testTag("timeline_multiselect_cancel_pill")
                     ) {
@@ -212,6 +221,7 @@ internal fun StudioSlimTimelineControlStrip(
                         color = ChromeCompoundTeal.copy(alpha = 0.22f),
                         border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeCompoundTeal),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .defaultMinSize(minHeight = 28.dp)
                             .testTag("timeline_enter_compound_pill")
                     ) {
@@ -234,6 +244,7 @@ internal fun StudioSlimTimelineControlStrip(
                         color = KimoPalette.CameraTraySurface,
                         border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeCompoundTeal.copy(alpha = 0.55f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .defaultMinSize(minHeight = 28.dp)
                             .testTag("timeline_ungroup_compound_pill")
                     ) {
@@ -280,25 +291,109 @@ internal fun StudioSlimTimelineControlStrip(
             }
 
             if (markerCount > 0) {
-                Surface(
-                    onClick = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        showModesPopover = true
-                    },
-                    shape = CircleShape,
-                    color = ChromeMarkerGold.copy(alpha = 0.16f),
-                    border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeMarkerGold.copy(alpha = 0.58f)),
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 26.dp)
-                        .testTag("timeline_marker_count_chip")
-                ) {
-                    Text(
-                        text = "$markerCount Flag${if (markerCount == 1) "" else "s"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ChromeMarkerGold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
+                Box {
+                    Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            showFlagsMenu = true
+                        },
+                        shape = CircleShape,
+                        color = ChromeMarkerGold.copy(alpha = 0.16f),
+                        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, ChromeMarkerGold.copy(alpha = 0.58f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .defaultMinSize(minHeight = 26.dp)
+                            .testTag("timeline_marker_count_chip")
+                    ) {
+                        Text(
+                            text = "$markerCount Flag${if (markerCount == 1) "" else "s"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ChromeMarkerGold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showFlagsMenu,
+                        onDismissRequest = { showFlagsMenu = false },
+                        containerColor = KimoPalette.StudioSurface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, KimoPalette.StudioOutline),
+                        modifier = Modifier
+                            .widthIn(min = 216.dp, max = 280.dp)
+                            .testTag("timeline_flags_dropdown_menu")
+                    ) {
+                        markers.forEach { marker ->
+                            val flagColor = Color(marker.colorHex)
+                            val titleLabel = marker.label.ifBlank { marker.type.name.lowercase().replaceFirstChar { it.uppercase() } }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${formatTimelineClock(marker.timeUs)} · $titleLabel",
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .rotate(45f)
+                                            .clip(RoundedCornerShape(1.5.dp))
+                                            .background(flagColor)
+                                    )
+                                },
+                                trailingIcon = onEditMarker?.let { editFn ->
+                                    {
+                                        IconButton(
+                                            onClick = {
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                showFlagsMenu = false
+                                                editFn(marker)
+                                            },
+                                            modifier = Modifier.testTag("timeline_flag_menu_edit_${marker.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = EditorIcons.Tune,
+                                                contentDescription = "Edit flag $titleLabel",
+                                                tint = flagColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    showFlagsMenu = false
+                                    onSeekToMarker?.invoke(marker)
+                                },
+                                modifier = Modifier.testTag("timeline_flag_menu_item_${marker.id}")
+                            )
+                        }
+                        if (onAddMarkerAtPlayhead != null) {
+                            if (markers.isNotEmpty()) {
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                            }
+                            DropdownMenuItem(
+                                text = { Text("+ Flag at Playhead", color = ChromeMarkerGold, fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = AppIcons.Pin,
+                                        contentDescription = null,
+                                        tint = ChromeMarkerGold
+                                    )
+                                },
+                                onClick = {
+                                    KimoHaptics.performConfirm(view, hapticsEnabled)
+                                    showFlagsMenu = false
+                                    onAddMarkerAtPlayhead()
+                                },
+                                modifier = Modifier.testTag("timeline_flag_menu_add_playhead")
+                            )
+                        }
+                    }
                 }
             }
 
@@ -397,6 +492,7 @@ internal fun StudioSlimTimelineControlStrip(
                         )
                     },
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .defaultMinSize(minHeight = 28.dp)
                         .testTag("studio_timeline_modes_button")
                 ) {
@@ -490,6 +586,7 @@ private fun ActiveTimelineModePill(
         color = accentColor.copy(alpha = 0.18f),
         border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, accentColor.copy(alpha = 0.72f)),
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .defaultMinSize(minHeight = 26.dp)
             .testTag(testTag)
     ) {
@@ -592,6 +689,7 @@ internal fun StudioTimelineModesPopover(
                                 color = if (active) accentColor.copy(alpha = 0.2f) else Color.Transparent,
                                 modifier = Modifier
                                     .weight(1f)
+                                    .minimumInteractiveComponentSize()
                                     .defaultMinSize(minHeight = 32.dp)
                                     .testTag("trim_mode_${mode.name.lowercase()}")
                             ) {
@@ -876,6 +974,7 @@ private fun TimelinePopoverTogglePill(
             )
         },
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .defaultMinSize(minHeight = 36.dp)
             .testTag(testTag)
     ) {
@@ -922,6 +1021,7 @@ private fun TimelinePopoverActionChip(
         color = KimoPalette.StudioSurfaceElevated,
         border = if (LocalStudioBorderless.current) null else BorderStroke(1.dp, accentColor.copy(alpha = 0.28f)),
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .defaultMinSize(minHeight = 36.dp)
             .testTag(testTag)
     ) {

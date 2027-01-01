@@ -2513,6 +2513,41 @@ class MainViewModel(
         newTimelineStartUs: Long,
         createNewStackAbove: Boolean,
         playheadUs: Long
+    ): Boolean = moveClipAcrossTracksInternal(
+        sourceTrackId = sourceTrackId,
+        clipId = clipId,
+        targetTrackId = targetTrackId,
+        newTimelineStartUs = newTimelineStartUs,
+        createNewStackAbove = createNewStackAbove,
+        playheadUs = playheadUs,
+        applyEngineSnap = true
+    )
+
+    fun moveClipAcrossTracksPreSnapped(
+        sourceTrackId: String,
+        clipId: String,
+        targetTrackId: String,
+        newTimelineStartUs: Long,
+        createNewStackAbove: Boolean,
+        playheadUs: Long
+    ): Boolean = moveClipAcrossTracksInternal(
+        sourceTrackId = sourceTrackId,
+        clipId = clipId,
+        targetTrackId = targetTrackId,
+        newTimelineStartUs = newTimelineStartUs,
+        createNewStackAbove = createNewStackAbove,
+        playheadUs = playheadUs,
+        applyEngineSnap = false
+    )
+
+    private fun moveClipAcrossTracksInternal(
+        sourceTrackId: String,
+        clipId: String,
+        targetTrackId: String,
+        newTimelineStartUs: Long,
+        createNewStackAbove: Boolean,
+        playheadUs: Long,
+        applyEngineSnap: Boolean
     ): Boolean {
         val rootBefore = currentRootProject() ?: return false
         val current = currentScopedProject() ?: return false
@@ -2529,7 +2564,7 @@ class MainViewModel(
             newTimelineStartUs = newTimelineStartUs,
             createNewStackAbove = createNewStackAbove,
             playheadUs = playheadUs,
-            snapEnabled = settings.value.timelineSnapEnabled
+            snapEnabled = settings.value.timelineSnapEnabled && applyEngineSnap
         )
         if (updated != current) {
             commitScopedMutation(
@@ -2614,6 +2649,21 @@ class MainViewModel(
         clipId: String,
         deltaUs: Long,
         playheadUs: Long
+    ) = trimClipStartInternal(trackId, clipId, deltaUs, playheadUs, applyEngineSnap = true)
+
+    fun trimClipStartPreSnapped(
+        trackId: String,
+        clipId: String,
+        deltaUs: Long,
+        playheadUs: Long
+    ) = trimClipStartInternal(trackId, clipId, deltaUs, playheadUs, applyEngineSnap = false)
+
+    private fun trimClipStartInternal(
+        trackId: String,
+        clipId: String,
+        deltaUs: Long,
+        playheadUs: Long,
+        applyEngineSnap: Boolean
     ) {
         val rootBefore = currentRootProject() ?: return
         val current = currentScopedProject() ?: return
@@ -2628,13 +2678,14 @@ class MainViewModel(
             clipId = clipId,
             deltaUs = deltaUs,
             playheadUs = playheadUs,
-            snapEnabled = settings.value.timelineSnapEnabled
+            snapEnabled = settings.value.timelineSnapEnabled && applyEngineSnap,
+            rippleGap = _timelineRippleEnabled.value
         )
         if (updated != current) {
             commitScopedMutation(
                 rootBefore = rootBefore,
                 updatedScoped = updated,
-                undoLabel = "Trim Clip Start",
+                undoLabel = if (_timelineRippleEnabled.value) "Ripple Trim Start" else "Trim Clip Start",
                 immediateSave = true
             )
         }
@@ -2645,6 +2696,21 @@ class MainViewModel(
         clipId: String,
         deltaUs: Long,
         playheadUs: Long
+    ) = trimClipEndInternal(trackId, clipId, deltaUs, playheadUs, applyEngineSnap = true)
+
+    fun trimClipEndPreSnapped(
+        trackId: String,
+        clipId: String,
+        deltaUs: Long,
+        playheadUs: Long
+    ) = trimClipEndInternal(trackId, clipId, deltaUs, playheadUs, applyEngineSnap = false)
+
+    private fun trimClipEndInternal(
+        trackId: String,
+        clipId: String,
+        deltaUs: Long,
+        playheadUs: Long,
+        applyEngineSnap: Boolean
     ) {
         val rootBefore = currentRootProject() ?: return
         val current = currentScopedProject() ?: return
@@ -2659,13 +2725,14 @@ class MainViewModel(
             clipId = clipId,
             deltaUs = deltaUs,
             playheadUs = playheadUs,
-            snapEnabled = settings.value.timelineSnapEnabled
+            snapEnabled = settings.value.timelineSnapEnabled && applyEngineSnap,
+            rippleGap = _timelineRippleEnabled.value
         )
         if (updated != current) {
             commitScopedMutation(
                 rootBefore = rootBefore,
                 updatedScoped = updated,
-                undoLabel = "Trim Clip End",
+                undoLabel = if (_timelineRippleEnabled.value) "Ripple Trim End" else "Trim Clip End",
                 immediateSave = true
             )
         }
@@ -3922,7 +3989,7 @@ class MainViewModel(
     }
 
     fun splitClipAtNextBeat(playheadUs: Long) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val current = currentScopedProject() ?: return
         val beatTimestamps = current.tracks.flatMap { t ->
             t.clips.flatMap { c ->
                 c.beatMarkersUs.map { offset -> c.timelineStartUs + offset }
@@ -3938,7 +4005,8 @@ class MainViewModel(
     }
 
     fun toggleBeatMarkerAtPlayhead(playheadUs: Long) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
         val audioOrSelected = current.tracks
             .filter { it.type.isAudioTrack }
             .flatMap { t -> t.clips.map { c -> t.id to c } }
@@ -3969,10 +4037,12 @@ class MainViewModel(
         }
         val updated = TimelineEngine.updateClipBeatMarkers(current, trackId, clip.id, nextBeats)
         if (updated != current) {
-            commandStack.pushBeforeEdit(current, if (existingNearby != null) "Remove Beat Pin" else "Add Beat Pin")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            persistProjectImmediately(updated)
+            commitScopedMutation(
+                rootBefore = rootBefore,
+                updatedScoped = updated,
+                undoLabel = if (existingNearby != null) "Remove Beat Pin" else "Add Beat Pin",
+                immediateSave = true
+            )
             showStudioNotification(
                 if (existingNearby != null) "Removed beat marker." else "Dropped beat pin at playhead.",
                 StudioNotificationType.SUCCESS
@@ -3981,7 +4051,8 @@ class MainViewModel(
     }
 
     fun moveBeatMarker(trackId: String, clipId: String, beatIndex: Int, newOffsetUs: Long) {
-        val current = (_activeProjectState.value as? ProjectLoadState.Ready)?.project ?: return
+        val rootBefore = currentRootProject() ?: return
+        val current = currentScopedProject() ?: return
         val clip = current.tracks.firstOrNull { it.id == trackId }?.clips?.firstOrNull { it.id == clipId } ?: return
         if (beatIndex !in clip.beatMarkersUs.indices) return
         val clipDurUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(100_000L)
@@ -3989,10 +4060,12 @@ class MainViewModel(
         mutable[beatIndex] = newOffsetUs.coerceIn(0L, clipDurUs)
         val updated = TimelineEngine.updateClipBeatMarkers(current, trackId, clipId, mutable.distinct().sorted())
         if (updated != current) {
-            commandStack.pushBeforeEdit(current, "Fine-Tune Beat Pin")
-            syncUndoRedoFlags()
-            _activeProjectState.value = ProjectLoadState.Ready(updated)
-            persistProjectImmediately(updated)
+            commitScopedMutation(
+                rootBefore = rootBefore,
+                updatedScoped = updated,
+                undoLabel = "Fine-Tune Beat Pin",
+                immediateSave = true
+            )
         }
     }
 
@@ -5212,6 +5285,8 @@ class MainViewModel(
     fun cancelCanvasAiJob() = cancelCanvasAiJobImpl()
 
     fun updateProjectDepthTypography(spec: com.kimo.core.model.DepthTypographySpec) = updateProjectDepthTypographyImpl(spec)
+
+    fun disableProjectDepthTypographyItems(ids: Set<String>) = disableProjectDepthTypographyItemsImpl(ids)
 
     fun addProjectDepthTypography(spec: com.kimo.core.model.DepthTypographySpec): String? = addProjectDepthTypographyImpl(spec)
 

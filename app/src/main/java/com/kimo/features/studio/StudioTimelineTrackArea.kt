@@ -70,17 +70,20 @@ internal fun StudioTimelineScrollableTracks(
     isLockedFramePrecision: Boolean,
     gestureOwner: TimelineGestureOwner,
     timelineScrollState: ScrollState,
+    isChildDragLockingScroll: Boolean = false,
+    onPinchZoomRequested: (nextZoom: Float, anchorPlayheadUs: Long) -> Unit = { _, _ -> },
     onToggleLockedFramePrecision: () -> Unit,
     onProgrammaticScrollDelta: (Int) -> Unit,
     onActiveMagneticSnapChange: (Long?) -> Unit,
     onActiveDragChange: (ActiveClipDragState?) -> Unit,
-    onClipTrimmingChange: (Boolean) -> Unit
+    onClipTrimmingChange: (Boolean) -> Unit,
+    onOverlayDragActiveChanged: (Boolean) -> Unit = {}
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
-    val coroutineScope = rememberCoroutineScope()
     val latestZoom by rememberUpdatedState(state.timelineZoom)
     val latestOnZoomChange by rememberUpdatedState(hostCallbacks.onZoomChange)
+    val latestOnPinchZoomRequested by rememberUpdatedState(onPinchZoomRequested)
     val latestPlayheadUsProvider by rememberUpdatedState(state.playheadUsProvider)
     val latestProject by rememberUpdatedState(state.project)
     val latestGestureOwner by rememberUpdatedState(gestureOwner)
@@ -93,14 +96,15 @@ internal fun StudioTimelineScrollableTracks(
     val depthTextLanes = remember(state.project.depthTypography, state.project.depthTypographyItems) {
         packDepthTextLanes(state.project.effectiveDepthTypographyItems())
     }
-    val showDepthTextLayer = depthTextLanes.isNotEmpty()
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(
                 state = timelineScrollState,
-                enabled = gestureOwner == TimelineGestureOwner.NONE && activeDrag == null
+                enabled = gestureOwner == TimelineGestureOwner.NONE &&
+                    activeDrag == null &&
+                    !isChildDragLockingScroll
             )
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -115,20 +119,8 @@ internal fun StudioTimelineScrollableTracks(
                                     onToggleLockedFramePrecision()
                                 }
                                 val nextZoom = (latestZoom * zoomChange).coerceIn(0.35f, 4.0f)
+                                latestOnPinchZoomRequested(nextZoom, latestPlayheadUsProvider())
                                 latestOnZoomChange(nextZoom)
-                                val nextPxPerSec = with(density) { (48f * nextZoom).dp.toPx() }
-                                val anchoredScroll = playheadUsToScrollPx(
-                                    latestPlayheadUsProvider(),
-                                    nextPxPerSec
-                                ).coerceIn(0, timelineScrollState.maxValue.coerceAtLeast(0))
-                                coroutineScope.launch {
-                                    onProgrammaticScrollDelta(1)
-                                    try {
-                                        timelineScrollState.scrollTo(anchoredScroll)
-                                    } finally {
-                                        onProgrammaticScrollDelta(-1)
-                                    }
-                                }
                             }
                             event.changes.forEach { it.consume() }
                         }
@@ -142,18 +134,6 @@ internal fun StudioTimelineScrollableTracks(
                 .padding(vertical = verticalCenterPadDp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(TRACK_ROW_SPACING)) {
-                StudioTimelineSecondsRuler(
-                    rulerEndSec = rulerSpec.rulerEndSec,
-                    majorStepSec = rulerSpec.majorStepSec,
-                    showHalfTicks = rulerSpec.showHalfSecondTicks,
-                    totalSec = rulerSpec.canvasDurationSec,
-                    leadOffsetDp = leadOffsetDp,
-                    pxPerSecDp = pxPerSecDp,
-                    gestureOwner = gestureOwner,
-                    precisionExpandFraction = precisionExpandFraction,
-                    isRulerZooming = isRulerZooming
-                )
-
                 activeDrag?.let { drag ->
                     StudioTimelineDropLane(
                         isActive = drag.targetRowIndex == DRAG_TARGET_NEW_LAYER_ABOVE,
@@ -191,6 +171,7 @@ internal fun StudioTimelineScrollableTracks(
                             snapEnabled = state.snapEnabled,
                             snapTargetsProvider = laneSnapTargetsProvider,
                             onMagneticSnapChanged = onActiveMagneticSnapChange,
+                            onDragActiveChanged = onOverlayDragActiveChanged,
                             onSelectElement = { el -> hostCallbacks.onSelectVisualElementLayer?.invoke(el) },
                             onUpdateElements = { updated, desc -> hostCallbacks.onUpdateVisualElements?.invoke(updated, desc) }
                         )
@@ -199,13 +180,15 @@ internal fun StudioTimelineScrollableTracks(
 
                 depthTextLanes.forEachIndexed { laneIdx, laneItems ->
                     key("depth_text_layer_$laneIdx") {
-                        val depthSnapTargets = remember(state.project, state.playheadUs) {
-                            collectTimelineSnapTargetsUs(
-                                project = state.project,
-                                playheadUs = state.playheadUs,
-                                includePlayhead = true,
-                                excludeDepthText = true
-                            )
+                        val depthSnapTargetsProvider = remember(latestProject, latestPlayheadUsProvider) {
+                            {
+                                collectTimelineSnapTargetsUs(
+                                    project = latestProject,
+                                    playheadUs = latestPlayheadUsProvider(),
+                                    includePlayhead = true,
+                                    excludeDepthText = true
+                                )
+                            }
                         }
                         DepthTextTimelineLayerRow(
                             laneItems = laneItems,
@@ -218,8 +201,9 @@ internal fun StudioTimelineScrollableTracks(
                             isSelected = state.isDepthTextSelected,
                             hapticsEnabled = state.hapticsEnabled,
                             snapEnabled = state.snapEnabled,
-                            snapTargetsUs = depthSnapTargets,
+                            snapTargetsProvider = depthSnapTargetsProvider,
                             onMagneticSnapChanged = onActiveMagneticSnapChange,
+                            onDragActiveChanged = onOverlayDragActiveChanged,
                             onSelect = { item ->
                                 hostCallbacks.onSelectDepthTextItem?.invoke(item)
                                     ?: hostCallbacks.onSelectDepthTextLayer?.invoke()
@@ -352,6 +336,7 @@ private fun StudioTimelineDynamicTrackRowItem(
         waveformsByKey = state.waveformsByKey,
         hapticsEnabled = state.hapticsEnabled,
         snapEnabled = state.snapEnabled,
+        rippleEnabled = state.rippleEnabled,
         snapTargetsProvider = { excludeClipId ->
             collectTimelineSnapTargetsUs(
                 project = latestProject,
@@ -383,8 +368,8 @@ private fun StudioTimelineDynamicTrackRowItem(
         onDragUpdate = { clip, previewStartUs, targetRowIdx ->
             val clipAsset = assetMap[clip.assetId]
             val thumbModel: Any? = state.thumbnailsByAssetId[clip.assetId]
-                ?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
-                ?: clipAsset?.localPath?.let { File(it) }?.takeIf { it.exists() }
+                ?.firstOrNull()?.let { File(it) }
+                ?: clipAsset?.localPath?.takeIf { it.isNotBlank() }?.let { File(it) }
                 ?: clipAsset?.takeIf { it.mediaType != MediaType.AUDIO }?.uri?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
             val candidateTrack = dynamicTracks.getOrNull(targetRowIdx)
             val willStackOverlap = candidateTrack != null &&
@@ -480,11 +465,23 @@ private fun StudioTimelineDynamicTrackRowItem(
             }
         },
         onSlipDragPreview = { clip, deltaUs -> clipCallbacks.onSlipDragPreview?.invoke(track.id, clip.id, deltaUs) },
-        onSlipDragCommit = { clip, deltaUs -> clipCallbacks.onSlipDragCommit?.invoke(track.id, clip.id, deltaUs) },
-        onSlipDragCancel = { clipCallbacks.onSlipDragCancel?.invoke() },
+        onSlipDragCommit = { clip, deltaUs ->
+            onClipTrimmingChange(false)
+            clipCallbacks.onSlipDragCommit?.invoke(track.id, clip.id, deltaUs)
+        },
+        onSlipDragCancel = {
+            onClipTrimmingChange(false)
+            clipCallbacks.onSlipDragCancel?.invoke()
+        },
         onSlideDragPreview = { clip, deltaUs -> clipCallbacks.onSlideDragPreview?.invoke(track.id, clip.id, deltaUs) },
-        onSlideDragCommit = { clip, deltaUs -> clipCallbacks.onSlideDragCommit?.invoke(track.id, clip.id, deltaUs) },
-        onSlideDragCancel = { clipCallbacks.onSlideDragCancel?.invoke() },
+        onSlideDragCommit = { clip, deltaUs ->
+            onClipTrimmingChange(false)
+            clipCallbacks.onSlideDragCommit?.invoke(track.id, clip.id, deltaUs)
+        },
+        onSlideDragCancel = {
+            onClipTrimmingChange(false)
+            clipCallbacks.onSlideDragCancel?.invoke()
+        },
         onAddInlineClick = {
             when (track.type) {
                 TrackType.TEXT -> hostCallbacks.onAddTextClick()

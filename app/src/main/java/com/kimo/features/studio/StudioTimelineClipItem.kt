@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -45,9 +47,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -55,6 +61,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -76,7 +84,6 @@ import com.kimo.design.tokens.KimoHaptics
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 @Composable
 internal fun TimelineDraggableClipItem(
@@ -114,6 +121,8 @@ internal fun TimelineDraggableClipItem(
     onReorderClip: (Int) -> Unit,
     onTrimStart: (Long) -> Unit,
     onTrimEnd: (Long) -> Unit,
+    minTrimStartUs: Long = 0L,
+    maxTrimEndUs: Long = Long.MAX_VALUE,
     onScrubStart: () -> Unit = {},
     onScrubToUs: (Long) -> Unit = {},
     onScrubEnd: (Long) -> Unit = {},
@@ -160,9 +169,20 @@ internal fun TimelineDraggableClipItem(
     val latestOnScrubEnd by rememberUpdatedState(onScrubEnd)
     val latestOnTrimStart by rememberUpdatedState(onTrimStart)
     val latestOnTrimEnd by rememberUpdatedState(onTrimEnd)
+    val latestMinTrimStartUs by rememberUpdatedState(minTrimStartUs)
+    val latestMaxTrimEndUs by rememberUpdatedState(maxTrimEndUs)
     val latestSnapEnabled by rememberUpdatedState(snapEnabled)
     val latestSnapTargetsProvider by rememberUpdatedState(snapTargetsProvider)
     val latestOnSnapChanged by rememberUpdatedState(onMagneticSnapChanged)
+    val latestClip by rememberUpdatedState(clip)
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val latestPlayheadUsProvider by rememberUpdatedState(playheadUsProvider)
+    val latestOnSlipDragPreview by rememberUpdatedState(onSlipDragPreview)
+    val latestOnSlipDragCommit by rememberUpdatedState(onSlipDragCommit)
+    val latestOnSlipDragCancel by rememberUpdatedState(onSlipDragCancel)
+    val latestOnSlideDragPreview by rememberUpdatedState(onSlideDragPreview)
+    val latestOnSlideDragCommit by rememberUpdatedState(onSlideDragCommit)
+    val latestOnSlideDragCancel by rememberUpdatedState(onSlideDragCancel)
 
     var isDragging by remember(clip.id) { mutableStateOf(false) }
     var dragDeltaX by remember(clip.id) { mutableFloatStateOf(0f) }
@@ -176,64 +196,53 @@ internal fun TimelineDraggableClipItem(
     var isTrimmingLeft by remember(clip.id) { mutableStateOf(false) }
     var isTrimmingRight by remember(clip.id) { mutableStateOf(false) }
 
+    val clipDurUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(1L)
+    val latestClipDurUs by rememberUpdatedState(clipDurUs)
+    val minLeftBoundUs = minTrimStartUs.coerceIn(0L, (clip.timelineStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
+    val maxRightBoundUs = if (maxTrimEndUs == Long.MAX_VALUE) {
+        Long.MAX_VALUE
+    } else {
+        maxOf(clip.timelineStartUs + 100_000L, maxTrimEndUs)
+    }
+    val minLeftTrimPx = maxOf(
+        -baseOffsetPx,
+        ((minLeftBoundUs - clip.timelineStartUs) / 1_000_000f) * pxPerSecPx
+    ).coerceAtMost(0f)
     val clampedLeftTrimPx = if (isTrimmingLeft) {
-        liveLeftTrimPx.coerceIn(-baseOffsetPx, (baseWidthPx - minTrimWidthPx).coerceAtLeast(0f))
+        liveLeftTrimPx.coerceIn(minLeftTrimPx, (baseWidthPx - minTrimWidthPx).coerceAtLeast(0f))
     } else 0f
+    val maxRightTrimPx = if (maxRightBoundUs == Long.MAX_VALUE) {
+        Float.MAX_VALUE
+    } else {
+        (((maxRightBoundUs - (clip.timelineStartUs + clipDurUs)) / 1_000_000f) * pxPerSecPx).coerceAtLeast(0f)
+    }
     val clampedRightTrimPx = if (isTrimmingRight) {
-        liveRightTrimPx.coerceAtLeast(-(baseWidthPx - minTrimWidthPx).coerceAtLeast(0f))
+        liveRightTrimPx.coerceIn(-(baseWidthPx - minTrimWidthPx).coerceAtLeast(0f), maxRightTrimPx)
     } else 0f
     val effectiveWidthDp = with(density) {
         (baseWidthPx - clampedLeftTrimPx + clampedRightTrimPx).coerceAtLeast(minTrimWidthPx).toDp()
     }
 
+    val baseOffsetRoundedPx = baseOffsetPx.coerceAtLeast(0f).roundToInt()
     val renderOffsetX = (baseOffsetPx + clampedLeftTrimPx + if (isDragging) dragDeltaX else 0f).coerceAtLeast(0f).roundToInt()
     val renderOffsetY = if (isDragging) dragDeltaY.roundToInt() else 0
-    val clipDurUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(1L)
+    val visualShiftX = renderOffsetX - baseOffsetRoundedPx
+    val visualShiftY = renderOffsetY
     val keyframeOffsets = remember(clip.keyframes) { MotionCurveEvaluator.distinctKeyframeTimesUs(clip) }
     val isCompoundClip = clip.compoundSpecId != null
 
-    Surface(
-        shape = RoundedCornerShape(7.dp),
-        color = if (isCompoundClip) Color(0xFF102223) else Color(0xFF1B1E26),
-        border = BorderStroke(
-            width = when {
-                isDragging || isTrimmingLeft || isTrimmingRight || isSlipSliding -> 2.dp
-                isCompoundMultiSelectMode && isMultiSelected -> 2.dp
-                isSelected -> 1.8.dp
-                isCompoundClip -> 1.2.dp
-                else -> 0.5.dp
-            },
-            color = when {
-                isSlipSliding && trimMode == TimelineTrimMode.SLIP -> Color(0xFF38BDF8)
-                isSlipSliding && trimMode == TimelineTrimMode.SLIDE -> Color(0xFFF59E0B)
-                isDragging || isTrimmingLeft || isTrimmingRight -> KimoDesign.colors.info
-                isCompoundMultiSelectMode && isMultiSelected -> Color(0xFF14B8A6)
-                isSelected && trimMode == TimelineTrimMode.SLIP -> Color(0xFF38BDF8)
-                isSelected && trimMode == TimelineTrimMode.SLIDE -> Color(0xFFF59E0B)
-                isSelected -> Color.White
-                isCompoundClip -> Color(0xFF14B8A6).copy(alpha = 0.72f)
-                else -> Color.White.copy(alpha = 0.12f)
-            }
-        ),
-        shadowElevation = 0.dp,
+    // Stationary outer hit container prevents pointer coordinate oscillation when visual Surface moves/resizes.
+    Box(
         modifier = Modifier
-            .zIndex(if (isDragging || isSlipSliding) 30f else if (isSelected) 10f else 1f)
-            .offset { IntOffset(renderOffsetX, renderOffsetY) }
-            .width(effectiveWidthDp)
+            .zIndex(if (isDragging || isSlipSliding || isTrimmingLeft || isTrimmingRight) 30f else if (isSelected) 10f else 1f)
+            .offset { IntOffset(baseOffsetRoundedPx, 0) }
+            .width(widthDp)
             .height(clipHeight)
-            .graphicsLayer {
-                if (isDragging) {
-                    scaleX = 1.04f
-                    scaleY = 1.06f
-                    alpha = 0.94f
-                }
-            }
-            .clip(RoundedCornerShape(10.dp))
             .pointerInput(clip.id, isCompoundClip, isCompoundMultiSelectMode) {
                 val enableDoubleTap = !isCompoundMultiSelectMode && isCompoundClip
                 detectTapGestures(
                     onTap = {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                         if (latestMultiSelectMode) {
                             latestOnToggleMultiSelect()
                         } else {
@@ -242,7 +251,7 @@ internal fun TimelineDraggableClipItem(
                     },
                     onDoubleTap = if (enableDoubleTap) {
                         {
-                            KimoHaptics.performConfirm(view, hapticsEnabled)
+                            KimoHaptics.performConfirm(view, latestHapticsEnabled)
                             latestOnDoubleTapCompound()
                         }
                     } else null
@@ -251,7 +260,7 @@ internal fun TimelineDraggableClipItem(
             .pointerInput(clip.id, trackLocked, trimMode, isSelected, isAudioEnvelopeEditMode, isCompoundMultiSelectMode) {
                 val envelopeInteractive = isAudioEnvelopeEditMode &&
                     isSelected &&
-                    (trackType.isAudioTrack || (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted))
+                    (trackType.isAudioTrack || (trackType == TrackType.VIDEO && !latestClip.audioEnhancement.muted))
                 if (trackLocked || !isSelected || trimMode == TimelineTrimMode.NORMAL || envelopeInteractive || isCompoundMultiSelectMode) {
                     return@pointerInput
                 }
@@ -260,7 +269,7 @@ internal fun TimelineDraggableClipItem(
                     onDragStart = {
                         slipSlideAccumPx = 0f
                         isSlipSliding = true
-                        KimoHaptics.performDragStart(view, hapticsEnabled)
+                        KimoHaptics.performDragStart(view, latestHapticsEnabled)
                         latestOnScrubStart()
                     },
                     onHorizontalDrag = { change, dragAmount ->
@@ -268,46 +277,51 @@ internal fun TimelineDraggableClipItem(
                         slipSlideAccumPx += dragAmount
                         val deltaUs = ((slipSlideAccumPx / latestPxPerSec) * 1_000_000f).toLong()
                         if (trimMode == TimelineTrimMode.SLIP) {
-                            onSlipDragPreview(deltaUs)
+                            latestOnSlipDragPreview(deltaUs)
                         } else {
-                            onSlideDragPreview(deltaUs)
+                            latestOnSlideDragPreview(deltaUs)
                         }
                     },
                     onDragEnd = {
                         val deltaUs = ((slipSlideAccumPx / latestPxPerSec) * 1_000_000f).toLong()
                         isSlipSliding = false
                         if (trimMode == TimelineTrimMode.SLIP) {
-                            onSlipDragCommit(deltaUs)
+                            latestOnSlipDragCommit(deltaUs)
                         } else {
-                            onSlideDragCommit(deltaUs)
+                            latestOnSlideDragCommit(deltaUs)
                         }
+                        latestOnScrubEnd(latestPlayheadUsProvider().coerceAtLeast(0L))
                     },
                     onDragCancel = {
                         isSlipSliding = false
                         if (trimMode == TimelineTrimMode.SLIP) {
-                            onSlipDragCancel()
+                            latestOnSlipDragCancel()
                         } else {
-                            onSlideDragCancel()
+                            latestOnSlideDragCancel()
                         }
+                        latestOnScrubEnd(latestPlayheadUsProvider().coerceAtLeast(0L))
                     }
                 )
             }
             .pointerInput(clip.id) {
                 var lastSnappedLineUs: Long? = null
+                var cachedSnapTargets: List<Long> = emptyList()
                 detectDragGesturesAfterLongPress(
                     onDragStart = {
+                        val currentClip = latestClip
                         val envelopeInteractive = latestIsEnvelopeMode &&
                             latestIsSelected &&
-                            (trackType.isAudioTrack || (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted))
+                            (trackType.isAudioTrack || (trackType == TrackType.VIDEO && !currentClip.audioEnhancement.muted))
                         if (latestTrackLocked || envelopeInteractive || latestTrimMode != TimelineTrimMode.NORMAL || latestMultiSelectMode) {
                             return@detectDragGesturesAfterLongPress
                         }
-                        KimoHaptics.performDragStart(view, hapticsEnabled)
+                        KimoHaptics.performDragStart(view, latestHapticsEnabled)
                         isDragging = true
                         dragStartAnchorUs = latestClipStartUs
                         dragDeltaX = 0f
                         dragDeltaY = 0f
                         lastSnappedLineUs = null
+                        cachedSnapTargets = latestSnapTargetsProvider()
                         lastNotifiedTargetRow = latestRowIndex
                         latestOnEnsureSelected()
                         latestOnDragUpdate(dragStartAnchorUs, latestRowIndex)
@@ -316,10 +330,10 @@ internal fun TimelineDraggableClipItem(
                         if (!isDragging) return@detectDragGesturesAfterLongPress
                         val deltaUs = ((dragDeltaX / latestPxPerSec) * 1_000_000f).toLong()
                         val rawStartUs = (dragStartAnchorUs + deltaUs).coerceAtLeast(0L)
-                        val durUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(1L)
+                        val durUs = TimelineEngine.clipDurationUs(latestClip).coerceAtLeast(1L)
                         val finalStartUs = if (latestSnapEnabled) {
                             val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
-                            snapSpanMoveMagneticallyUs(rawStartUs, durUs, latestSnapTargetsProvider(), thr).snappedUs
+                            snapSpanMoveMagneticallyUs(rawStartUs, durUs, cachedSnapTargets, thr).snappedUs
                         } else rawStartUs
                         val targetRow = computeDragTargetRow(
                             sourceRowIndex = latestRowIndex,
@@ -332,6 +346,7 @@ internal fun TimelineDraggableClipItem(
                         dragDeltaX = 0f
                         dragDeltaY = 0f
                         lastSnappedLineUs = null
+                        cachedSnapTargets = emptyList()
                         latestOnSnapChanged(null)
                         latestOnDragCommit(finalStartUs, targetRow)
                     },
@@ -341,6 +356,7 @@ internal fun TimelineDraggableClipItem(
                         dragDeltaX = 0f
                         dragDeltaY = 0f
                         lastSnappedLineUs = null
+                        cachedSnapTargets = emptyList()
                         latestOnSnapChanged(null)
                         latestOnDragCancel()
                     },
@@ -351,14 +367,14 @@ internal fun TimelineDraggableClipItem(
                         dragDeltaY += dragAmount.y
                         val deltaUs = ((dragDeltaX / latestPxPerSec) * 1_000_000f).toLong()
                         val rawStartUs = (dragStartAnchorUs + deltaUs).coerceAtLeast(0L)
-                        val durUs = TimelineEngine.clipDurationUs(clip).coerceAtLeast(1L)
+                        val durUs = TimelineEngine.clipDurationUs(latestClip).coerceAtLeast(1L)
                         val previewStartUs = if (latestSnapEnabled) {
                             val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
-                            val snap = snapSpanMoveMagneticallyUs(rawStartUs, durUs, latestSnapTargetsProvider(), thr)
+                            val snap = snapSpanMoveMagneticallyUs(rawStartUs, durUs, cachedSnapTargets, thr)
                             if (snap.snapLineUs != lastSnappedLineUs) {
                                 lastSnappedLineUs = snap.snapLineUs
                                 latestOnSnapChanged(snap.snapLineUs)
-                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                if (snap.didSnap) KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                             }
                             snap.snappedUs
                         } else {
@@ -377,179 +393,291 @@ internal fun TimelineDraggableClipItem(
                         )
                         if (targetRow != lastNotifiedTargetRow) {
                             lastNotifiedTargetRow = targetRow
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                         }
                         latestOnDragUpdate(previewStartUs, targetRow)
                     }
                 )
             }
+            .semantics {
+                contentDescription = latestClip.label.ifBlank { "Timeline clip" }
+            }
             .testTag("timeline_clip_${clip.id}")
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            TimelineClipVisualContent(
-                clip = clip,
-                trackType = trackType,
-                asset = asset,
-                thumbnailPaths = thumbnailPaths,
-                waveformPeaks = waveformPeaks,
-                widthDp = widthDp,
-                clipDurUs = clipDurUs,
-                isSelected = isSelected,
-                isTrackExpanded = isTrackExpanded
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .wrapContentWidth(align = Alignment.Start, unbounded = true)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (isCompoundClip) Color(0xFF102223) else Color(0xFF1B1E26),
+                border = BorderStroke(
+                    width = when {
+                        isDragging || isTrimmingLeft || isTrimmingRight || isSlipSliding -> 2.dp
+                        isCompoundMultiSelectMode && isMultiSelected -> 2.dp
+                        isSelected -> 1.8.dp
+                        isCompoundClip -> 1.2.dp
+                        else -> 0.5.dp
+                    },
+                    color = when {
+                        isSlipSliding && trimMode == TimelineTrimMode.SLIP -> Color(0xFF38BDF8)
+                        isSlipSliding && trimMode == TimelineTrimMode.SLIDE -> Color(0xFFF59E0B)
+                        isDragging || isTrimmingLeft || isTrimmingRight -> KimoDesign.colors.info
+                        isCompoundMultiSelectMode && isMultiSelected -> Color(0xFF14B8A6)
+                        isSelected && trimMode == TimelineTrimMode.SLIP -> Color(0xFF38BDF8)
+                        isSelected && trimMode == TimelineTrimMode.SLIDE -> Color(0xFFF59E0B)
+                        isSelected -> Color.White
+                        isCompoundClip -> Color(0xFF14B8A6).copy(alpha = 0.72f)
+                        else -> Color.White.copy(alpha = 0.12f)
+                    }
+                ),
+                shadowElevation = 0.dp,
+                modifier = Modifier
+                    .offset { IntOffset(visualShiftX, visualShiftY) }
+                    .width(effectiveWidthDp)
+                    .height(clipHeight)
+                    .graphicsLayer {
+                        if (isDragging) {
+                            scaleX = 1.04f
+                            scaleY = 1.06f
+                            alpha = 0.94f
+                        }
+                    }
+                    .clip(RoundedCornerShape(8.dp))
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    TimelineClipVisualContent(
+                        clip = clip,
+                        trackType = trackType,
+                        asset = asset,
+                        thumbnailPaths = thumbnailPaths,
+                        waveformPeaks = waveformPeaks,
+                        widthDp = effectiveWidthDp,
+                        clipDurUs = clipDurUs,
+                        isSelected = isSelected,
+                        isTrackExpanded = isTrackExpanded
+                    )
 
-            val supportsAudioEnvelope = trackType.isAudioTrack ||
-                (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted)
-            if (supportsAudioEnvelope) {
-                val envelopeInteractive = isAudioEnvelopeEditMode && isSelected && !trackLocked && !isDragging
-                StudioAudioEnvelopeOverlay(
-                    clip = clip,
-                    clipDurationUs = clipDurUs,
-                    interactive = envelopeInteractive,
-                    hapticsEnabled = hapticsEnabled,
-                    onUpsertPoint = onUpsertVolumeEnvelopePoint,
-                    onDeletePoint = onDeleteVolumeEnvelopePoint,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .zIndex(if (envelopeInteractive) 24f else 6f)
+                    val supportsAudioEnvelope = trackType.isAudioTrack ||
+                        (trackType == TrackType.VIDEO && !clip.audioEnhancement.muted)
+                    if (supportsAudioEnvelope) {
+                        val envelopeInteractive = isAudioEnvelopeEditMode && isSelected && !trackLocked && !isDragging
+                        StudioAudioEnvelopeOverlay(
+                            clip = clip,
+                            clipDurationUs = clipDurUs,
+                            interactive = envelopeInteractive,
+                            hapticsEnabled = hapticsEnabled,
+                            onUpsertPoint = onUpsertVolumeEnvelopePoint,
+                            onDeletePoint = onDeleteVolumeEnvelopePoint,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(if (envelopeInteractive) 24f else 6f)
+                        )
+                    }
+
+                    TimelineClipStatusOverlays(
+                        clip = clip,
+                        isCompoundClip = isCompoundClip,
+                        isSelected = isSelected,
+                        isTrackExpanded = isTrackExpanded,
+                        isCompoundMultiSelectMode = isCompoundMultiSelectMode,
+                        isMultiSelected = isMultiSelected,
+                        reverseProgress = reverseProgress,
+                        clipIndex = clipIndex,
+                        clipCount = clipCount,
+                        trackLocked = trackLocked,
+                        isDragging = isDragging,
+                        hapticsEnabled = hapticsEnabled,
+                        onReorderClip = onReorderClip
+                    )
+
+                    TimelineClipMarkerTicks(
+                        clip = clip,
+                        clipDurUs = clipDurUs,
+                        widthDp = widthDp,
+                        clampedLeftTrimPx = clampedLeftTrimPx
+                    )
+
+                    if (isTrackExpanded && isSelected && !trackLocked && !isDragging) {
+                        TimelineClipTrimVisualEdge(
+                            isLeft = true,
+                            clipId = clip.id,
+                            isTrimming = isTrimmingLeft,
+                            laneAccent = laneAccent
+                        )
+                        TimelineClipTrimVisualEdge(
+                            isLeft = false,
+                            clipId = clip.id,
+                            isTrimming = isTrimmingRight,
+                            laneAccent = laneAccent
+                        )
+                    }
+                }
+            }
+        }
+
+        if (keyframeOffsets.isNotEmpty() && !isDragging) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(visualShiftX, visualShiftY) }
+                    .width(effectiveWidthDp)
+                    .height(clipHeight)
+                    .zIndex(if (isTrackExpanded) 25f else 5f)
+            ) {
+                TimelineClipKeyframeTicks(
+                    clipId = clip.id,
+                    clipStartUs = clip.timelineStartUs,
+                    clipDurUs = clipDurUs,
+                    effectiveWidthDp = effectiveWidthDp,
+                    keyframeOffsets = keyframeOffsets,
+                    playheadUsProvider = playheadUsProvider,
+                    isSelected = isSelected,
+                    isTrackExpanded = isTrackExpanded,
+                    hapticsEnabled = latestHapticsEnabled,
+                    onJumpToKeyframe = onJumpToKeyframe
                 )
             }
+        }
 
-            TimelineClipStatusOverlays(
-                clip = clip,
-                isCompoundClip = isCompoundClip,
-                isSelected = isSelected,
-                isTrackExpanded = isTrackExpanded,
-                isCompoundMultiSelectMode = isCompoundMultiSelectMode,
-                isMultiSelected = isMultiSelected,
-                reverseProgress = reverseProgress,
-                clipIndex = clipIndex,
-                clipCount = clipCount,
-                trackLocked = trackLocked,
-                isDragging = isDragging,
-                hapticsEnabled = hapticsEnabled,
-                onReorderClip = onReorderClip
-            )
-
-            TimelineClipMarkerTicks(
-                clip = clip,
-                clipDurUs = clipDurUs,
-                widthDp = widthDp,
-                effectiveWidthDp = effectiveWidthDp,
-                keyframeOffsets = keyframeOffsets,
-                playheadUsProvider = playheadUsProvider,
-                isTrackExpanded = isTrackExpanded,
-                hapticsEnabled = hapticsEnabled,
-                onJumpToKeyframe = onJumpToKeyframe
-            )
-
-            if (isTrackExpanded && isSelected && !trackLocked && !isDragging) {
-                TimelineClipTrimHandle(
-                    isLeft = true,
-                    clipId = clip.id,
-                    isTrimming = isTrimmingLeft,
-                    laneAccent = laneAccent,
-                    pxPerSecPx = pxPerSecPx,
-                    onDragStart = {
-                        isTrimmingLeft = true
-                        liveLeftTrimPx = 0f
-                        latestOnScrubStart()
-                        KimoHaptics.performDragStart(view, hapticsEnabled)
-                    },
-                    onDragDelta = { dragAmount, lastSnapUs, updateLastSnap ->
-                        liveLeftTrimPx += dragAmount
-                        val previewDeltaUs = ((liveLeftTrimPx / latestPxPerSec) * 1_000_000f).toLong()
-                        val rawEdgeUs = (latestClipStartUs + previewDeltaUs)
-                            .coerceIn(0L, (latestClipStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
-                        val snappedEdgeUs = if (latestSnapEnabled) {
-                            val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
-                            val snap = snapEdgeMagneticallyUs(rawEdgeUs, latestSnapTargetsProvider(), thr)
-                            if (snap.snapLineUs != lastSnapUs) {
-                                updateLastSnap(snap.snapLineUs)
-                                latestOnSnapChanged(snap.snapLineUs)
-                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            }
-                            snap.snappedUs.coerceIn(0L, (latestClipStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
-                        } else rawEdgeUs
-                        latestOnScrubToUs(snappedEdgeUs)
-                    },
-                    onDragEnd = {
-                        val rawDeltaUs = ((liveLeftTrimPx / latestPxPerSec) * 1_000_000f).toLong()
-                        val rawEdgeUs = (latestClipStartUs + rawDeltaUs)
-                            .coerceIn(0L, (latestClipStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
-                        val settledUs = if (latestSnapEnabled) {
-                            val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
-                            snapEdgeMagneticallyUs(rawEdgeUs, latestSnapTargetsProvider(), thr).snappedUs
-                                .coerceIn(0L, (latestClipStartUs + clipDurUs - 100_000L).coerceAtLeast(0L))
-                        } else rawEdgeUs
-                        val snappedDeltaUs = settledUs - latestClipStartUs
-                        isTrimmingLeft = false
-                        liveLeftTrimPx = 0f
-                        latestOnSnapChanged(null)
-                        latestOnScrubEnd(settledUs)
-                        if (snappedDeltaUs != 0L) latestOnTrimStart(snappedDeltaUs)
-                    },
-                    onDragCancel = {
-                        isTrimmingLeft = false
-                        liveLeftTrimPx = 0f
-                        latestOnSnapChanged(null)
-                        latestOnScrubEnd(latestClipStartUs)
-                    }
-                )
-
-                TimelineClipTrimHandle(
-                    isLeft = false,
-                    clipId = clip.id,
-                    isTrimming = isTrimmingRight,
-                    laneAccent = laneAccent,
-                    pxPerSecPx = pxPerSecPx,
-                    onDragStart = {
-                        isTrimmingRight = true
-                        liveRightTrimPx = 0f
-                        latestOnScrubStart()
-                        KimoHaptics.performDragStart(view, hapticsEnabled)
-                    },
-                    onDragDelta = { dragAmount, lastSnapUs, updateLastSnap ->
-                        liveRightTrimPx += dragAmount
-                        val previewDeltaUs = ((liveRightTrimPx / latestPxPerSec) * 1_000_000f).toLong()
-                        val rawEdgeUs = (latestClipStartUs + clipDurUs + previewDeltaUs)
-                            .coerceAtLeast(latestClipStartUs + 100_000L)
-                        val snappedEdgeUs = if (latestSnapEnabled) {
-                            val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
-                            val snap = snapEdgeMagneticallyUs(rawEdgeUs, latestSnapTargetsProvider(), thr)
-                            if (snap.snapLineUs != lastSnapUs) {
-                                updateLastSnap(snap.snapLineUs)
-                                latestOnSnapChanged(snap.snapLineUs)
-                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            }
-                            snap.snappedUs.coerceAtLeast(latestClipStartUs + 100_000L)
-                        } else rawEdgeUs
-                        latestOnScrubToUs(snappedEdgeUs)
-                    },
-                    onDragEnd = {
-                        val rawDeltaUs = ((liveRightTrimPx / latestPxPerSec) * 1_000_000f).toLong()
-                        val rawEdgeUs = (latestClipStartUs + clipDurUs + rawDeltaUs)
-                            .coerceAtLeast(latestClipStartUs + 100_000L)
-                        val settledUs = if (latestSnapEnabled) {
-                            val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
-                            snapEdgeMagneticallyUs(rawEdgeUs, latestSnapTargetsProvider(), thr).snappedUs
-                                .coerceAtLeast(latestClipStartUs + 100_000L)
-                        } else rawEdgeUs
-                        val snappedDeltaUs = settledUs - (latestClipStartUs + clipDurUs)
-                        isTrimmingRight = false
-                        liveRightTrimPx = 0f
-                        latestOnSnapChanged(null)
-                        latestOnScrubEnd(settledUs)
-                        if (snappedDeltaUs != 0L) latestOnTrimEnd(snappedDeltaUs)
-                    },
-                    onDragCancel = {
-                        isTrimmingRight = false
-                        liveRightTrimPx = 0f
-                        latestOnSnapChanged(null)
-                        latestOnScrubEnd(latestClipStartUs + clipDurUs)
-                    }
-                )
+        if (isTrackExpanded && isSelected && !trackLocked && !isDragging) {
+            var cachedTrimTargets by remember(clip.id) { mutableStateOf<List<Long>>(emptyList()) }
+            val trimHitWidthDp = when {
+                widthDp >= 96.dp -> 48.dp
+                widthDp >= 64.dp -> 32.dp
+                else -> 22.dp
             }
+            TimelineClipTrimHitHandle(
+                isLeft = true,
+                clipId = clip.id,
+                hitWidthDp = trimHitWidthDp,
+                pxPerSecPx = pxPerSecPx,
+                onDragStart = {
+                    isTrimmingLeft = true
+                    liveLeftTrimPx = 0f
+                    cachedTrimTargets = latestSnapTargetsProvider()
+                    latestOnScrubStart()
+                    KimoHaptics.performDragStart(view, latestHapticsEnabled)
+                },
+                onDragDelta = { dragAmount, lastSnapUs, updateLastSnap ->
+                    liveLeftTrimPx += dragAmount
+                    val curClipDurUs = latestClipDurUs
+                    val curMinStart = latestMinTrimStartUs.coerceIn(
+                        0L,
+                        (latestClipStartUs + curClipDurUs - 100_000L).coerceAtLeast(0L)
+                    )
+                    val curMaxStart = (latestClipStartUs + curClipDurUs - 100_000L).coerceAtLeast(curMinStart)
+                    val previewDeltaUs = ((liveLeftTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                    val rawEdgeUs = (latestClipStartUs + previewDeltaUs).coerceIn(curMinStart, curMaxStart)
+                    val snappedEdgeUs = if (latestSnapEnabled) {
+                        val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                        val snap = snapEdgeMagneticallyUs(rawEdgeUs, cachedTrimTargets, thr)
+                        if (snap.snapLineUs != lastSnapUs) {
+                            updateLastSnap(snap.snapLineUs)
+                            latestOnSnapChanged(snap.snapLineUs)
+                            if (snap.didSnap) KimoHaptics.performSnapTick(view, latestHapticsEnabled)
+                        }
+                        snap.snappedUs.coerceIn(curMinStart, curMaxStart)
+                    } else rawEdgeUs
+                    latestOnScrubToUs(snappedEdgeUs)
+                },
+                onDragEnd = {
+                    val curClipDurUs = latestClipDurUs
+                    val curMinStart = latestMinTrimStartUs.coerceIn(
+                        0L,
+                        (latestClipStartUs + curClipDurUs - 100_000L).coerceAtLeast(0L)
+                    )
+                    val curMaxStart = (latestClipStartUs + curClipDurUs - 100_000L).coerceAtLeast(curMinStart)
+                    val rawDeltaUs = ((liveLeftTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                    val rawEdgeUs = (latestClipStartUs + rawDeltaUs).coerceIn(curMinStart, curMaxStart)
+                    val settledUs = if (latestSnapEnabled) {
+                        val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                        snapEdgeMagneticallyUs(rawEdgeUs, cachedTrimTargets, thr).snappedUs
+                            .coerceIn(curMinStart, curMaxStart)
+                    } else rawEdgeUs
+                    val snappedDeltaUs = settledUs - latestClipStartUs
+                    isTrimmingLeft = false
+                    liveLeftTrimPx = 0f
+                    cachedTrimTargets = emptyList()
+                    latestOnSnapChanged(null)
+                    latestOnScrubEnd(settledUs)
+                    if (snappedDeltaUs != 0L) latestOnTrimStart(snappedDeltaUs)
+                },
+                onDragCancel = {
+                    isTrimmingLeft = false
+                    liveLeftTrimPx = 0f
+                    cachedTrimTargets = emptyList()
+                    latestOnSnapChanged(null)
+                    latestOnScrubEnd(latestClipStartUs)
+                }
+            )
+
+            TimelineClipTrimHitHandle(
+                isLeft = false,
+                clipId = clip.id,
+                hitWidthDp = trimHitWidthDp,
+                pxPerSecPx = pxPerSecPx,
+                onDragStart = {
+                    isTrimmingRight = true
+                    liveRightTrimPx = 0f
+                    cachedTrimTargets = latestSnapTargetsProvider()
+                    latestOnScrubStart()
+                    KimoHaptics.performDragStart(view, latestHapticsEnabled)
+                },
+                onDragDelta = { dragAmount, lastSnapUs, updateLastSnap ->
+                    liveRightTrimPx += dragAmount
+                    val curClipDurUs = latestClipDurUs
+                    val curMinEnd = latestClipStartUs + 100_000L
+                    val curMaxEnd = if (latestMaxTrimEndUs == Long.MAX_VALUE) {
+                        Long.MAX_VALUE
+                    } else {
+                        maxOf(curMinEnd, latestMaxTrimEndUs)
+                    }
+                    val previewDeltaUs = ((liveRightTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                    val rawEdgeUs = (latestClipStartUs + curClipDurUs + previewDeltaUs).coerceIn(curMinEnd, curMaxEnd)
+                    val snappedEdgeUs = if (latestSnapEnabled) {
+                        val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                        val snap = snapEdgeMagneticallyUs(rawEdgeUs, cachedTrimTargets, thr)
+                        if (snap.snapLineUs != lastSnapUs) {
+                            updateLastSnap(snap.snapLineUs)
+                            latestOnSnapChanged(snap.snapLineUs)
+                            if (snap.didSnap) KimoHaptics.performSnapTick(view, latestHapticsEnabled)
+                        }
+                        snap.snappedUs.coerceIn(curMinEnd, curMaxEnd)
+                    } else rawEdgeUs
+                    latestOnScrubToUs(snappedEdgeUs)
+                },
+                onDragEnd = {
+                    val curClipDurUs = latestClipDurUs
+                    val curMinEnd = latestClipStartUs + 100_000L
+                    val curMaxEnd = if (latestMaxTrimEndUs == Long.MAX_VALUE) {
+                        Long.MAX_VALUE
+                    } else {
+                        maxOf(curMinEnd, latestMaxTrimEndUs)
+                    }
+                    val rawDeltaUs = ((liveRightTrimPx / latestPxPerSec) * 1_000_000f).toLong()
+                    val rawEdgeUs = (latestClipStartUs + curClipDurUs + rawDeltaUs).coerceIn(curMinEnd, curMaxEnd)
+                    val settledUs = if (latestSnapEnabled) {
+                        val thr = computeMagneticSnapThresholdUs(latestPxPerSec, density.density)
+                        snapEdgeMagneticallyUs(rawEdgeUs, cachedTrimTargets, thr).snappedUs
+                            .coerceIn(curMinEnd, curMaxEnd)
+                    } else rawEdgeUs
+                    val snappedDeltaUs = settledUs - (latestClipStartUs + curClipDurUs)
+                    isTrimmingRight = false
+                    liveRightTrimPx = 0f
+                    cachedTrimTargets = emptyList()
+                    latestOnSnapChanged(null)
+                    latestOnScrubEnd(settledUs)
+                    if (snappedDeltaUs != 0L) latestOnTrimEnd(snappedDeltaUs)
+                },
+                onDragCancel = {
+                    isTrimmingRight = false
+                    liveRightTrimPx = 0f
+                    cachedTrimTargets = emptyList()
+                    latestOnSnapChanged(null)
+                    latestOnScrubEnd(latestClipStartUs + latestClipDurUs)
+                }
+            )
         }
     }
 }
@@ -568,15 +696,15 @@ private fun BoxScope.TimelineClipVisualContent(
 ) {
     val context = LocalContext.current
     val validThumbs = remember(thumbnailPaths) {
-        thumbnailPaths.map { File(it) }.filter { it.exists() && it.length() > 0L }
+        thumbnailPaths.asSequence().filter { it.isNotBlank() }.map { File(it) }.toList()
     }
     val directVisualModel: Any? = remember(asset?.localPath, asset?.uri, asset?.mediaType) {
         if (asset == null || asset.mediaType == MediaType.AUDIO) {
             null
         } else {
-            val pathFile = asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-            if (pathFile != null) {
-                pathFile
+            val localPath = asset.localPath?.takeIf { it.isNotBlank() }
+            if (localPath != null) {
+                File(localPath)
             } else {
                 val uriStr = asset.uri
                 if (uriStr.isNotBlank()) {
@@ -612,22 +740,22 @@ private fun BoxScope.TimelineClipVisualContent(
             }
         }
         clip.cutout.enabled || trackType == TrackType.STICKER || trackType == TrackType.GRAPHIC -> {
+            val density = LocalDensity.current
+            val checkerBrush = remember(density.density) {
+                val cellPx = with(density) { 7.dp.toPx() }.roundToInt().coerceAtLeast(4)
+                val tileSize = cellPx * 2
+                val tile = ImageBitmap(tileSize, tileSize)
+                val tileCanvas = androidx.compose.ui.graphics.Canvas(tile)
+                val bgPaint = Paint().apply { color = Color(0xFF1B1D23) }
+                val altPaint = Paint().apply { color = Color(0xFF282B33) }
+                tileCanvas.drawRect(0f, 0f, tileSize.toFloat(), tileSize.toFloat(), bgPaint)
+                tileCanvas.drawRect(0f, 0f, cellPx.toFloat(), cellPx.toFloat(), altPaint)
+                tileCanvas.drawRect(cellPx.toFloat(), cellPx.toFloat(), tileSize.toFloat(), tileSize.toFloat(), altPaint)
+                ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
+            }
             Box(modifier = Modifier.fillMaxSize()) {
-                Canvas(modifier = Modifier.fillMaxSize().background(Color(0xFF1B1D23))) {
-                    val cell = 7.dp.toPx()
-                    val cols = (size.width / cell).toInt() + 1
-                    val rows = (size.height / cell).toInt() + 1
-                    for (r in 0 until rows) {
-                        for (c in 0 until cols) {
-                            if ((r + c) % 2 == 0) {
-                                drawRect(
-                                    color = Color(0xFF282B33),
-                                    topLeft = Offset(c * cell, r * cell),
-                                    size = Size(cell, cell)
-                                )
-                            }
-                        }
-                    }
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(brush = checkerBrush)
                 }
                 if (validThumbs.isNotEmpty()) {
                     val frameCount = (widthDp.value / 36f).toInt().coerceIn(1, 14)
@@ -787,24 +915,31 @@ private fun BoxScope.TimelineClipVisualContent(
                 .fillMaxHeight(0.22f)
                 .background(Color(0xFF581C87).copy(alpha = 0.62f))
         ) {
-            val sampleBars = (size.width / 3.4.dp.toPx()).toInt().coerceIn(8, 84)
-            val step = size.width / sampleBars
-            for (i in 0 until sampleBars) {
-                val amp = if (waveformPeaks.isNotEmpty()) {
+            if (waveformPeaks.isNotEmpty()) {
+                val sampleBars = (size.width / 3.4.dp.toPx()).toInt().coerceIn(8, 84)
+                val step = size.width / sampleBars
+                for (i in 0 until sampleBars) {
                     val peakIdx = ((i.toFloat() / sampleBars.coerceAtLeast(1)) * waveformPeaks.size)
                         .toInt()
                         .coerceIn(0, waveformPeaks.lastIndex)
-                    waveformPeaks[peakIdx].coerceIn(0.18f, 1f)
-                } else {
-                    0.28f + 0.58f * abs(sin((i * 0.72f).toDouble())).toFloat()
+                    val amp = waveformPeaks[peakIdx].coerceIn(0.18f, 1f)
+                    val barH = size.height * amp
+                    val x = i * step + step * 0.5f
+                    drawLine(
+                        color = Color(0xFFC084FC).copy(alpha = 0.72f),
+                        start = Offset(x, size.height - barH),
+                        end = Offset(x, size.height),
+                        strokeWidth = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
                 }
-                val barH = size.height * amp
-                val x = i * step + step * 0.5f
+            } else {
+                val midY = size.height * 0.55f
                 drawLine(
-                    color = Color(0xFFC084FC).copy(alpha = 0.72f),
-                    start = Offset(x, size.height - barH),
-                    end = Offset(x, size.height),
-                    strokeWidth = 1.8.dp.toPx(),
+                    color = Color(0xFFC084FC).copy(alpha = 0.45f),
+                    start = Offset(0f, midY),
+                    end = Offset(size.width, midY),
+                    strokeWidth = 1.4.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             }
@@ -967,11 +1102,13 @@ private fun BoxScope.TimelineClipStatusOverlays(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = if (isSelected && isTrackExpanded) 16.dp else 6.dp, vertical = 3.dp)
+            .padding(horizontal = if (isSelected && isTrackExpanded) 16.dp else 6.dp)
     ) {
         if (isTrackExpanded && isSelected && clipCount > 1 && !trackLocked && !isDragging) {
             Row(
-                modifier = Modifier.align(Alignment.BottomEnd),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 2.dp, end = if (isCompoundMultiSelectMode) 24.dp else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (clipIndex > 0) {
@@ -982,7 +1119,9 @@ private fun BoxScope.TimelineClipStatusOverlays(
                         },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.90f),
-                        modifier = Modifier.testTag("clip_swap_left_${clip.id}")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("clip_swap_left_${clip.id}")
                     ) {
                         Text(
                             text = "◀",
@@ -1000,7 +1139,9 @@ private fun BoxScope.TimelineClipStatusOverlays(
                         },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.90f),
-                        modifier = Modifier.testTag("clip_swap_right_${clip.id}")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("clip_swap_right_${clip.id}")
                     ) {
                         Text(
                             text = "▶",
@@ -1020,22 +1161,16 @@ private fun BoxScope.TimelineClipMarkerTicks(
     clip: EditorClip,
     clipDurUs: Long,
     widthDp: Dp,
-    effectiveWidthDp: Dp,
-    keyframeOffsets: List<Long>,
-    playheadUsProvider: () -> Long,
-    isTrackExpanded: Boolean,
-    hapticsEnabled: Boolean,
-    onJumpToKeyframe: (Long) -> Unit
+    clampedLeftTrimPx: Float
 ) {
     val density = LocalDensity.current
-    val view = LocalView.current
 
     if (clip.beatMarkersUs.isNotEmpty()) {
         val clipWidthPx = with(density) { widthDp.toPx() }
         val usableWidthPx = (clipWidthPx - 12f).coerceAtLeast(12f)
         clip.beatMarkersUs.forEachIndexed { beatIdx, beatUs ->
             val fraction = (beatUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
-            val xPx = (6f + fraction * usableWidthPx - 2.5f).roundToInt()
+            val xPx = (6f + fraction * usableWidthPx - clampedLeftTrimPx - 2.5f).roundToInt()
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -1047,44 +1182,74 @@ private fun BoxScope.TimelineClipMarkerTicks(
             )
         }
     }
+}
 
-    if (keyframeOffsets.isNotEmpty()) {
-        val clipWidthPx = with(density) { effectiveWidthDp.toPx() }
-        val usableWidthPx = (clipWidthPx - 28f).coerceAtLeast(16f)
-        val currentPlayheadUs = playheadUsProvider()
-        keyframeOffsets.forEachIndexed { kfIndex, offsetUs ->
-            val fraction = (offsetUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
-            val xPx = (14f + fraction * usableWidthPx - 5f).roundToInt()
-            val isNearPlayhead = abs((clip.timelineStartUs + offsetUs) - currentPlayheadUs) <= 120_000L
+@Composable
+private fun BoxScope.TimelineClipKeyframeTicks(
+    clipId: String,
+    clipStartUs: Long,
+    clipDurUs: Long,
+    effectiveWidthDp: Dp,
+    keyframeOffsets: List<Long>,
+    playheadUsProvider: () -> Long,
+    isSelected: Boolean,
+    isTrackExpanded: Boolean,
+    hapticsEnabled: Boolean,
+    onJumpToKeyframe: (Long) -> Unit
+) {
+    val density = LocalDensity.current
+    val view = LocalView.current
+    val latestOnJumpToKeyframe by rememberUpdatedState(onJumpToKeyframe)
+    val latestHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+
+    val clipWidthPx = with(density) { effectiveWidthDp.toPx() }
+    val desiredInsetPx = with(density) { (if (isSelected && isTrackExpanded) 18.dp else 8.dp).toPx() }
+    val edgeInsetPx = desiredInsetPx.coerceAtMost(((clipWidthPx - 8f).coerceAtLeast(0f)) * 0.5f)
+    val usableWidthPx = (clipWidthPx - edgeInsetPx * 2f).coerceAtLeast(8f)
+    val currentPlayheadUs = playheadUsProvider()
+    val halfTouchPx = with(density) { (if (isTrackExpanded) 24.dp else 3.5.dp).toPx() }.roundToInt()
+    keyframeOffsets.forEachIndexed { kfIndex, offsetUs ->
+        val fraction = (offsetUs.toFloat() / clipDurUs.toFloat()).coerceIn(0f, 1f)
+        val xPx = (edgeInsetPx + fraction * usableWidthPx).roundToInt()
+        val isNearPlayhead = abs((clipStartUs + offsetUs) - currentPlayheadUs) <= 120_000L
+        val hitMod = if (isTrackExpanded) {
+            Modifier
+                .align(Alignment.BottomStart)
+                .offset { IntOffset(xPx - halfTouchPx, 0) }
+                .minimumInteractiveComponentSize()
+                .clickable {
+                    KimoHaptics.performSnapTick(view, latestHapticsEnabled)
+                    latestOnJumpToKeyframe(offsetUs)
+                }
+                .testTag("clip_kf_diamond_${clipId}_$kfIndex")
+        } else {
+            Modifier
+                .align(Alignment.BottomStart)
+                .offset { IntOffset(xPx - halfTouchPx, 0) }
+                .testTag("clip_kf_diamond_${clipId}_$kfIndex")
+        }
+        Box(
+            modifier = hitMod,
+            contentAlignment = Alignment.BottomCenter
+        ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .offset { IntOffset(xPx, -4) }
+                    .padding(bottom = 4.dp)
                     .size(if (isTrackExpanded) 11.dp else 7.dp)
                     .rotate(45f)
                     .clip(RoundedCornerShape(2.dp))
                     .background(if (isNearPlayhead) KimoDesign.colors.keyframeActive else KimoDesign.colors.keyframeIdle)
-                    .clickable(enabled = isTrackExpanded) {
-                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                        onJumpToKeyframe(offsetUs)
-                    }
-                    .testTag("clip_kf_diamond_${clip.id}_$kfIndex")
             )
         }
     }
 }
 
 @Composable
-private fun BoxScope.TimelineClipTrimHandle(
+private fun BoxScope.TimelineClipTrimVisualEdge(
     isLeft: Boolean,
     clipId: String,
     isTrimming: Boolean,
-    laneAccent: Color,
-    pxPerSecPx: Float,
-    onDragStart: () -> Unit,
-    onDragDelta: (dragAmount: Float, lastSnapUs: Long?, updateLastSnap: (Long?) -> Unit) -> Unit,
-    onDragEnd: () -> Unit,
-    onDragCancel: () -> Unit
+    laneAccent: Color
 ) {
     val handleWidth by animateDpAsState(
         targetValue = if (isTrimming) 18.dp else 14.dp,
@@ -1099,46 +1264,64 @@ private fun BoxScope.TimelineClipTrimHandle(
     Box(
         modifier = Modifier
             .align(if (isLeft) Alignment.CenterStart else Alignment.CenterEnd)
-            .width(28.dp)
+            .width(handleWidth)
             .fillMaxHeight()
+            .background(laneAccent),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(if (isTrimming) 3.dp else 2.5.dp)
+                .height(gripHeight)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surface)
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.TimelineClipTrimHitHandle(
+    isLeft: Boolean,
+    clipId: String,
+    hitWidthDp: Dp,
+    pxPerSecPx: Float,
+    onDragStart: () -> Unit,
+    onDragDelta: (dragAmount: Float, lastSnapUs: Long?, updateLastSnap: (Long?) -> Unit) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit
+) {
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDragDelta by rememberUpdatedState(onDragDelta)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
+
+    Box(
+        modifier = Modifier
+            .align(if (isLeft) Alignment.CenterStart else Alignment.CenterEnd)
+            .width(hitWidthDp)
+            .fillMaxHeight()
+            .zIndex(24f)
             .pointerInput(clipId, pxPerSecPx, isLeft) {
                 var lastTrimSnapLineUs: Long? = null
                 detectHorizontalDragGestures(
                     onDragStart = {
                         lastTrimSnapLineUs = null
-                        onDragStart()
+                        latestOnDragStart()
                     },
                     onDragEnd = {
                         lastTrimSnapLineUs = null
-                        onDragEnd()
+                        latestOnDragEnd()
                     },
                     onDragCancel = {
                         lastTrimSnapLineUs = null
-                        onDragCancel()
+                        latestOnDragCancel()
                     },
                     onHorizontalDrag = { change, dragAmount ->
                         change.consume()
-                        onDragDelta(dragAmount, lastTrimSnapLineUs) { lastTrimSnapLineUs = it }
+                        latestOnDragDelta(dragAmount, lastTrimSnapLineUs) { lastTrimSnapLineUs = it }
                     }
                 )
             }
-            .testTag(if (isLeft) "trim_handle_left_$clipId" else "trim_handle_right_$clipId"),
-        contentAlignment = if (isLeft) Alignment.CenterStart else Alignment.CenterEnd
-    ) {
-        Box(
-            modifier = Modifier
-                .width(handleWidth)
-                .fillMaxHeight()
-                .background(laneAccent),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(if (isTrimming) 3.dp else 2.5.dp)
-                    .height(gripHeight)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
-            )
-        }
-    }
+            .testTag(if (isLeft) "trim_handle_left_$clipId" else "trim_handle_right_$clipId")
+    )
 }

@@ -2,6 +2,7 @@ package com.kimo.features.studio
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -43,13 +45,22 @@ import com.kimo.core.visualelements.VisualElement
 import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.tokens.KimoDesign
 import com.kimo.design.tokens.KimoHaptics
+import android.graphics.Paint as AndroidPaint
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 @Composable
 internal fun StudioTimelineTrackGutter(
     dynamicTracks: List<EditorTrack>,
     visualElementLanes: List<List<VisualElement>>,
     depthTextLanes: List<List<com.kimo.core.model.DepthTypographySpec>> = emptyList(),
-    showDepthTextLayer: Boolean,
     isDepthTextSelected: Boolean,
     selectedDepthTextId: String? = null,
     selectedTrackId: String?,
@@ -68,7 +79,12 @@ internal fun StudioTimelineTrackGutter(
     onToggleTrackLock: (String) -> Unit,
     onToggleTrackVisibility: (String) -> Unit,
     onToggleTrackMute: (String) -> Unit,
-    onMoveTrackLayer: ((trackId: String, moveUp: Boolean) -> Unit)? = null
+    onMoveTrackLayer: ((trackId: String, moveUp: Boolean) -> Unit)? = null,
+    allVisualElements: List<VisualElement> = emptyList(),
+    onUpdateVisualElements: ((List<VisualElement>, String) -> Unit)? = null,
+    onUpdateDepthTypography: ((com.kimo.core.model.DepthTypographySpec) -> Unit)? = null,
+    onDisableDepthTypographyItems: ((Set<String>) -> Unit)? = null,
+    hasActiveDrag: Boolean = false
 ) {
     Column(
         modifier = Modifier
@@ -77,13 +93,16 @@ internal fun StudioTimelineTrackGutter(
             .padding(vertical = verticalCenterPadDp),
         verticalArrangement = Arrangement.spacedBy(TRACK_ROW_SPACING)
     ) {
-        Spacer(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(20.dp)
-        )
+        if (hasActiveDrag) {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(30.dp)
+            )
+        }
 
         visualElementLanes.forEachIndexed { laneIdx, laneItems ->
+            val laneHidden = laneItems.any { !it.visible }
             VisualElementsTimelineLayerHeader(
                 laneIndex = laneIdx,
                 isSelected = laneItems.any { it.id == selectedVisualElementId },
@@ -94,6 +113,17 @@ internal fun StudioTimelineTrackGutter(
                         onSelectVisualElementLayer(first)
                     } else {
                         onOpenPropsLayerDrawer?.invoke()
+                    }
+                },
+                isAnyHidden = laneHidden,
+                onToggleLaneVisibility = onUpdateVisualElements?.let { updateFn ->
+                    {
+                        val laneIds = laneItems.mapTo(mutableSetOf()) { it.id }
+                        val nextVisible = laneHidden
+                        val updated = allVisualElements.map { el ->
+                            if (el.id in laneIds) el.copy(visible = nextVisible) else el
+                        }
+                        updateFn(updated, if (nextVisible) "Show Props Layer" else "Hide Props Layer")
                     }
                 }
             )
@@ -115,15 +145,19 @@ internal fun StudioTimelineTrackGutter(
                         } else {
                             onSelectDepthTextLayer?.invoke()
                         }
+                    },
+                    onToggleDisableLane = (onDisableDepthTypographyItems?.let { disableFn ->
+                        {
+                            val ids = laneItems.mapTo(mutableSetOf()) { it.id }
+                            disableFn(ids)
+                        }
+                    }) ?: onUpdateDepthTypography?.let { updateDepth ->
+                        {
+                            laneItems.forEach { item -> updateDepth(item.copy(enabled = false)) }
+                        }
                     }
                 )
             }
-        } else if (showDepthTextLayer) {
-            DepthTextTimelineLayerHeader(
-                isSelected = isDepthTextSelected,
-                hapticsEnabled = hapticsEnabled,
-                onClick = { onSelectDepthTextLayer?.invoke() }
-            )
         }
 
         dynamicTracks.forEachIndexed { rowIdx, track ->
@@ -156,6 +190,14 @@ internal fun StudioTimelineTrackGutter(
                 )
             }
         }
+
+        if (hasActiveDrag) {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(30.dp)
+            )
+        }
     }
 }
 
@@ -165,78 +207,98 @@ internal fun StudioTimelineSecondsRuler(
     majorStepSec: Int,
     showHalfTicks: Boolean,
     totalSec: Float,
-    leadOffsetDp: Dp,
-    pxPerSecDp: Dp,
+    leadOffsetPx: Float,
+    pxPerSecPx: Float,
+    scrollXPxProvider: () -> Int,
     gestureOwner: TimelineGestureOwner,
     precisionExpandFraction: Float,
-    isRulerZooming: Boolean
+    isRulerZooming: Boolean,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(20.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Spacer(modifier = Modifier.width(leadOffsetDp))
+    val density = LocalDensity.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val bgTint = when (gestureOwner) {
+        TimelineGestureOwner.RULER_DRAG -> primaryColor.copy(alpha = 0.16f)
+        TimelineGestureOwner.POSITION_BAR -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+        TimelineGestureOwner.NONE -> Color.Transparent
+    }
+    val labelColor = if (isRulerZooming) primaryColor else onSurfaceVariant
+    val textSizePx = with(density) { MaterialTheme.typography.labelSmall.fontSize.toPx() }
+    val textPaint = androidx.compose.runtime.remember(textSizePx) {
+        AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            textAlign = AndroidPaint.Align.LEFT
+        }
+    }
 
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(20.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(
-                    when (gestureOwner) {
-                        TimelineGestureOwner.RULER_DRAG ->
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                        TimelineGestureOwner.POSITION_BAR ->
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                        TimelineGestureOwner.NONE -> Color.Transparent
-                    }
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .graphicsLayer {
+                val baseAlpha = if (gestureOwner == TimelineGestureOwner.POSITION_BAR) 0.45f else 1f
+                alpha = baseAlpha * (1f - precisionExpandFraction * 1.15f).coerceIn(0f, 1f)
+            }
+    ) {
+        val safePxPerSec = pxPerSecPx.coerceAtLeast(1f)
+        val scrollX = scrollXPxProvider().toFloat()
+        if (bgTint != Color.Transparent) {
+            val contentLeft = (leadOffsetPx - scrollX).coerceAtLeast(0f)
+            val contentRight = (leadOffsetPx + totalSec * safePxPerSec - scrollX).coerceAtMost(size.width)
+            if (contentRight > contentLeft) {
+                drawRoundRect(
+                    color = bgTint,
+                    topLeft = Offset(contentLeft, 0f),
+                    size = Size(contentRight - contentLeft, size.height),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
                 )
-                .graphicsLayer {
-                    val baseAlpha = if (gestureOwner == TimelineGestureOwner.POSITION_BAR) 0.45f else 1f
-                    alpha = baseAlpha * (1f - precisionExpandFraction * 1.15f).coerceIn(0f, 1f)
-                },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            for (sec in 0..rulerEndSec) {
-                val isLastTick = sec == rulerEndSec
-                val slotWidthDp = if (isLastTick) 28.dp else pxPerSecDp
-                Box(
-                    modifier = Modifier.width(slotWidthDp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (sec % majorStepSec == 0 || isLastTick) {
-                        Text(
-                            text = "${sec}s",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isRulerZooming) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .width(1.5.dp)
-                                .height(7.dp)
-                                .clip(RoundedCornerShape(1.dp))
-                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f))
-                        )
-                    }
-                    if (!isLastTick && showHalfTicks && sec + 0.5f <= totalSec + 0.15f) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .width(1.dp)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(1.dp))
-                                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.34f))
-                        )
-                    }
+            }
+        }
+
+        textPaint.color = labelColor.toArgb()
+        textPaint.textSize = textSizePx
+        val fm = textPaint.fontMetrics
+        val baselineY = size.height * 0.5f - (fm.ascent + fm.descent) * 0.5f
+        val minorTickColor = onSurfaceVariant.copy(alpha = 0.50f)
+        val halfTickColor = onSurfaceVariant.copy(alpha = 0.34f)
+        val minorW = 1.5.dp.toPx()
+        val minorH = 7.dp.toPx()
+        val halfW = 1.dp.toPx()
+        val halfH = 4.dp.toPx()
+        val centerY = size.height * 0.5f
+
+        val firstVisibleSec = floor(((0f - leadOffsetPx + scrollX) / safePxPerSec) - 1f)
+            .toInt()
+            .coerceIn(0, rulerEndSec)
+        val lastVisibleSec = ceil(((size.width - leadOffsetPx + scrollX) / safePxPerSec) + 1f)
+            .toInt()
+            .coerceIn(0, rulerEndSec)
+
+        val safeStep = majorStepSec.coerceAtLeast(1)
+        for (sec in firstVisibleSec..lastVisibleSec) {
+            val isLastTick = sec == rulerEndSec
+            val tickX = leadOffsetPx + sec * safePxPerSec - scrollX
+            if (tickX >= -48f && tickX <= size.width + 48f) {
+                if (sec % safeStep == 0 || isLastTick) {
+                    drawContext.canvas.nativeCanvas.drawText("${sec}s", tickX, baselineY, textPaint)
+                } else {
+                    drawRoundRect(
+                        color = minorTickColor,
+                        topLeft = Offset(tickX, centerY - minorH * 0.5f),
+                        size = Size(minorW, minorH),
+                        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                    )
+                }
+            }
+            if (!isLastTick && showHalfTicks && sec + 0.5f <= totalSec + 0.15f) {
+                val halfX = leadOffsetPx + (sec + 0.5f) * safePxPerSec - scrollX
+                if (halfX >= -8f && halfX <= size.width + 8f) {
+                    drawRoundRect(
+                        color = halfTickColor,
+                        topLeft = Offset(halfX, centerY - halfH * 0.5f),
+                        size = Size(halfW, halfH),
+                        cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                    )
                 }
             }
         }
@@ -298,50 +360,63 @@ internal fun StudioTimelineFloatingQuickAddButton(
     verticalCenterPadDp: Dp,
     extraOverlayLayersHeightDp: Dp,
     viewportHeightDp: Dp,
-    verticalScrollPx: Int,
+    verticalScrollPxProvider: () -> Int,
     hapticsEnabled: Boolean,
     onAddInlineMediaToTrack: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
+    val touchBoxSize = 48.dp
     val floatingAddBtnSize = 36.dp
-    val scrollOffsetDp = with(density) { verticalScrollPx.toDp() }
-    val videoRowCenterDp = if (primaryVideoRowIndex in animatedTrackHeights.indices) {
-        var rowTopDp = verticalCenterPadDp + 20.dp + TRACK_ROW_SPACING + extraOverlayLayersHeightDp
+    val videoRowCenterNoScrollDp = if (primaryVideoRowIndex in animatedTrackHeights.indices) {
+        var rowTopDp = verticalCenterPadDp + extraOverlayLayersHeightDp
         for (idx in 0 until primaryVideoRowIndex) {
             rowTopDp += animatedTrackHeights[idx] + TRACK_ROW_SPACING
         }
-        rowTopDp + (animatedTrackHeights[primaryVideoRowIndex] / 2f) - scrollOffsetDp
+        rowTopDp + (animatedTrackHeights[primaryVideoRowIndex] / 2f)
     } else {
         viewportHeightDp / 2f
     }
-    val maxTopDp = (viewportHeightDp - floatingAddBtnSize - 4.dp).coerceAtLeast(4.dp)
-    val floatingAddTopDp = (videoRowCenterDp - floatingAddBtnSize / 2f).coerceIn(4.dp, maxTopDp)
-    val floatingAddOffsetYPx = with(density) { floatingAddTopDp.roundToPx() }
+    val baseCenterTopPx = with(density) { (videoRowCenterNoScrollDp - touchBoxSize / 2f).toPx() }
+    val minTopPx = with(density) { 2.dp.roundToPx() }
+    val maxTopPx = with(density) { (viewportHeightDp - touchBoxSize - 2.dp).coerceAtLeast(2.dp).roundToPx() }
 
-    Surface(
-        onClick = {
-            KimoHaptics.performSnapTick(view, hapticsEnabled)
-            onAddInlineMediaToTrack(primaryVideoTrackId)
-        },
-        shape = RoundedCornerShape(11.dp),
-        color = Color.White,
-        shadowElevation = 4.dp,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-            .offset { IntOffset(0, floatingAddOffsetYPx) }
-            .padding(end = 10.dp)
-            .size(floatingAddBtnSize)
+            .offset {
+                val scrollPx = if (primaryVideoRowIndex in animatedTrackHeights.indices) {
+                    verticalScrollPxProvider()
+                } else 0
+                val y = (baseCenterTopPx - scrollPx).roundToInt().coerceIn(minTopPx, maxOf(minTopPx, maxTopPx))
+                IntOffset(0, y)
+            }
+            .padding(end = 4.dp)
+            .minimumInteractiveComponentSize()
+            .size(touchBoxSize)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable {
+                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                onAddInlineMediaToTrack(primaryVideoTrackId)
+            }
             .zIndex(45f)
             .testTag("timeline_floating_quick_add_btn")
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = AppIcons.Add,
-                contentDescription = "Add media clip",
-                tint = Color(0xFF0A0B0E),
-                modifier = Modifier.size(20.dp)
-            )
+        Surface(
+            shape = RoundedCornerShape(11.dp),
+            color = Color.White,
+            shadowElevation = 4.dp,
+            modifier = Modifier.size(floatingAddBtnSize)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = AppIcons.Add,
+                    contentDescription = "Add media clip",
+                    tint = Color(0xFF0A0B0E),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

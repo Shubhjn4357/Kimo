@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -383,7 +385,7 @@ fun StudioTimelineSection(
     val rowStepPx = with(density) { (COMPACT_TRACK_HEIGHT + TRACK_ROW_SPACING).toPx() }
     val timelineScrollState = rememberScrollState()
     val verticalRowsScroll = rememberScrollState()
-    val latestPlayheadUs by rememberUpdatedState(state.playheadUs)
+    val latestPlayheadUsProvider by rememberUpdatedState(state.playheadUsProvider)
     val latestTotalDurationUs by rememberUpdatedState(state.totalDurationUs)
     val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
     val latestProject by rememberUpdatedState(state.project)
@@ -401,11 +403,14 @@ fun StudioTimelineSection(
     var isRulerZooming by remember { mutableStateOf(false) }
     var gestureOwner by remember { mutableStateOf(TimelineGestureOwner.NONE) }
     var isPlayheadScrubbing by remember { mutableStateOf(false) }
-    var scrubbingPlayheadUs by remember { mutableLongStateOf(state.playheadUs) }
+    var scrubbingPlayheadUs by remember { mutableLongStateOf(state.playheadUsProvider()) }
     var programmaticScrollDepth by remember { mutableIntStateOf(0) }
     var lastFilmstripEmittedUs by remember { mutableLongStateOf(Long.MIN_VALUE) }
     var isFilmstripScrolling by remember { mutableStateOf(false) }
     var isClipTrimming by remember { mutableStateOf(false) }
+    var isBeatPinDragging by remember { mutableStateOf(false) }
+    var isOverlayItemDragging by remember { mutableStateOf(false) }
+    var pendingPinchAnchorUs by remember { mutableStateOf<Long?>(null) }
 
     val assetMap = remember(state.project.assets) { state.project.assets.associateBy { it.id } }
     val dynamicTracks = remember(state.project.tracks) {
@@ -420,7 +425,6 @@ fun StudioTimelineSection(
     val depthTextLanes = remember(state.project.depthTypography, state.project.depthTypographyItems) {
         packDepthTextLanes(state.project.effectiveDepthTypographyItems())
     }
-    val showDepthTextLayer = depthTextLanes.isNotEmpty()
     val visualElementLanes = remember(state.project.visualElements) {
         packVisualElementLanes(state.project.visualElements)
     }
@@ -455,55 +459,78 @@ fun StudioTimelineSection(
 
     DisposableEffect(Unit) {
         onDispose {
-            if (isFilmstripScrolling || isPlayheadScrubbing || isClipTrimming || isHoldPrecisionExpanded) {
-                latestOnScrubEnd(latestPlayheadUs)
+            if (isFilmstripScrolling || isPlayheadScrubbing || isHoldPrecisionExpanded) {
+                latestOnScrubEnd(latestPlayheadUsProvider())
             }
         }
     }
 
-    val anchorPlayheadUs = if (isPlayheadScrubbing || isHoldPrecisionExpanded) scrubbingPlayheadUs else state.playheadUs
     val isExpandingOrCollapsing = precisionExpandFraction > 0.001f && precisionExpandFraction < 0.999f
+    val latestIsPlaying by rememberUpdatedState(state.isPlaying)
+    val latestIsPlayheadScrubbing by rememberUpdatedState(isPlayheadScrubbing)
+    val latestIsFramePrecisionExpanded by rememberUpdatedState(isFramePrecisionExpanded)
+    val latestIsExpandingOrCollapsing by rememberUpdatedState(isExpandingOrCollapsing)
+    val latestIsFilmstripScrolling by rememberUpdatedState(isFilmstripScrolling)
+    val latestIsClipTrimming by rememberUpdatedState(isClipTrimming)
+    val latestActiveDrag by rememberUpdatedState(activeDrag)
+    val latestIsBeatPinDragging by rememberUpdatedState(isBeatPinDragging)
+    val latestIsOverlayItemDragging by rememberUpdatedState(isOverlayItemDragging)
+    val latestBeatSnapEnabled by rememberUpdatedState(state.beatSnapEnabled)
+    val latestHapticsEnabled by rememberUpdatedState(state.hapticsEnabled)
+
     LaunchedEffect(pxPerSecPx) {
         lastFilmstripEmittedUs = Long.MIN_VALUE
     }
-    LaunchedEffect(
-        anchorPlayheadUs,
-        pxPerSecPx,
-        state.isPlaying,
-        isPlayheadScrubbing,
-        isHoldPrecisionExpanded,
-        isExpandingOrCollapsing,
-        isFilmstripScrolling,
-        isClipTrimming,
-        activeDrag
-    ) {
-        val shouldLockToPlayhead = shouldProgrammaticallyLockTimelineScroll(
-            hasActiveClipDrag = activeDrag != null,
-            isClipTrimming = isClipTrimming,
-            isFilmstripScrolling = isFilmstripScrolling,
-            isScrollInProgress = timelineScrollState.isScrollInProgress,
-            isPlaying = state.isPlaying,
-            isPlayheadScrubbing = isPlayheadScrubbing,
-            isHoldPrecisionExpanded = isHoldPrecisionExpanded,
-            isFramePrecisionExpanded = isFramePrecisionExpanded,
-            isExpandingOrCollapsing = isExpandingOrCollapsing,
-            anchorPlayheadUs = anchorPlayheadUs,
-            lastFilmstripEmittedUs = lastFilmstripEmittedUs
-        )
-        if (shouldLockToPlayhead) {
-            if (lastFilmstripEmittedUs != Long.MIN_VALUE && anchorPlayheadUs != lastFilmstripEmittedUs) {
-                lastFilmstripEmittedUs = Long.MIN_VALUE
+    LaunchedEffect(timelineScrollState, pxPerSecPx) {
+        snapshotFlow {
+            val anchorUs = if (latestIsPlayheadScrubbing || latestIsHoldPrecisionExpanded) {
+                scrubbingPlayheadUs
+            } else {
+                latestPlayheadUsProvider()
             }
-            val maxScroll = timelineScrollState.maxValue.coerceAtLeast(0)
-            val targetScroll = playheadUsToScrollPx(anchorPlayheadUs, pxPerSecPx).coerceIn(0, maxScroll)
-            if (abs(timelineScrollState.value - targetScroll) >= 1) {
-                programmaticScrollDepth += 1
-                try {
-                    timelineScrollState.scrollTo(targetScroll)
-                } finally {
-                    programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
+            anchorUs to shouldProgrammaticallyLockTimelineScroll(
+                hasActiveClipDrag = latestActiveDrag != null || latestIsBeatPinDragging || latestIsOverlayItemDragging,
+                isClipTrimming = latestIsClipTrimming,
+                isFilmstripScrolling = latestIsFilmstripScrolling,
+                isScrollInProgress = timelineScrollState.isScrollInProgress,
+                isPlaying = latestIsPlaying,
+                isPlayheadScrubbing = latestIsPlayheadScrubbing,
+                isHoldPrecisionExpanded = latestIsHoldPrecisionExpanded,
+                isFramePrecisionExpanded = latestIsFramePrecisionExpanded,
+                isExpandingOrCollapsing = latestIsExpandingOrCollapsing,
+                anchorPlayheadUs = anchorUs,
+                lastFilmstripEmittedUs = lastFilmstripEmittedUs
+            )
+        }.collect { (anchorUs, shouldLock) ->
+            if (shouldLock) {
+                if (lastFilmstripEmittedUs != Long.MIN_VALUE && anchorUs != lastFilmstripEmittedUs) {
+                    lastFilmstripEmittedUs = Long.MIN_VALUE
+                }
+                val maxScroll = timelineScrollState.maxValue.coerceAtLeast(0)
+                val targetScroll = playheadUsToScrollPx(anchorUs, latestPxPerSecPx).coerceIn(0, maxScroll)
+                if (abs(timelineScrollState.value - targetScroll) >= 1) {
+                    programmaticScrollDepth += 1
+                    try {
+                        timelineScrollState.scrollTo(targetScroll)
+                    } finally {
+                        programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
+                    }
                 }
             }
+        }
+    }
+
+    LaunchedEffect(state.timelineZoom, pxPerSecPx, timelineScrollState.maxValue) {
+        val anchorUs = pendingPinchAnchorUs ?: return@LaunchedEffect
+        val maxScroll = timelineScrollState.maxValue.coerceAtLeast(0)
+        val targetScroll = playheadUsToScrollPx(anchorUs, pxPerSecPx).coerceIn(0, maxScroll)
+        pendingPinchAnchorUs = null
+        lastFilmstripEmittedUs = Long.MIN_VALUE
+        programmaticScrollDepth += 1
+        try {
+            timelineScrollState.scrollTo(targetScroll)
+        } finally {
+            programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
         }
     }
 
@@ -511,6 +538,7 @@ fun StudioTimelineSection(
         var wasUserScrolling = false
         var lastSteppedFrameUs = Long.MIN_VALUE
         var lastFilmstripMagnetUs = Long.MIN_VALUE
+        var cachedFilmstripSnapTargets: List<Long> = emptyList()
         snapshotFlow { timelineScrollState.value to timelineScrollState.isScrollInProgress }
             .collect { (scrollPx, inProgress) ->
                 val isProgrammaticNow = programmaticScrollDepth > 0
@@ -520,6 +548,18 @@ fun StudioTimelineSection(
                         isFilmstripScrolling = true
                         lastSteppedFrameUs = Long.MIN_VALUE
                         lastFilmstripMagnetUs = Long.MIN_VALUE
+                        cachedFilmstripSnapTargets = when {
+                            latestSnapEnabled -> collectTimelineSnapTargetsUs(
+                                project = latestProject,
+                                playheadUs = 0L,
+                                includePlayhead = false
+                            )
+                            latestBeatSnapEnabled -> collectProjectBeatMarkers(latestProject)
+                                .map { it.globalTimeUs }
+                                .distinct()
+                                .sorted()
+                            else -> emptyList()
+                        }
                         latestOnScrubStart()
                     }
                     val rawTargetUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
@@ -528,21 +568,16 @@ fun StudioTimelineSection(
                         if (snappedUs != lastSteppedFrameUs) {
                             lastSteppedFrameUs = snappedUs
                             lastFilmstripEmittedUs = snappedUs
-                            KimoHaptics.performSnapTick(view, state.hapticsEnabled)
+                            KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                             latestOnScrubToUs(snappedUs)
                         }
                     } else {
-                        if (latestSnapEnabled) {
-                            val targets = collectTimelineSnapTargetsUs(
-                                project = latestProject,
-                                playheadUs = rawTargetUs,
-                                includePlayhead = false
-                            )
+                        val targetUs = if ((latestSnapEnabled || latestBeatSnapEnabled) && cachedFilmstripSnapTargets.isNotEmpty()) {
                             val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density, magnetDp = 8f)
-                            val snap = snapEdgeMagneticallyUs(rawTargetUs, targets, thr)
+                            val snap = snapEdgeMagneticallyUs(rawTargetUs, cachedFilmstripSnapTargets, thr)
                             if (snap.didSnap && snap.snapLineUs != lastFilmstripMagnetUs) {
                                 lastFilmstripMagnetUs = snap.snapLineUs ?: Long.MIN_VALUE
-                                KimoHaptics.performSnapTick(view, state.hapticsEnabled)
+                                KimoHaptics.performSnapTick(view, latestHapticsEnabled)
                                 coroutineScope.launch {
                                     snapFlashAlpha.snapTo(1f)
                                     snapFlashAlpha.animateTo(0f, animationSpec = tween(durationMillis = 200))
@@ -550,20 +585,41 @@ fun StudioTimelineSection(
                             } else if (!snap.didSnap) {
                                 lastFilmstripMagnetUs = Long.MIN_VALUE
                             }
+                            snap.snappedUs.coerceIn(0L, latestTotalDurationUs)
+                        } else {
+                            rawTargetUs
                         }
-                        lastFilmstripEmittedUs = rawTargetUs
-                        latestOnScrubToUs(rawTargetUs)
+                        lastFilmstripEmittedUs = targetUs
+                        latestOnScrubToUs(targetUs)
                     }
                 } else if (!inProgress && wasUserScrolling) {
                     wasUserScrolling = false
                     lastSteppedFrameUs = Long.MIN_VALUE
                     lastFilmstripMagnetUs = Long.MIN_VALUE
+                    val releaseTargets = cachedFilmstripSnapTargets
+                    cachedFilmstripSnapTargets = emptyList()
                     if (!isProgrammaticNow && !isPlayheadScrubbing && !latestIsHoldPrecisionExpanded && activeDrag == null) {
                         val rawFinalUs = scrollPxToPlayheadUs(scrollPx, latestPxPerSecPx, latestTotalDurationUs)
                         val finalUs = if (latestIsLockedFramePrecision) {
                             snapUsToFrame(rawFinalUs, frameRate, latestTotalDurationUs)
+                        } else if ((latestSnapEnabled || latestBeatSnapEnabled) && releaseTargets.isNotEmpty()) {
+                            val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density, magnetDp = 8f)
+                            snapEdgeMagneticallyUs(rawFinalUs, releaseTargets, thr).snappedUs
+                                .coerceIn(0L, latestTotalDurationUs)
                         } else {
                             rawFinalUs
+                        }
+                        if (finalUs != rawFinalUs) {
+                            val snappedScrollPx = playheadUsToScrollPx(finalUs, latestPxPerSecPx)
+                                .coerceIn(0, timelineScrollState.maxValue.coerceAtLeast(0))
+                            if (abs(timelineScrollState.value - snappedScrollPx) >= 1) {
+                                programmaticScrollDepth += 1
+                                try {
+                                    timelineScrollState.scrollTo(snappedScrollPx)
+                                } finally {
+                                    programmaticScrollDepth = (programmaticScrollDepth - 1).coerceAtLeast(0)
+                                }
+                            }
                         }
                         lastFilmstripEmittedUs = finalUs
                         latestOnScrubEnd(finalUs)
@@ -590,6 +646,10 @@ fun StudioTimelineSection(
                 } else {
                     programmaticScrollDepth = (programmaticScrollDepth + delta).coerceAtLeast(0)
                 }
+            },
+            onZoomAnchorRequested = { anchorUs ->
+                lastFilmstripEmittedUs = Long.MIN_VALUE
+                pendingPinchAnchorUs = anchorUs
             }
         )
     }
@@ -610,7 +670,8 @@ fun StudioTimelineSection(
                     selectedClip = selectedClip,
                     isFramePrecisionExpanded = isFramePrecisionExpanded,
                     isLockedFramePrecision = isLockedFramePrecision,
-                    toggleLockedFramePrecision = toggleLockedFramePrecision
+                    toggleLockedFramePrecision = toggleLockedFramePrecision,
+                    onEditMarker = { editingMarker = it }
                 )
             }
 
@@ -625,7 +686,15 @@ fun StudioTimelineSection(
                     .clipToBounds()
                     .background(Color(0xFF0E1014))
             ) {
-                val viewportHeightDp = maxHeight.coerceAtLeast(156.dp)
+                val rulerHeightDp = 32.dp
+                val tracksViewportHeightDp = (maxHeight - rulerHeightDp).coerceAtLeast(124.dp)
+                val viewportWidthDp = (maxWidth - TRACK_HEADER_WIDTH - 1.dp).coerceAtLeast(220.dp)
+                val halfViewportDp = viewportWidthDp / 2f
+                val halfViewportPx = with(density) { halfViewportDp.toPx() }
+                val trackCanvasWidthDp: Dp = halfViewportDp +
+                    (pxPerSecDp * rulerSpec.canvasDurationSec).coerceAtLeast(24.dp) +
+                    halfViewportDp
+
                 val animatedTrackHeights: List<Dp> = rememberAnimatedTrackHeights(
                     dynamicTracks = dynamicTracks,
                     selectedTrackId = state.selectedTrackId,
@@ -636,212 +705,300 @@ fun StudioTimelineSection(
                 val animatedRowHeightsPx: List<Float> = with(density) {
                     animatedTrackHeights.map { it.toPx() }
                 }
+                val totalTrackAndLayerCount = visualElementLanes.size +
+                    depthTextLanes.size +
+                    dynamicTracks.size +
+                    if (activeDrag != null) 2 else 0
                 val rowsSumDp = animatedTrackHeights.fold(0.dp) { acc, h -> acc + h } +
-                    extraOverlayLayersHeightDp +
-                    (TRACK_ROW_SPACING * (dynamicTracks.size - 1).coerceAtLeast(0)) + 20.dp +
-                    if (activeDrag != null) 68.dp else 0.dp
+                    (OVERLAY_LAYER_TRACK_HEIGHT * (visualElementLanes.size + depthTextLanes.size)) +
+                    (if (activeDrag != null) 60.dp else 0.dp) +
+                    (TRACK_ROW_SPACING * (totalTrackAndLayerCount - 1).coerceAtLeast(0))
                 val verticalCenterPadDp = computeVerticalCenterPadDp(
-                    viewportHeightDp = viewportHeightDp.value,
+                    viewportHeightDp = tracksViewportHeightDp.value,
                     contentHeightDp = rowsSumDp.value
                 ).dp
-                val fullViewportTrackHeightDp = maxOf(rowsSumDp + verticalCenterPadDp * 2f, viewportHeightDp)
+                val fullViewportTrackHeightDp = maxOf(rowsSumDp + verticalCenterPadDp * 2f, tracksViewportHeightDp)
+                val displayedPlayheadUsProvider = remember {
+                    {
+                        if (latestIsPlayheadScrubbing || latestIsHoldPrecisionExpanded) {
+                            scrubbingPlayheadUs
+                        } else {
+                            latestPlayheadUsProvider()
+                        }
+                    }
+                }
+                val overlayMetrics = StudioTimelineOverlayMetrics(
+                    frameRate = frameRate,
+                    frameDurationUs = frameDurationUs,
+                    displayedPlayheadUsProvider = displayedPlayheadUsProvider,
+                    precisionExpandFraction = precisionExpandFraction,
+                    isHoldPrecisionExpanded = isHoldPrecisionExpanded,
+                    isLockedFramePrecision = isLockedFramePrecision,
+                    isFramePrecisionExpanded = isFramePrecisionExpanded,
+                    isPlayheadScrubbing = isPlayheadScrubbing,
+                    isFilmstripScrolling = isFilmstripScrolling,
+                    isRulerZooming = isRulerZooming,
+                    gestureOwner = gestureOwner,
+                    pxPerSecPx = pxPerSecPx,
+                    halfViewportPx = halfViewportPx,
+                    viewportWidthDp = viewportWidthDp,
+                    verticalCenterPadDp = verticalCenterPadDp,
+                    fullViewportTrackHeightDp = fullViewportTrackHeightDp,
+                    timelineScrollState = timelineScrollState,
+                    visibleKeyframeTimestampsUs = visibleKeyframeTimestampsUs,
+                    snapFlashAlpha = snapFlashAlpha,
+                    splitFlashAlpha = splitFlashAlpha,
+                    dynamicTracks = dynamicTracks
+                )
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(verticalRowsScroll),
-                    verticalArrangement = Arrangement.spacedBy(TRACK_ROW_SPACING)
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        StudioTimelineTrackGutter(
-                            dynamicTracks = dynamicTracks,
-                            visualElementLanes = visualElementLanes,
-                            depthTextLanes = depthTextLanes,
-                            showDepthTextLayer = showDepthTextLayer,
-                            isDepthTextSelected = state.isDepthTextSelected,
-                            selectedDepthTextId = state.selectedDepthTextId,
-                            selectedTrackId = state.selectedTrackId,
-                            selectedVisualElementId = state.selectedVisualElementId,
-                            pinnedTrackIds = pinnedTrackIds,
-                            activeDragTargetRowIndex = activeDrag?.targetRowIndex,
-                            animatedTrackHeights = animatedTrackHeights,
-                            verticalCenterPadDp = verticalCenterPadDp,
-                            hapticsEnabled = state.hapticsEnabled,
-                            onSelectVisualElementLayer = hostCallbacks.onSelectVisualElementLayer,
-                            onOpenPropsLayerDrawer = hostCallbacks.onOpenPropsLayerDrawer,
-                            onSelectDepthTextLayer = hostCallbacks.onSelectDepthTextLayer,
-                            onSelectDepthTextItem = hostCallbacks.onSelectDepthTextItem,
-                            onSelectClip = clipCallbacks.onSelectClip,
-                            onTogglePinTrack = { tid ->
-                                pinnedTrackIds = if (tid in pinnedTrackIds) pinnedTrackIds - tid else pinnedTrackIds + tid
-                            },
-                            onToggleTrackLock = hostCallbacks.onToggleTrackLock,
-                            onToggleTrackVisibility = hostCallbacks.onToggleTrackVisibility,
-                            onToggleTrackMute = hostCallbacks.onToggleTrackMute,
-                            onMoveTrackLayer = hostCallbacks.onMoveTrackLayer
-                        )
-
-                        Box(
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Sticky 32dp Time Ruler Header Row
+                        Row(
                             modifier = Modifier
-                                .width(0.8.dp)
-                                .height(fullViewportTrackHeightDp)
-                                .background(Color.White.copy(alpha = 0.08f))
-                        )
-
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clipToBounds()
+                                .fillMaxWidth()
+                                .height(rulerHeightDp)
                         ) {
-                            val viewportWidthDp = maxWidth.coerceAtLeast(220.dp)
-                            val halfViewportDp = viewportWidthDp / 2f
-                            val trackCanvasWidthDp: Dp = halfViewportDp +
-                                (pxPerSecDp * rulerSpec.canvasDurationSec).coerceAtLeast(24.dp) +
-                                halfViewportDp
-                            val displayedPlayheadUs = if (isPlayheadScrubbing || isHoldPrecisionExpanded) scrubbingPlayheadUs else state.playheadUs
-                            val halfViewportPx = with(density) { halfViewportDp.toPx() }
-                            val overlayMetrics = StudioTimelineOverlayMetrics(
-                                frameRate = frameRate,
-                                frameDurationUs = frameDurationUs,
-                                displayedPlayheadUs = displayedPlayheadUs,
-                                precisionExpandFraction = precisionExpandFraction,
-                                isHoldPrecisionExpanded = isHoldPrecisionExpanded,
-                                isLockedFramePrecision = isLockedFramePrecision,
-                                isFramePrecisionExpanded = isFramePrecisionExpanded,
-                                isPlayheadScrubbing = isPlayheadScrubbing,
-                                isFilmstripScrolling = isFilmstripScrolling,
-                                isRulerZooming = isRulerZooming,
-                                gestureOwner = gestureOwner,
-                                pxPerSecPx = pxPerSecPx,
-                                halfViewportPx = halfViewportPx,
-                                viewportWidthDp = viewportWidthDp,
-                                verticalCenterPadDp = verticalCenterPadDp,
-                                fullViewportTrackHeightDp = fullViewportTrackHeightDp,
-                                timelineScrollState = timelineScrollState,
-                                visibleKeyframeTimestampsUs = visibleKeyframeTimestampsUs,
-                                snapFlashAlpha = snapFlashAlpha,
-                                splitFlashAlpha = splitFlashAlpha,
-                                dynamicTracks = dynamicTracks
+                            Box(
+                                modifier = Modifier
+                                    .width(TRACK_HEADER_WIDTH)
+                                    .fillMaxHeight()
+                                    .background(Color(0xFF111318))
                             )
-
-                            StudioTimelineScrollableTracks(
-                                state = state,
-                                clipCallbacks = clipCallbacks,
-                                hostCallbacks = hostCallbacks,
-                                dynamicTracks = dynamicTracks,
-                                visualElementLanes = visualElementLanes,
-                                assetMap = assetMap,
-                                rulerSpec = rulerSpec,
-                                animatedTrackHeights = animatedTrackHeights,
-                                animatedRowHeightsPx = animatedRowHeightsPx,
-                                pinnedTrackIds = pinnedTrackIds,
-                                activeDrag = activeDrag,
-                                activeMagneticSnapUs = activeMagneticSnapUs,
-                                trackCanvasWidthDp = trackCanvasWidthDp,
-                                leadOffsetDp = halfViewportDp,
-                                trailOffsetDp = halfViewportDp,
-                                verticalCenterPadDp = verticalCenterPadDp,
-                                fullViewportTrackHeightDp = fullViewportTrackHeightDp,
-                                pxPerSecDp = pxPerSecDp,
-                                pxPerSecPx = pxPerSecPx,
-                                rowStepPx = rowStepPx,
-                                rowSpacingPx = rowSpacingPx,
-                                splitRecoilDp = (splitRecoilProgress.value * 4.5f).dp,
-                                precisionExpandFraction = precisionExpandFraction,
-                                isRulerZooming = isRulerZooming,
-                                isLockedFramePrecision = isLockedFramePrecision,
-                                gestureOwner = gestureOwner,
-                                timelineScrollState = timelineScrollState,
-                                onToggleLockedFramePrecision = toggleLockedFramePrecision,
-                                onProgrammaticScrollDelta = overlayActions.onResetProgrammaticScroll,
-                                onActiveMagneticSnapChange = { activeMagneticSnapUs = it },
-                                onActiveDragChange = { activeDrag = it },
-                                onClipTrimmingChange = { isClipTrimming = it }
+                            Box(
+                                modifier = Modifier
+                                    .width(0.8.dp)
+                                    .fillMaxHeight()
+                                    .background(Color.White.copy(alpha = 0.08f))
                             )
-
-                            StudioTimelinePrecisionRulerOverlay(
-                                state = state,
-                                callbacks = hostCallbacks,
-                                metrics = overlayMetrics,
-                                actions = overlayActions,
-                                modifier = Modifier.align(Alignment.TopCenter)
-                            )
-
-                            if (state.project.markers.isNotEmpty()) {
-                                StudioTimelineMarkerFlagsOverlay(
-                                    markers = state.project.markers,
-                                    metrics = overlayMetrics,
-                                    hapticsEnabled = state.hapticsEnabled,
-                                    onSeekToUs = hostCallbacks.onSeekToUs,
-                                    onEditMarker = { editingMarker = it },
-                                    modifier = Modifier.align(Alignment.TopStart)
-                                )
-                            }
-
-                            val interactiveBeats = remember(state.project.tracks) {
-                                collectProjectBeatMarkers(state.project)
-                            }
-                            if (interactiveBeats.isNotEmpty()) {
-                                val viewportWidthPx = with(density) { viewportWidthDp.toPx() }
-                                InteractiveTimelineBeatPinsOverlay(
-                                    beatEntries = interactiveBeats,
-                                    playheadUs = state.playheadUs,
-                                    beatSnapEnabled = state.beatSnapEnabled,
-                                    halfViewportPx = halfViewportPx,
-                                    viewportWidthPx = viewportWidthPx,
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clipToBounds()
+                                    .background(Color(0xFF0E1014))
+                            ) {
+                                StudioTimelineSecondsRuler(
+                                    rulerEndSec = rulerSpec.rulerEndSec,
+                                    majorStepSec = rulerSpec.majorStepSec,
+                                    showHalfTicks = rulerSpec.showHalfSecondTicks,
+                                    totalSec = rulerSpec.canvasDurationSec,
+                                    leadOffsetPx = halfViewportPx,
                                     pxPerSecPx = pxPerSecPx,
-                                    scrollXPx = timelineScrollState.value,
-                                    topPaddingDp = verticalCenterPadDp,
-                                    hapticsEnabled = state.hapticsEnabled,
-                                    onSeekToUs = { targetUs ->
-                                        hostCallbacks.onPauseForScrub()
-                                        hostCallbacks.onSeekToUs(targetUs)
-                                    },
-                                    onMoveBeatMarker = { trackId, clipId, beatIdx, nextOffsetUs ->
-                                        hostCallbacks.onMoveBeatMarker?.invoke(trackId, clipId, beatIdx, nextOffsetUs)
-                                    },
-                                    modifier = Modifier.align(Alignment.TopCenter)
+                                    scrollXPxProvider = { timelineScrollState.value },
+                                    gestureOwner = gestureOwner,
+                                    precisionExpandFraction = precisionExpandFraction,
+                                    isRulerZooming = isRulerZooming
                                 )
-                            }
 
-                            StudioTimelinePlayheadOverlay(
-                                state = state,
-                                callbacks = hostCallbacks,
-                                metrics = overlayMetrics,
-                                actions = overlayActions,
-                                modifier = Modifier.align(Alignment.TopCenter)
-                            )
-
-                            if (isPlayheadScrubbing || (isFramePrecisionExpanded && isFilmstripScrolling)) {
-                                StudioTimelineScrubOdometerBadge(
-                                    displayedPlayheadUs = displayedPlayheadUs,
-                                    frameRate = frameRate,
-                                    isFramePrecisionExpanded = isFramePrecisionExpanded,
+                                StudioTimelinePrecisionRulerOverlay(
+                                    state = state,
+                                    callbacks = hostCallbacks,
+                                    metrics = overlayMetrics,
+                                    actions = overlayActions,
                                     modifier = Modifier.align(Alignment.TopCenter)
                                 )
                             }
                         }
-                    }
-                }
 
-                val primaryVideoRowIndex = dynamicTracks.indexOfFirst { it.type == TrackType.VIDEO }
-                val primaryVideoTrackId = remember(state.project.tracks, dynamicTracks) {
-                    dynamicTracks.firstOrNull { it.type == TrackType.VIDEO }?.id
-                        ?: state.project.tracks.firstOrNull { it.type == TrackType.VIDEO }?.id
-                }
-                if (primaryVideoTrackId != null && activeDrag == null) {
-                    StudioTimelineFloatingQuickAddButton(
-                        primaryVideoTrackId = primaryVideoTrackId,
-                        primaryVideoRowIndex = primaryVideoRowIndex,
-                        animatedTrackHeights = animatedTrackHeights,
-                        verticalCenterPadDp = verticalCenterPadDp,
-                        extraOverlayLayersHeightDp = extraOverlayLayersHeightDp,
-                        viewportHeightDp = viewportHeightDp,
-                        verticalScrollPx = verticalRowsScroll.value,
-                        hapticsEnabled = state.hapticsEnabled,
-                        onAddInlineMediaToTrack = hostCallbacks.onAddInlineMediaToTrack,
-                        modifier = Modifier.align(Alignment.TopEnd)
-                    )
+                        // Vertically Scrollable Track & Gutter Area
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clipToBounds()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(verticalRowsScroll),
+                                verticalArrangement = Arrangement.spacedBy(TRACK_ROW_SPACING)
+                            ) {
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    StudioTimelineTrackGutter(
+                                        dynamicTracks = dynamicTracks,
+                                        visualElementLanes = visualElementLanes,
+                                        depthTextLanes = depthTextLanes,
+                                        isDepthTextSelected = state.isDepthTextSelected,
+                                        selectedDepthTextId = state.selectedDepthTextId,
+                                        selectedTrackId = state.selectedTrackId,
+                                        selectedVisualElementId = state.selectedVisualElementId,
+                                        pinnedTrackIds = pinnedTrackIds,
+                                        activeDragTargetRowIndex = activeDrag?.targetRowIndex,
+                                        animatedTrackHeights = animatedTrackHeights,
+                                        verticalCenterPadDp = verticalCenterPadDp,
+                                        hapticsEnabled = state.hapticsEnabled,
+                                        onSelectVisualElementLayer = hostCallbacks.onSelectVisualElementLayer,
+                                        onOpenPropsLayerDrawer = hostCallbacks.onOpenPropsLayerDrawer,
+                                        onSelectDepthTextLayer = hostCallbacks.onSelectDepthTextLayer,
+                                        onSelectDepthTextItem = hostCallbacks.onSelectDepthTextItem,
+                                        onSelectClip = clipCallbacks.onSelectClip,
+                                        onTogglePinTrack = { tid ->
+                                            pinnedTrackIds = if (tid in pinnedTrackIds) pinnedTrackIds - tid else pinnedTrackIds + tid
+                                        },
+                                        onToggleTrackLock = hostCallbacks.onToggleTrackLock,
+                                        onToggleTrackVisibility = hostCallbacks.onToggleTrackVisibility,
+                                        onToggleTrackMute = hostCallbacks.onToggleTrackMute,
+                                        onMoveTrackLayer = hostCallbacks.onMoveTrackLayer,
+                                        allVisualElements = state.project.visualElements,
+                                        onUpdateVisualElements = hostCallbacks.onUpdateVisualElements,
+                                        onUpdateDepthTypography = hostCallbacks.onUpdateDepthTypography,
+                                        onDisableDepthTypographyItems = hostCallbacks.onDisableDepthTypographyItems,
+                                        hasActiveDrag = activeDrag != null
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .width(0.8.dp)
+                                            .height(fullViewportTrackHeightDp)
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clipToBounds()
+                                    ) {
+                                        StudioTimelineScrollableTracks(
+                                            state = state,
+                                            clipCallbacks = clipCallbacks,
+                                            hostCallbacks = hostCallbacks,
+                                            dynamicTracks = dynamicTracks,
+                                            visualElementLanes = visualElementLanes,
+                                            assetMap = assetMap,
+                                            rulerSpec = rulerSpec,
+                                            animatedTrackHeights = animatedTrackHeights,
+                                            animatedRowHeightsPx = animatedRowHeightsPx,
+                                            pinnedTrackIds = pinnedTrackIds,
+                                            activeDrag = activeDrag,
+                                            activeMagneticSnapUs = activeMagneticSnapUs,
+                                            trackCanvasWidthDp = trackCanvasWidthDp,
+                                            leadOffsetDp = halfViewportDp,
+                                            trailOffsetDp = halfViewportDp,
+                                            verticalCenterPadDp = verticalCenterPadDp,
+                                            fullViewportTrackHeightDp = fullViewportTrackHeightDp,
+                                            pxPerSecDp = pxPerSecDp,
+                                            pxPerSecPx = pxPerSecPx,
+                                            rowStepPx = rowStepPx,
+                                            rowSpacingPx = rowSpacingPx,
+                                            splitRecoilDp = (splitRecoilProgress.value * 4.5f).dp,
+                                            precisionExpandFraction = precisionExpandFraction,
+                                            isRulerZooming = isRulerZooming,
+                                            isLockedFramePrecision = isLockedFramePrecision,
+                                            gestureOwner = gestureOwner,
+                                            timelineScrollState = timelineScrollState,
+                                            isChildDragLockingScroll = isClipTrimming || isBeatPinDragging || isOverlayItemDragging,
+                                            onPinchZoomRequested = { _, anchorUs ->
+                                                lastFilmstripEmittedUs = Long.MIN_VALUE
+                                                pendingPinchAnchorUs = anchorUs
+                                            },
+                                            onToggleLockedFramePrecision = toggleLockedFramePrecision,
+                                            onProgrammaticScrollDelta = overlayActions.onResetProgrammaticScroll,
+                                            onActiveMagneticSnapChange = { activeMagneticSnapUs = it },
+                                            onActiveDragChange = { activeDrag = it },
+                                            onClipTrimmingChange = { isClipTrimming = it },
+                                            onOverlayDragActiveChanged = { isOverlayItemDragging = it }
+                                        )
+                                    }
+                                }
+                            }
+
+                            val primaryVideoRowIndex = dynamicTracks.indexOfFirst { it.type == TrackType.VIDEO }
+                            val primaryVideoTrackId = remember(state.project.tracks, dynamicTracks) {
+                                dynamicTracks.firstOrNull { it.type == TrackType.VIDEO }?.id
+                                    ?: state.project.tracks.firstOrNull { it.type == TrackType.VIDEO }?.id
+                            }
+                            if (primaryVideoTrackId != null && activeDrag == null) {
+                                StudioTimelineFloatingQuickAddButton(
+                                    primaryVideoTrackId = primaryVideoTrackId,
+                                    primaryVideoRowIndex = primaryVideoRowIndex,
+                                    animatedTrackHeights = animatedTrackHeights,
+                                    verticalCenterPadDp = verticalCenterPadDp,
+                                    extraOverlayLayersHeightDp = extraOverlayLayersHeightDp,
+                                    viewportHeightDp = tracksViewportHeightDp,
+                                    verticalScrollPxProvider = { verticalRowsScroll.value },
+                                    hapticsEnabled = state.hapticsEnabled,
+                                    onAddInlineMediaToTrack = hostCallbacks.onAddInlineMediaToTrack,
+                                    modifier = Modifier.align(Alignment.TopEnd)
+                                )
+                            }
+                        }
+                    }
+
+                    // Viewport-pinned Flags, Beat Pins, Playhead Seam, and Scrub Odometer spanning sticky ruler + tracks
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = TRACK_HEADER_WIDTH + 0.8.dp)
+                            .clipToBounds()
+                    ) {
+                        if (state.project.markers.isNotEmpty()) {
+                            StudioTimelineMarkerFlagsOverlay(
+                                markers = state.project.markers,
+                                metrics = overlayMetrics,
+                                hapticsEnabled = state.hapticsEnabled,
+                                onSeekToUs = hostCallbacks.onSeekToUs,
+                                onEditMarker = { editingMarker = it },
+                                modifier = Modifier.align(Alignment.TopStart)
+                            )
+                        }
+
+                        val interactiveBeats = remember(state.project.tracks) {
+                            collectProjectBeatMarkers(state.project)
+                        }
+                        if (interactiveBeats.isNotEmpty()) {
+                            val viewportWidthPx = with(density) { viewportWidthDp.toPx() }
+                            val beatSnapTargetsProvider = remember {
+                                {
+                                    collectTimelineSnapTargetsUs(
+                                        project = latestProject,
+                                        playheadUs = latestPlayheadUsProvider(),
+                                        includePlayhead = true
+                                    )
+                                }
+                            }
+                            InteractiveTimelineBeatPinsOverlay(
+                                beatEntries = interactiveBeats,
+                                playheadUsProvider = latestPlayheadUsProvider,
+                                beatSnapEnabled = state.beatSnapEnabled,
+                                frameRate = frameRate,
+                                snapEnabled = state.snapEnabled,
+                                snapTargetsProvider = beatSnapTargetsProvider,
+                                onMagneticSnapChanged = { activeMagneticSnapUs = it },
+                                halfViewportPx = halfViewportPx,
+                                viewportWidthPx = viewportWidthPx,
+                                pxPerSecPx = pxPerSecPx,
+                                scrollXPxProvider = { timelineScrollState.value },
+                                hapticsEnabled = state.hapticsEnabled,
+                                onSeekToUs = { targetUs ->
+                                    hostCallbacks.onPauseForScrub()
+                                    hostCallbacks.onSeekToUs(targetUs)
+                                },
+                                onMoveBeatMarker = { trackId, clipId, beatIdx, nextOffsetUs ->
+                                    hostCallbacks.onMoveBeatMarker?.invoke(trackId, clipId, beatIdx, nextOffsetUs)
+                                },
+                                onPinDragActiveChanged = { isBeatPinDragging = it },
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+
+                        StudioTimelinePlayheadOverlay(
+                            state = state,
+                            callbacks = hostCallbacks,
+                            metrics = overlayMetrics,
+                            actions = overlayActions,
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        )
+
+                        if (isPlayheadScrubbing || (isFramePrecisionExpanded && isFilmstripScrolling)) {
+                            StudioTimelineScrubOdometerBadge(
+                                displayedPlayheadUsProvider = displayedPlayheadUsProvider,
+                                frameRate = frameRate,
+                                isFramePrecisionExpanded = isFramePrecisionExpanded,
+                                modifier = Modifier.align(Alignment.TopCenter)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -881,7 +1038,8 @@ private fun StudioTimelineHeaderBars(
     selectedClip: EditorClip?,
     isFramePrecisionExpanded: Boolean,
     isLockedFramePrecision: Boolean,
-    toggleLockedFramePrecision: () -> Unit
+    toggleLockedFramePrecision: () -> Unit,
+    onEditMarker: (TimelineMarker) -> Unit
 ) {
     if (state.compoundBreadcrumbLabels.isNotEmpty()) {
         StudioCompoundBreadcrumbBar(
@@ -905,6 +1063,20 @@ private fun StudioTimelineHeaderBars(
         else internalStoryboardMode = !internalStoryboardMode
     }
 
+    val latestPlayheadUsProvider by rememberUpdatedState(state.playheadUsProvider)
+    val prevBeatEntry by remember(projectBeatEntries) {
+        derivedStateOf {
+            val nowUs = latestPlayheadUsProvider()
+            projectBeatEntries.lastOrNull { it.globalTimeUs < nowUs - 30_000L }
+        }
+    }
+    val nextBeatEntry by remember(projectBeatEntries) {
+        derivedStateOf {
+            val nowUs = latestPlayheadUsProvider()
+            projectBeatEntries.firstOrNull { it.globalTimeUs > nowUs + 30_000L }
+        }
+    }
+
     StudioSlimTimelineControlStrip(
         selectedClip = selectedClip,
         selectedTrackId = state.selectedTrackId,
@@ -924,7 +1096,7 @@ private fun StudioTimelineHeaderBars(
         onToggleSnap = hostCallbacks.onToggleSnap,
         onToggleRipple = hostCallbacks.onToggleRipple,
         onToggleAudioEnvelopeEditMode = hostCallbacks.onToggleAudioEnvelopeEditMode,
-        onAddMarkerAtPlayhead = hostCallbacks.onAddMarkerAtUs?.let { addFn -> { addFn(state.playheadUs) } },
+        onAddMarkerAtPlayhead = hostCallbacks.onAddMarkerAtUs?.let { addFn -> { addFn(latestPlayheadUsProvider()) } },
         onToggleCompoundMultiSelectMode = clipCallbacks.onToggleCompoundMultiSelectMode,
         onCreateCompoundFromMultiSelect = clipCallbacks.onCreateCompoundFromMultiSelect,
         onEnterSelectedCompound = if (state.selectedTrackId != null && selectedClip != null && selectedClip.compoundSpecId != null) {
@@ -945,19 +1117,25 @@ private fun StudioTimelineHeaderBars(
         beatSnapEnabled = state.beatSnapEnabled,
         beatMarkerCount = projectBeatEntries.size,
         onToggleBeatSnap = hostCallbacks.onToggleBeatSnap,
-        onToggleBeatMarkerAtPlayhead = hostCallbacks.onToggleBeatMarkerAtPlayhead?.let { fn -> { fn(state.playheadUs) } },
-        onJumpToPrevBeat = projectBeatEntries.lastOrNull { it.globalTimeUs < state.playheadUs - 30_000L }?.let { prev ->
+        onToggleBeatMarkerAtPlayhead = hostCallbacks.onToggleBeatMarkerAtPlayhead?.let { fn -> { fn(latestPlayheadUsProvider()) } },
+        onJumpToPrevBeat = prevBeatEntry?.let { prev ->
             {
                 hostCallbacks.onPauseForScrub()
                 hostCallbacks.onSeekToUs(prev.globalTimeUs)
             }
         },
-        onJumpToNextBeat = projectBeatEntries.firstOrNull { it.globalTimeUs > state.playheadUs + 30_000L }?.let { next ->
+        onJumpToNextBeat = nextBeatEntry?.let { next ->
             {
                 hostCallbacks.onPauseForScrub()
                 hostCallbacks.onSeekToUs(next.globalTimeUs)
             }
-        }
+        },
+        markers = state.project.markers,
+        onSeekToMarker = { marker ->
+            hostCallbacks.onPauseForScrub()
+            hostCallbacks.onSeekToUs(marker.timeUs)
+        },
+        onEditMarker = onEditMarker
     )
 
     if (effectiveStoryboardMode) {

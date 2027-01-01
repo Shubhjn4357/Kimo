@@ -106,14 +106,15 @@ fun StudioCompoundBreadcrumbBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Surface(
+                    onClick = {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onJumpToLevel(-1)
+                    },
                     shape = CircleShape,
                     color = Color.White.copy(alpha = 0.08f),
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onJumpToLevel(-1)
-                        }
+                        .minimumInteractiveComponentSize()
+                        .defaultMinSize(minHeight = 28.dp)
                         .testTag("compound_breadcrumb_root")
                 ) {
                     Text(
@@ -134,15 +135,17 @@ fun StudioCompoundBreadcrumbBar(
                     )
                     val isLeaf = index == breadcrumbLabels.lastIndex
                     Surface(
+                        onClick = {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onJumpToLevel(index)
+                        },
+                        enabled = !isLeaf,
                         shape = CircleShape,
                         color = if (isLeaf) CompoundTeal.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
                         border = if (isLeaf && !LocalStudioBorderless.current) BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.7f)) else null,
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable(enabled = !isLeaf) {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onJumpToLevel(index)
-                            }
+                            .minimumInteractiveComponentSize()
+                            .defaultMinSize(minHeight = 28.dp)
                             .testTag("compound_breadcrumb_node_$index")
                     ) {
                         Text(
@@ -166,6 +169,7 @@ fun StudioCompoundBreadcrumbBar(
                 color = KimoPalette.StudioSurfaceElevated,
                 border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)) else null,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .defaultMinSize(minHeight = 28.dp)
                     .testTag("compound_breadcrumb_ungroup")
             ) {
@@ -195,177 +199,6 @@ fun StudioCompoundBreadcrumbBar(
                     fontWeight = FontWeight.Bold,
                     color = KimoPalette.TimelineOnCompoundDark,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun StudioTrimModeAndCompoundPills(
-    trimMode: TimelineTrimMode,
-    onTrimModeChange: ((TimelineTrimMode) -> Unit)?,
-    isCompoundMultiSelectMode: Boolean,
-    selectedMultiCount: Int,
-    onToggleCompoundMultiSelectMode: ((Boolean) -> Unit)?,
-    onCreateCompound: (() -> Unit)?,
-    selectedClip: EditorClip?,
-    onEnterSelectedCompound: (() -> Unit)?,
-    onUngroupSelectedCompound: (() -> Unit)?,
-    hapticsEnabled: Boolean
-) {
-    val view = LocalView.current
-
-    if (onTrimModeChange != null) {
-        Surface(
-            shape = CircleShape,
-            color = KimoPalette.CameraHudSurface,
-            border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)) else null,
-            modifier = Modifier
-                .defaultMinSize(minHeight = 28.dp)
-                .testTag("timeline_trim_mode_selector")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                TimelineTrimMode.entries.forEach { mode ->
-                    val active = trimMode == mode
-                    val accentColor = when (mode) {
-                        TimelineTrimMode.NORMAL -> Color.White
-                        TimelineTrimMode.SLIP -> SlipCyan
-                        TimelineTrimMode.SLIDE -> SlideAmber
-                    }
-                    Surface(
-                        onClick = {
-                            KimoHaptics.performSnapTick(view, hapticsEnabled)
-                            onTrimModeChange(mode)
-                        },
-                        shape = CircleShape,
-                        color = if (active) accentColor.copy(alpha = 0.2f) else Color.Transparent,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .defaultMinSize(minHeight = 24.dp)
-                            .testTag("trim_mode_${mode.name.lowercase()}")
-                    ) {
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) accentColor else Color.White.copy(alpha = 0.65f),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (onToggleCompoundMultiSelectMode != null) {
-        Surface(
-            onClick = {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onToggleCompoundMultiSelectMode(!isCompoundMultiSelectMode)
-            },
-            shape = CircleShape,
-            color = if (isCompoundMultiSelectMode) CompoundTeal.copy(alpha = 0.22f) else KimoPalette.CameraTraySurface,
-            border = if (!LocalStudioBorderless.current) {
-                BorderStroke(
-                    width = 1.dp,
-                    color = if (isCompoundMultiSelectMode) CompoundTeal else Color.White.copy(alpha = 0.16f)
-                )
-            } else {
-                null
-            },
-            modifier = Modifier
-                .defaultMinSize(minHeight = 28.dp)
-                .testTag("timeline_multiselect_toggle")
-        ) {
-            Text(
-                text = if (isCompoundMultiSelectMode) "Cancel Select" else "Select",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isCompoundMultiSelectMode) CompoundTeal else Color.White.copy(alpha = 0.78f),
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-            )
-        }
-    }
-
-    if (isCompoundMultiSelectMode && selectedMultiCount > 0 && onCreateCompound != null) {
-        Surface(
-            onClick = {
-                KimoHaptics.performConfirm(view, hapticsEnabled)
-                onCreateCompound()
-            },
-            shape = CircleShape,
-            color = CompoundTeal,
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .defaultMinSize(minHeight = 28.dp)
-                .testTag("timeline_create_compound_pill")
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = EditorIcons.Layers,
-                    contentDescription = "Create Compound Clip",
-                    tint = KimoPalette.TimelineOnCompoundDark,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = "Compound ($selectedMultiCount)",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = KimoPalette.TimelineOnCompoundDark
-                )
-            }
-        }
-    } else if (selectedClip?.compoundSpecId != null) {
-        if (onEnterSelectedCompound != null) {
-            Surface(
-                onClick = {
-                    KimoHaptics.performConfirm(view, hapticsEnabled)
-                    onEnterSelectedCompound()
-                },
-                shape = CircleShape,
-                color = CompoundTeal.copy(alpha = 0.22f),
-                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, CompoundTeal) else null,
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 28.dp)
-                    .testTag("timeline_enter_compound_pill")
-            ) {
-                Text(
-                    text = "Enter",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = CompoundTeal,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                )
-            }
-        }
-        if (onUngroupSelectedCompound != null) {
-            Surface(
-                onClick = {
-                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                    onUngroupSelectedCompound()
-                },
-                shape = CircleShape,
-                color = KimoPalette.CameraTraySurface,
-                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, CompoundTeal.copy(alpha = 0.55f)) else null,
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 28.dp)
-                    .testTag("timeline_ungroup_compound_pill")
-            ) {
-                Text(
-                    text = "Ungroup",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                 )
             }
         }

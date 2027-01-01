@@ -17,10 +17,10 @@ import com.kimo.core.model.TimelineMarkerType
 import com.kimo.core.model.TimelineTrimMode
 import com.kimo.core.visualelements.VisualElement
 
-internal val COMPACT_TRACK_HEIGHT = 44.dp
+internal val COMPACT_TRACK_HEIGHT = 48.dp
 internal val EXPANDED_TRACK_HEIGHT = 56.dp
 internal val TRACK_ROW_SPACING = 3.dp
-internal val TRACK_HEADER_WIDTH = 44.dp
+internal val TRACK_HEADER_WIDTH = 48.dp
 
 internal data class ActiveClipDragState(
     val sourceTrackId: String,
@@ -40,9 +40,9 @@ internal enum class TimelineGestureOwner {
 }
 
 @Immutable
-class StudioTimelineCoreState(
+data class StudioTimelineCoreState(
     val project: EditorProject,
-    val playheadUs: Long,
+    val playheadUs: Long = 0L,
     val totalDurationUs: Long,
     val selectedTrackId: String?,
     val selectedClipId: String?,
@@ -149,6 +149,7 @@ class StudioTimelineHostCallbacks(
     val onSelectDepthTextLayer: (() -> Unit)? = null,
     val onSelectDepthTextItem: ((DepthTypographySpec) -> Unit)? = null,
     val onUpdateDepthTypography: ((DepthTypographySpec) -> Unit)? = null,
+    val onDisableDepthTypographyItems: ((Set<String>) -> Unit)? = null,
     val onMoveTrackLayer: ((trackId: String, moveUp: Boolean) -> Unit)? = null,
     val onSelectVisualElementLayer: ((VisualElement) -> Unit)? = null,
     val onOpenPropsLayerDrawer: (() -> Unit)? = null,
@@ -158,7 +159,7 @@ class StudioTimelineHostCallbacks(
 internal class StudioTimelineOverlayMetrics(
     val frameRate: Int,
     val frameDurationUs: Long,
-    val displayedPlayheadUs: Long,
+    val displayedPlayheadUsProvider: () -> Long,
     val precisionExpandFraction: Float,
     val isHoldPrecisionExpanded: Boolean,
     val isLockedFramePrecision: Boolean,
@@ -188,7 +189,8 @@ internal class StudioTimelineOverlayActions(
     val getScrubbingPlayheadUs: () -> Long,
     val toggleLockedFramePrecision: () -> Unit,
     val onEditMarker: (TimelineMarker) -> Unit,
-    val onResetProgrammaticScroll: (Int) -> Unit
+    val onResetProgrammaticScroll: (Int) -> Unit,
+    val onZoomAnchorRequested: (Long) -> Unit
 )
 
 internal fun formatTimelineClock(timeUs: Long): String {

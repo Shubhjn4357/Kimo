@@ -94,6 +94,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.kimo.design.tokens.KimoPalette
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -320,6 +323,7 @@ fun StudioInteractiveCanvas(
     cutoutBrushRadiusNorm: Float = 0.065f,
     onCommitManualCutoutStroke: ((com.kimo.core.model.CutoutBrushStroke) -> Unit)? = null,
     onCutoutBrushIsAddChange: ((Boolean) -> Unit)? = null,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -456,6 +460,9 @@ fun StudioInteractiveCanvas(
     }
 
     var showLayerHierarchyMenu by remember { mutableStateOf(false) }
+    var lastTapTimeMs by remember { mutableStateOf(0L) }
+    var lastTapTargetId by remember { mutableStateOf<String?>(null) }
+    var lastTapPos by remember { mutableStateOf(Offset.Zero) }
 
     // Smooth 60fps local transform states for clips, captions, and depth title
     var rawTransform by remember {
@@ -670,12 +677,25 @@ fun StudioInteractiveCanvas(
         }
     }
 
-    fun applyGestureTransform(nextRaw: TransformSpec, saveNow: Boolean): TransformSpec {
+    fun applyGestureTransform(
+        nextRaw: TransformSpec,
+        saveNow: Boolean,
+        isBaseVideo: Boolean = false
+    ): TransformSpec {
         val normalizedDeg = normalizeAngleDegrees(nextRaw.rotationDegrees)
-        val clampedX = nextRaw.translateX.coerceIn(-1.0f, 1.0f)
-        val clampedY = nextRaw.translateY.coerceIn(-1.0f, 1.0f)
         val clampedSx = nextRaw.scaleX.coerceIn(0.20f, 3.5f)
         val clampedSy = nextRaw.scaleY.coerceIn(0.20f, 3.5f)
+        val (clampedX, clampedY) = if (isBaseVideo) {
+            clampBaseVideoPan(
+                translateX = nextRaw.translateX,
+                translateY = nextRaw.translateY,
+                scaleX = clampedSx,
+                scaleY = clampedSy,
+                rotationDegrees = normalizedDeg
+            )
+        } else {
+            nextRaw.translateX.coerceIn(-1.0f, 1.0f) to nextRaw.translateY.coerceIn(-1.0f, 1.0f)
+        }
         val normalizedRaw = nextRaw.copy(
             translateX = clampedX,
             translateY = clampedY,
@@ -685,31 +705,66 @@ fun StudioInteractiveCanvas(
         )
         rawTransform = normalizedRaw
 
-        // Crisp center-only magnetic snap (prevents sticky third/edge deadzones trapping drags)
-        val centerSnapThreshold = 0.015f
-        val snapX = abs(clampedX) <= centerSnapThreshold
-        val snapY = abs(clampedY) <= centerSnapThreshold
-        val resolvedX = if (snapX) 0f else clampedX
-        val resolvedY = if (snapY) 0f else clampedY
-        val nextGuideX: Float? = if (snapX) 0f else null
-        val nextGuideY: Float? = if (snapY) 0f else null
+        val activeClipId = activeTransformClipId
+        val otherCentersX = if (isBaseVideo) {
+            emptyList()
+        } else {
+            buildList {
+                latestHitTestLayers.forEach { (layer, tr) ->
+                    if (layer.trackType != TrackType.VIDEO && layer.clip.id != activeClipId) {
+                        add(tr.translateX)
+                    }
+                }
+                if (latestActiveSubtitleCue != null) {
+                    add(latestLiveSubtitleStyle.horizontalPosition - 0.5f)
+                }
+                if (latestIsDepthTitleActive) {
+                    add(latestLiveDepthSpec.horizontalBias - 0.5f)
+                }
+            }
+        }
+        val otherCentersY = if (isBaseVideo) {
+            emptyList()
+        } else {
+            buildList {
+                latestHitTestLayers.forEach { (layer, tr) ->
+                    if (layer.trackType != TrackType.VIDEO && layer.clip.id != activeClipId) {
+                        add(tr.translateY)
+                    }
+                }
+                if (latestActiveSubtitleCue != null) {
+                    add(latestLiveSubtitleStyle.verticalPosition - 0.5f)
+                }
+                if (latestIsDepthTitleActive) {
+                    add(latestLiveDepthSpec.verticalBias - 0.5f)
+                }
+            }
+        }
+
+        val snap = computeSmartSnap(
+            rawOffsetX = clampedX,
+            rawOffsetY = clampedY,
+            includeSafeZone = showSafeZoneOverlay && !isBaseVideo,
+            otherLayerCentersX = otherCentersX,
+            otherLayerCentersY = otherCentersY
+        )
         val cardinalSnap = snapAngleToCardinal(normalizedDeg, thresholdDeg = 2.5f)
 
         val finalTransform = normalizedRaw.copy(
-            translateX = resolvedX,
-            translateY = resolvedY,
+            translateX = snap.offsetX,
+            translateY = snap.offsetY,
             rotationDegrees = cardinalSnap.first
         )
-        if ((nextGuideX != null && nextGuideX != snappedGuideX) ||
-            (nextGuideY != null && nextGuideY != snappedGuideY) ||
+        if ((snap.guideX != null && snap.guideX != snappedGuideX) ||
+            (snap.guideY != null && snap.guideY != snappedGuideY) ||
             (cardinalSnap.second != null && cardinalSnap.second != snappedRotationAngle)
         ) {
             KimoHaptics.performSnapTick(view, hapticsEnabled)
         }
-        snappedGuideX = nextGuideX
-        snappedGuideY = nextGuideY
-        showHorizontalGuide = nextGuideX == 0f
-        showVerticalGuide = nextGuideY == 0f
+        snappedGuideX = snap.guideX
+        snappedGuideY = snap.guideY
+        showHorizontalGuide = snap.guideX != null
+        showVerticalGuide = snap.guideY != null
         snappedRotationAngle = cardinalSnap.second
         liveTransform = finalTransform
         if (saveNow) {
@@ -762,14 +817,20 @@ fun StudioInteractiveCanvas(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = {
-                    specialCanvasSelection = null
-                    showLayerHierarchyMenu = false
-                    latestOnSelectVisualElement?.invoke(null)
-                    latestOnSelectClip(null, null)
-                })
-            },
+            .then(
+                if (!isFullscreen) {
+                    Modifier.pointerInput(Unit) {
+                        detectTapGestures(onTap = {
+                            specialCanvasSelection = null
+                            showLayerHierarchyMenu = false
+                            latestOnSelectVisualElement?.invoke(null)
+                            latestOnSelectClip(null, null)
+                        })
+                    }
+                } else {
+                    Modifier
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         val safeRatio = ratio.coerceIn(0.42f, 2.50f)
@@ -813,8 +874,8 @@ fun StudioInteractiveCanvas(
                     // Unified strict-hierarchy canvas gesture controller:
                     // Priority: 1. Caption -> 2. Text -> 3. Overlay/Sticker -> 4. Depth Title -> 5. Background Video
                     // Supports 1-finger drag, 2-finger pinch-zoom, and 2-finger rotate on EVERY layer type.
-                    .pointerInput(isDoodleDrawMode, isMaskEditMode, isChromaEyedropperActive, isScreenDemoFocusPickMode, isManualCutoutBrushMode) {
-                        if (isDoodleDrawMode || isMaskEditMode || isChromaEyedropperActive || isScreenDemoFocusPickMode || isManualCutoutBrushMode) return@pointerInput
+                    .pointerInput(isFullscreen, isDoodleDrawMode, isMaskEditMode, isChromaEyedropperActive, isScreenDemoFocusPickMode, isManualCutoutBrushMode) {
+                        if (isFullscreen || isDoodleDrawMode || isMaskEditMode || isChromaEyedropperActive || isScreenDemoFocusPickMode || isManualCutoutBrushMode) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             showLayerHierarchyMenu = false
@@ -969,6 +1030,8 @@ fun StudioInteractiveCanvas(
                                 }
                             }
 
+                            val downTimeMs = System.currentTimeMillis()
+                            var openedLongPressLayerPicker = false
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val pressedCount = event.changes.count { it.pressed }
@@ -1014,6 +1077,18 @@ fun StudioInteractiveCanvas(
                                     val movedPx = hypot(totalPan.x.toDouble(), totalPan.y.toDouble()).toFloat()
                                     val zoomedEnough = abs(1f - totalZoom) > 0.015f
                                     val rotatedEnough = abs(totalRotation) > 1.2f
+                                    if (!hadMultiTouch &&
+                                        !openedLongPressLayerPicker &&
+                                        movedPx <= touchSlop &&
+                                        hitsAtDown.size > 1 &&
+                                        (System.currentTimeMillis() - downTimeMs) >= viewConfiguration.longPressTimeoutMillis
+                                    ) {
+                                        openedLongPressLayerPicker = true
+                                        KimoHaptics.performConfirm(view, hapticsEnabled)
+                                        showLayerHierarchyMenu = true
+                                        event.changes.forEach { if (it.pressed) it.consume() }
+                                        break
+                                    }
                                     if (movedPx > touchSlop || zoomedEnough || rotatedEnough || hadMultiTouch) {
                                         pastTouchSlop = true
                                         gestureTarget?.let { selectAndBeginTarget(it) }
@@ -1024,36 +1099,61 @@ fun StudioInteractiveCanvas(
                                     val target = gestureTarget
                                     if (target != null && (panChange != Offset.Zero || zoomChange != 1f || rotationChange != 0f)) {
                                         transformed = true
+                                        val otherX = buildList {
+                                            latestHitTestLayers.forEach { (layer, tr) ->
+                                                if (layer.trackType != TrackType.VIDEO) add(tr.translateX)
+                                            }
+                                            if (target !is CanvasInteractiveTarget.SubtitleTarget && latestActiveSubtitleCue != null) {
+                                                add(latestLiveSubtitleStyle.horizontalPosition - 0.5f)
+                                            }
+                                            if (target !is CanvasInteractiveTarget.DepthTitleTarget && latestIsDepthTitleActive) {
+                                                add(latestLiveDepthSpec.horizontalBias - 0.5f)
+                                            }
+                                        }
+                                        val otherY = buildList {
+                                            latestHitTestLayers.forEach { (layer, tr) ->
+                                                if (layer.trackType != TrackType.VIDEO) add(tr.translateY)
+                                            }
+                                            if (target !is CanvasInteractiveTarget.SubtitleTarget && latestActiveSubtitleCue != null) {
+                                                add(latestLiveSubtitleStyle.verticalPosition - 0.5f)
+                                            }
+                                            if (target !is CanvasInteractiveTarget.DepthTitleTarget && latestIsDepthTitleActive) {
+                                                add(latestLiveDepthSpec.verticalBias - 0.5f)
+                                            }
+                                        }
                                         when (target) {
                                             is CanvasInteractiveTarget.SubtitleTarget -> {
                                                 rawSubX = (rawSubX + panChange.x / wPx).coerceIn(0.05f, 0.95f)
                                                 rawSubY = (rawSubY + panChange.y / hPx).coerceIn(0.05f, 0.95f)
                                                 rawSubRot = (rawSubRot + rotationChange).coerceIn(-45f, 45f)
                                                 rawSubFontSize = (rawSubFontSize * zoomChange).coerceIn(10f, 36f)
-                                                val snapX = abs(rawSubX - 0.5f) < 0.015f
-                                                val snapY = abs(rawSubY - 0.5f) < 0.015f
+                                                val snap = computeSmartSnap(
+                                                    rawOffsetX = rawSubX - 0.5f,
+                                                    rawOffsetY = rawSubY - 0.5f,
+                                                    includeSafeZone = showSafeZoneOverlay,
+                                                    otherLayerCentersX = otherX,
+                                                    otherLayerCentersY = otherY
+                                                )
                                                 val snapRot = abs(rawSubRot) < 2.5f
-                                                val nextGuideX = if (snapX) 0f else null
-                                                val nextGuideY = if (snapY) 0f else null
                                                 val nextSnapRot = if (snapRot) 0 else null
-                                                if ((nextGuideX != null && nextGuideX != snappedGuideX) ||
-                                                    (nextGuideY != null && nextGuideY != snappedGuideY) ||
+                                                if ((snap.guideX != null && snap.guideX != snappedGuideX) ||
+                                                    (snap.guideY != null && snap.guideY != snappedGuideY) ||
                                                     (nextSnapRot != null && nextSnapRot != snappedRotationAngle)
                                                 ) {
                                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                                 }
                                                 val nextStyle = latestLiveSubtitleStyle.copy(
-                                                    horizontalPosition = if (snapX) 0.5f else rawSubX,
-                                                    verticalPosition = if (snapY) 0.5f else rawSubY,
+                                                    horizontalPosition = (0.5f + snap.offsetX).coerceIn(0.05f, 0.95f),
+                                                    verticalPosition = (0.5f + snap.offsetY).coerceIn(0.05f, 0.95f),
                                                     fontSizeSp = rawSubFontSize,
                                                     rotationDegrees = if (snapRot) 0f else rawSubRot
                                                 )
                                                 committedSubtitleStyle = nextStyle
                                                 liveSubtitleStyle = nextStyle
-                                                snappedGuideX = nextGuideX
-                                                snappedGuideY = nextGuideY
-                                                showHorizontalGuide = nextGuideX == 0f
-                                                showVerticalGuide = nextGuideY == 0f
+                                                snappedGuideX = snap.guideX
+                                                snappedGuideY = snap.guideY
+                                                showHorizontalGuide = snap.guideX != null
+                                                showVerticalGuide = snap.guideY != null
                                                 snappedRotationAngle = nextSnapRot
                                             }
                                             is CanvasInteractiveTarget.DepthTitleTarget -> {
@@ -1061,30 +1161,33 @@ fun StudioInteractiveCanvas(
                                                 rawDepthY = (rawDepthY + panChange.y / hPx).coerceIn(0.05f, 0.95f)
                                                 rawDepthRot = (rawDepthRot + rotationChange).coerceIn(-45f, 45f)
                                                 rawDepthScale = (rawDepthScale * zoomChange).coerceIn(0.55f, 1.85f)
-                                                val snapX = abs(rawDepthX - 0.5f) < 0.015f
-                                                val snapY = abs(rawDepthY - 0.5f) < 0.015f
+                                                val snap = computeSmartSnap(
+                                                    rawOffsetX = rawDepthX - 0.5f,
+                                                    rawOffsetY = rawDepthY - 0.5f,
+                                                    includeSafeZone = showSafeZoneOverlay,
+                                                    otherLayerCentersX = otherX,
+                                                    otherLayerCentersY = otherY
+                                                )
                                                 val snapRot = abs(rawDepthRot) < 2.5f
-                                                val nextGuideX = if (snapX) 0f else null
-                                                val nextGuideY = if (snapY) 0f else null
                                                 val nextSnapRot = if (snapRot) 0 else null
-                                                if ((nextGuideX != null && nextGuideX != snappedGuideX) ||
-                                                    (nextGuideY != null && nextGuideY != snappedGuideY) ||
+                                                if ((snap.guideX != null && snap.guideX != snappedGuideX) ||
+                                                    (snap.guideY != null && snap.guideY != snappedGuideY) ||
                                                     (nextSnapRot != null && nextSnapRot != snappedRotationAngle)
                                                 ) {
                                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                                 }
                                                 val nextDepth = latestLiveDepthSpec.copy(
-                                                    horizontalBias = if (snapX) 0.5f else rawDepthX,
-                                                    verticalBias = if (snapY) 0.5f else rawDepthY,
+                                                    horizontalBias = (0.5f + snap.offsetX).coerceIn(0.05f, 0.95f),
+                                                    verticalBias = (0.5f + snap.offsetY).coerceIn(0.05f, 0.95f),
                                                     scaleFactor = rawDepthScale,
                                                     rotationDegrees = if (snapRot) 0f else rawDepthRot
                                                 )
                                                 committedDepthSpec = nextDepth
                                                 liveDepthSpec = nextDepth
-                                                snappedGuideX = nextGuideX
-                                                snappedGuideY = nextGuideY
-                                                showHorizontalGuide = nextGuideX == 0f
-                                                showVerticalGuide = nextGuideY == 0f
+                                                snappedGuideX = snap.guideX
+                                                snappedGuideY = snap.guideY
+                                                showHorizontalGuide = snap.guideX != null
+                                                showVerticalGuide = snap.guideY != null
                                                 snappedRotationAngle = nextSnapRot
                                             }
                                             is CanvasInteractiveTarget.VisualElementTarget -> {
@@ -1093,29 +1196,32 @@ fun StudioInteractiveCanvas(
                                                 rawElY = (rawElY + panChange.y / hPx).coerceIn(0.05f, 0.95f)
                                                 rawElRot = normalizeAngleDegrees(rawElRot + rotationChange)
                                                 rawElScale = (rawElScale * zoomChange).coerceIn(0.35f, 2.8f)
-                                                val snapX = abs(rawElX - 0.5f) < 0.015f
-                                                val snapY = abs(rawElY - 0.5f) < 0.015f
+                                                val snap = computeSmartSnap(
+                                                    rawOffsetX = rawElX - 0.5f,
+                                                    rawOffsetY = rawElY - 0.5f,
+                                                    includeSafeZone = showSafeZoneOverlay,
+                                                    otherLayerCentersX = otherX,
+                                                    otherLayerCentersY = otherY
+                                                )
                                                 val cardinalSnap = snapAngleToCardinal(rawElRot, thresholdDeg = 2.5f)
-                                                val nextGuideX = if (snapX) 0f else null
-                                                val nextGuideY = if (snapY) 0f else null
-                                                if ((nextGuideX != null && nextGuideX != snappedGuideX) ||
-                                                    (nextGuideY != null && nextGuideY != snappedGuideY) ||
+                                                if ((snap.guideX != null && snap.guideX != snappedGuideX) ||
+                                                    (snap.guideY != null && snap.guideY != snappedGuideY) ||
                                                     (cardinalSnap.second != null && cardinalSnap.second != snappedRotationAngle)
                                                 ) {
                                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                                 }
                                                 val nextEl = base.copy(
-                                                    x = if (snapX) 0.5f else rawElX,
-                                                    y = if (snapY) 0.5f else rawElY,
+                                                    x = (0.5f + snap.offsetX).coerceIn(0.05f, 0.95f),
+                                                    y = (0.5f + snap.offsetY).coerceIn(0.05f, 0.95f),
                                                     scale = rawElScale,
                                                     rotation = cardinalSnap.first
                                                 )
                                                 committedVisualElement = nextEl
                                                 liveVisualElementOverride = nextEl
-                                                snappedGuideX = nextGuideX
-                                                snappedGuideY = nextGuideY
-                                                showHorizontalGuide = nextGuideX == 0f
-                                                showVerticalGuide = nextGuideY == 0f
+                                                snappedGuideX = snap.guideX
+                                                snappedGuideY = snap.guideY
+                                                showHorizontalGuide = snap.guideX != null
+                                                showVerticalGuide = snap.guideY != null
                                                 snappedRotationAngle = cardinalSnap.second
                                             }
                                             is CanvasInteractiveTarget.TextTarget,
@@ -1123,15 +1229,35 @@ fun StudioInteractiveCanvas(
                                             is CanvasInteractiveTarget.BaseVideoTarget -> {
                                                 val cur = workingClipTransform
                                                 if (cur != null) {
+                                                    val isBase = target is CanvasInteractiveTarget.BaseVideoTarget
+                                                    val nextScaleX = (cur.scaleX * zoomChange).coerceIn(0.20f, 3.5f)
+                                                    val nextScaleY = (cur.scaleY * zoomChange).coerceIn(0.20f, 3.5f)
+                                                    val nextRot = normalizeAngleDegrees(cur.rotationDegrees + rotationChange)
+                                                    val (nextTx, nextTy) = if (isBase) {
+                                                        clampBaseVideoPan(
+                                                            translateX = cur.translateX + panChange.x / wPx,
+                                                            translateY = cur.translateY + panChange.y / hPx,
+                                                            scaleX = nextScaleX,
+                                                            scaleY = nextScaleY,
+                                                            rotationDegrees = nextRot
+                                                        )
+                                                    } else {
+                                                        (cur.translateX + panChange.x / wPx).coerceIn(-1.0f, 1.0f) to
+                                                            (cur.translateY + panChange.y / hPx).coerceIn(-1.0f, 1.0f)
+                                                    }
                                                     val nextRaw = cur.copy(
-                                                        translateX = (cur.translateX + panChange.x / wPx).coerceIn(-1.0f, 1.0f),
-                                                        translateY = (cur.translateY + panChange.y / hPx).coerceIn(-1.0f, 1.0f),
-                                                        scaleX = (cur.scaleX * zoomChange).coerceIn(0.20f, 3.5f),
-                                                        scaleY = (cur.scaleY * zoomChange).coerceIn(0.20f, 3.5f),
-                                                        rotationDegrees = normalizeAngleDegrees(cur.rotationDegrees + rotationChange)
+                                                        translateX = nextTx,
+                                                        translateY = nextTy,
+                                                        scaleX = nextScaleX,
+                                                        scaleY = nextScaleY,
+                                                        rotationDegrees = nextRot
                                                     )
                                                     workingClipTransform = nextRaw
-                                                    latestCommittedClipTransform = applyGestureTransform(nextRaw, saveNow = false)
+                                                    latestCommittedClipTransform = applyGestureTransform(
+                                                        nextRaw = nextRaw,
+                                                        saveNow = false,
+                                                        isBaseVideo = isBase
+                                                    )
                                                 }
                                             }
                                         }
@@ -1189,10 +1315,68 @@ fun StudioInteractiveCanvas(
                                 snappedGuideY = null
                                 snappedRotationAngle = null
                                 activeTransformClipId = null
-                            } else if (!hadMultiTouch && !pastTouchSlop) {
-                                // Clean single-finger tap selects the topmost hit target in strict hierarchy
+                            } else if (!openedLongPressLayerPicker && !hadMultiTouch && !pastTouchSlop) {
+                                // Clean single-finger tap selects the topmost hit target; double-tap triggers contextual edit / video fit-crop toggle
                                 val hit = hitTargetOnDown
-                                if (hit != null) {
+                                val nowMs = System.currentTimeMillis()
+                                val tapDist = hypot(
+                                    (down.position.x - lastTapPos.x).toDouble(),
+                                    (down.position.y - lastTapPos.y).toDouble()
+                                ).toFloat()
+                                val isDoubleTap = hit != null &&
+                                    lastTapTargetId == hit.id &&
+                                    (nowMs - lastTapTimeMs) <= viewConfiguration.doubleTapTimeoutMillis &&
+                                    tapDist <= with(density) { 42.dp.toPx() }
+                                lastTapTimeMs = if (isDoubleTap) 0L else nowMs
+                                lastTapTargetId = if (isDoubleTap) null else hit?.id
+                                lastTapPos = down.position
+
+                                if (hit != null && isDoubleTap) {
+                                    KimoHaptics.performConfirm(view, hapticsEnabled)
+                                    when (hit) {
+                                        is CanvasInteractiveTarget.SubtitleTarget -> {
+                                            specialCanvasSelection = "SUBTITLE"
+                                            if (hit.trackId != null && hit.clipId != null) {
+                                                latestOnSelectClip(hit.trackId, hit.clipId)
+                                            }
+                                            onFloatingEditText()
+                                        }
+                                        is CanvasInteractiveTarget.TextTarget -> {
+                                            specialCanvasSelection = null
+                                            latestOnSelectClip(hit.layer.trackId, hit.layer.clip.id)
+                                            onFloatingEditText()
+                                        }
+                                        is CanvasInteractiveTarget.OverlayTarget -> {
+                                            specialCanvasSelection = null
+                                            latestOnSelectClip(hit.layer.trackId, hit.layer.clip.id)
+                                            onFloatingReplace()
+                                        }
+                                        is CanvasInteractiveTarget.BaseVideoTarget -> {
+                                            specialCanvasSelection = null
+                                            latestOnSelectClip(hit.layer.trackId, hit.layer.clip.id)
+                                            val curTr = effectiveTransformFor(hit.layer)
+                                            val isZoomed = abs(curTr.scaleX - 1f) > 0.08f || abs(curTr.translateX) > 0.01f || abs(curTr.translateY) > 0.01f
+                                            val nextTr = if (isZoomed) {
+                                                TransformSpec()
+                                            } else {
+                                                curTr.copy(scaleX = 1.35f, scaleY = 1.35f, translateX = 0f, translateY = 0f)
+                                            }
+                                            onBeginTransformEdit()
+                                            liveTransform = nextTr
+                                            rawTransform = nextTr
+                                            pendingClipTransformOverride = hit.layer.clip.id to nextTr
+                                            latestOnUpdateTransform(nextTr, true)
+                                        }
+                                        is CanvasInteractiveTarget.DepthTitleTarget -> {
+                                            specialCanvasSelection = "DEPTH_TITLE"
+                                            onFloatingEditText()
+                                        }
+                                        is CanvasInteractiveTarget.VisualElementTarget -> {
+                                            latestOnSelectVisualElement?.invoke(hit.element.id)
+                                            onFloatingDuplicate()
+                                        }
+                                    }
+                                } else if (hit != null) {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
                                     when (hit) {
                                         is CanvasInteractiveTarget.SubtitleTarget -> {
@@ -1350,8 +1534,8 @@ fun StudioInteractiveCanvas(
                 val baseChromaKey = baseClip?.chromaKey ?: com.kimo.core.model.ChromaKeySpec()
                 val hasBasePrivacyBlurs = baseClip?.privacyBlurRegions?.isNotEmpty() == true
                 val basePrivacyBlurs = remember(baseClip, hasBasePrivacyBlurs, if (hasBasePrivacyBlurs) baseLocalUs else 0L) {
-                    if (!hasBasePrivacyBlurs) emptyList()
-                    else baseClip?.let { MotionCurveEvaluator.evaluatePrivacyBlurRegionsAt(it, baseLocalUs) }.orEmpty()
+                    if (baseClip == null || !hasBasePrivacyBlurs) emptyList()
+                    else MotionCurveEvaluator.evaluatePrivacyBlurRegionsAt(baseClip, baseLocalUs)
                 }
                 val baseHasHslBands = baseColorGrade != null &&
                     com.kimo.core.color.HslSecondaryShaderEngine.hasActiveHslBands(baseColorGrade)
@@ -1569,9 +1753,10 @@ fun StudioInteractiveCanvas(
                                 if (videoSize.width > 0 && videoSize.height > 0) {
                                     liveVideoAspectRatio = (videoSize.width * videoSize.pixelWidthHeightRatio) /
                                         videoSize.height.toFloat()
-                                    if (player?.playbackState == Player.STATE_READY) {
+                                    val p = player
+                                    if (p != null && p.playbackState == Player.STATE_READY) {
                                         hasRenderedVideoFrame = true
-                                        playerReadyMediaIndex = player?.currentMediaItemIndex ?: -1
+                                        playerReadyMediaIndex = p.currentMediaItemIndex
                                     }
                                 }
                             }
@@ -1596,20 +1781,21 @@ fun StudioInteractiveCanvas(
                     val activeClipCutout = baseClip?.cutout
                     val isClipCutoutActive = activeClipCutout?.enabled == true &&
                         activeClipCutout.mode != com.kimo.core.model.CutoutMode.NONE
-                    val isManualCutoutActive = isClipCutoutActive &&
-                        activeClipCutout?.mode == com.kimo.core.model.CutoutMode.MANUAL_BRUSH
-                    val manualStrokesForEngine = if (isManualCutoutActive) {
-                        activeClipCutout?.manualStrokes.orEmpty()
+                    val isManualCutoutActive = activeClipCutout != null &&
+                        activeClipCutout.enabled &&
+                        activeClipCutout.mode == com.kimo.core.model.CutoutMode.MANUAL_BRUSH
+                    val manualStrokesForEngine = if (activeClipCutout != null && isManualCutoutActive) {
+                        activeClipCutout.manualStrokes
                     } else {
                         emptyList()
                     }
-                    val manualBaseOnAuto = if (isManualCutoutActive) {
-                        activeClipCutout?.baseOnAutoMask ?: true
+                    val manualBaseOnAuto = if (activeClipCutout != null && isManualCutoutActive) {
+                        activeClipCutout.baseOnAutoMask
                     } else {
                         true
                     }
-                    val manualTrackMotion = if (isManualCutoutActive) {
-                        activeClipCutout?.trackSubjectMotion ?: true
+                    val manualTrackMotion = if (activeClipCutout != null && isManualCutoutActive) {
+                        activeClipCutout.trackSubjectMotion
                     } else {
                         false
                     }
@@ -1624,12 +1810,12 @@ fun StudioInteractiveCanvas(
                         cutoutSourceAsset?.proxyPath?.takeIf { File(it).exists() }
                             ?: cutoutSourceAsset?.localPath
                     }
-                    val cutoutConfidence = if (isClipCutoutActive && activeClipCutout != null) {
+                    val cutoutConfidence = if (activeClipCutout != null && isClipCutoutActive) {
                         (1f - activeClipCutout.sensitivity.coerceIn(0.1f, 0.9f) * 0.65f).coerceIn(0.25f, 0.85f)
                     } else {
                         depthSpec.confidenceThreshold
                     }
-                    val cutoutFeather = if (isClipCutoutActive && activeClipCutout != null) {
+                    val cutoutFeather = if (activeClipCutout != null && isClipCutoutActive) {
                         activeClipCutout.feather.coerceIn(0f, 0.6f)
                     } else {
                         depthSpec.edgeFeather
@@ -2084,24 +2270,25 @@ fun StudioInteractiveCanvas(
                         }
 
                         // 1c. Cross-clip scrub bridge
+                        val activeLayerForBridge = baseVideoLayer
                         val isCrossClipDecodePending = !showStandaloneCutoutBackdrop &&
                             isScrubbing &&
                             hasPlayableComposition &&
                             player != null &&
                             !baseIsImage &&
-                            baseVideoLayer != null &&
+                            activeLayerForBridge != null &&
                             targetVideoSliceIdx >= 0 &&
                             playerReadyMediaIndex >= 0 &&
                             playerReadyMediaIndex != targetVideoSliceIdx
-                        if (isCrossClipDecodePending && baseVideoLayer != null) {
+                        if (isCrossClipDecodePending) {
                             val bridgeModel = remember(
-                                baseVideoLayer.clip.id,
+                                activeLayerForBridge.clip.id,
                                 thumbnailsByAssetId,
                                 playheadUs / 120_000L
                             ) {
                                 resolveOverlayVisualModel(
                                     asset = baseAsset,
-                                    clip = baseVideoLayer.clip,
+                                    clip = activeLayerForBridge.clip,
                                     playheadUs = playheadUs,
                                     thumbnailsByAssetId = thumbnailsByAssetId
                                 ) ?: fallbackThumb
@@ -2173,7 +2360,8 @@ fun StudioInteractiveCanvas(
                     // you can clearly see the underlying video subject as you draw.)
                     if (showStandaloneCutoutBackdrop) {
                         val backdropAlpha = if (isManualCutoutBrushMode && isActivelyPaintingManualCutout) 0.52f else 1f
-                        val explicitBackdropHex = activeClipCutout?.backgroundColorHex
+                        val explicitBackdropHex = activeClipCutout.backgroundColorHex
+                        val cutoutBackdropAssetId = baseVideoLayer.clip.assetId
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2189,10 +2377,8 @@ fun StudioInteractiveCanvas(
                                     )
                                 }
                                 canvasBg.mode != com.kimo.core.model.CanvasBackgroundMode.BLACK -> {
-                                    val cutoutBgFrameModel = remember(baseVideoLayer?.clip?.assetId, thumbnailsByAssetId) {
-                                        baseVideoLayer?.clip?.assetId?.let { aid ->
-                                            thumbnailsByAssetId[aid]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
-                                        }
+                                    val cutoutBgFrameModel = remember(cutoutBackdropAssetId, thumbnailsByAssetId) {
+                                        thumbnailsByAssetId[cutoutBackdropAssetId]?.firstOrNull()?.let { File(it) }?.takeIf { it.exists() }
                                     }
                                     StudioCanvasBackgroundBackdropLayer(
                                         background = canvasBg,
@@ -2244,10 +2430,11 @@ fun StudioInteractiveCanvas(
                         val depthHighlighted = !isFullscreen &&
                             (specialCanvasSelection == "DEPTH_TITLE" || isDepthTitleEditMode) &&
                             onUpdateDepthTypography != null
+                        val currentCutout = activeCutoutResult
                         val useDstOutMask = !showStandaloneCutoutBackdrop &&
                             renderedDepthItems.any { it.cutoutOcclusionEnabled } &&
-                            activeCutoutResult != null &&
-                            !activeCutoutResult.maskBitmap.isRecycled
+                            currentCutout != null &&
+                            !currentCutout.maskBitmap.isRecycled
 
                         Box(
                             modifier = Modifier
@@ -2288,9 +2475,9 @@ fun StudioInteractiveCanvas(
                                 }
                             }
 
-                            if (useDstOutMask && activeCutoutResult != null) {
-                                val maskImageBitmap = remember(activeCutoutResult.maskBitmap) {
-                                    activeCutoutResult.maskBitmap.asImageBitmap()
+                            if (useDstOutMask) {
+                                val maskImageBitmap = remember(currentCutout.maskBitmap) {
+                                    currentCutout.maskBitmap.asImageBitmap()
                                 }
                                 Box(modifier = sharedBaseTransformModifier) {
                                     BoxWithConstraints(
@@ -2317,8 +2504,9 @@ fun StudioInteractiveCanvas(
                     // LAYER 3: Pixel-Locked Standalone Subject Cutout (Auto or Manual +/-)
                     // Rendered inside the IDENTICAL sharedBaseTransformModifier + fittedVideoBoxModifier so size,
                     // aspect ratio, rotation, and position are 100% locked to the underlying video frame.
-                    if (showStandaloneCutoutBackdrop && activeCutoutResult != null) {
-                        val activeCutout = activeCutoutResult.cutoutBitmap
+                    val cutoutResultForForeground = activeCutoutResult
+                    if (showStandaloneCutoutBackdrop) {
+                        val activeCutout = cutoutResultForForeground.cutoutBitmap
                         Box(
                             modifier = sharedBaseTransformModifier
                                 .zIndex(3f)
@@ -3728,8 +3916,7 @@ fun StudioInteractiveCanvas(
                         )
                     }
                 }
-                // On-canvas corner handles for Delete (top-left), Rotate (top-right), and Resize (bottom-right)
-                // on the currently selected foreground layer (not shown on base full-screen video or during mode overlays).
+                // Base video crop border + floating quick-action bar (foreground handles sit outside the clipped Surface)
                 if (!isFullscreen &&
                     !isDoodleDrawMode &&
                     !isMaskEditMode &&
@@ -3739,280 +3926,73 @@ fun StudioInteractiveCanvas(
                     !isChromaEyedropperActive &&
                     !isHslCanvasTouchActive
                 ) {
-                    val handleTarget = resolveCurrentlySelectedTarget()
-                    val latestOnDeleteAsset by rememberUpdatedState(onDeleteAsset)
-                    val latestOnUpdateTransform by rememberUpdatedState(onUpdateTransform)
-                    val latestOnUpdateSubtitleStyle by rememberUpdatedState(onUpdateSubtitleStyle)
-                    val latestOnUpdateDepth by rememberUpdatedState(onUpdateDepthTypography)
-                    val latestOnRemoveDepth by rememberUpdatedState(onRemoveDepthTypography)
-                    val latestOnUpdateVisuals by rememberUpdatedState(onUpdateVisualElements)
-                    val latestAllVisuals by rememberUpdatedState(project.visualElements)
-
-                    var handleBaseScale by remember { mutableFloatStateOf(1f) }
-                    var handleBaseRot by remember { mutableFloatStateOf(0f) }
-
-                    when (handleTarget) {
-                        is CanvasInteractiveTarget.VisualElementTarget -> {
-                            val activeEl = liveVisualElementOverride?.takeIf { it.id == handleTarget.element.id }
-                                ?: handleTarget.element
-                            val cx = activeEl.x.coerceIn(0.05f, 0.95f) * canvasWidthPx
-                            val cy = activeEl.y.coerceIn(0.05f, 0.95f) * canvasHeightPx
-                            val bw = (activeEl.width.coerceIn(0.08f, 1.0f) * canvasWidthPx * abs(activeEl.scale)).coerceAtLeast(72f)
-                            val bh = (activeEl.height.coerceIn(0.04f, 1.0f) * canvasHeightPx * abs(activeEl.scale)).coerceAtLeast(56f)
-                            SelectedLayerCornerHandles(
-                                centerXPx = cx,
-                                centerYPx = cy,
-                                boxWidthPx = bw,
-                                boxHeightPx = bh,
-                                rotationDegrees = activeEl.rotation,
-                                accentColor = Color(activeEl.accentColor),
-                                hapticsEnabled = hapticsEnabled,
-                                onDelete = {
-                                    val next = latestAllVisuals.filterNot { it.id == activeEl.id }
-                                    latestOnUpdateVisuals?.invoke(next, "Deleted prop")
-                                    onSelectVisualElement?.invoke(null)
-                                    liveVisualElementOverride = null
-                                },
-                                onRotateStart = {
-                                    handleBaseRot = activeEl.rotation
-                                    isTransformingSpecial = true
-                                    activeGestureTargetBadge = activeEl.type.label.uppercase()
-                                },
-                                onRotateDelta = { delta, snapped ->
-                                    val nextRot = handleBaseRot + delta
-                                    val finalRot = if (snapped) (Math.round(nextRot / 90f) * 90f) else nextRot
-                                    val updated = activeEl.copy(rotation = finalRot)
-                                    liveVisualElementOverride = updated
-                                },
-                                onRotateEnd = {
-                                    val final = liveVisualElementOverride
-                                    if (final != null) {
-                                        val next = latestAllVisuals.map { if (it.id == final.id) final else it }
-                                        latestOnUpdateVisuals?.invoke(next, "Rotated prop")
-                                    }
-                                    isTransformingSpecial = false
-                                    liveVisualElementOverride = null
-                                    activeGestureTargetBadge = null
-                                },
-                                onScaleStart = {
-                                    handleBaseScale = activeEl.scale
-                                    isTransformingSpecial = true
-                                    activeGestureTargetBadge = activeEl.type.label.uppercase()
-                                },
-                                onScaleRatio = { ratio ->
-                                    liveVisualElementOverride = activeEl.copy(
-                                        scale = (handleBaseScale * ratio).coerceIn(0.25f, 3.5f)
-                                    )
-                                },
-                                onScaleEnd = {
-                                    val final = liveVisualElementOverride
-                                    if (final != null) {
-                                        val next = latestAllVisuals.map { if (it.id == final.id) final else it }
-                                        latestOnUpdateVisuals?.invoke(next, "Resized prop")
-                                    }
-                                    isTransformingSpecial = false
-                                    liveVisualElementOverride = null
-                                    activeGestureTargetBadge = null
-                                },
-                                modifier = Modifier.zIndex(208f)
+                    val baseTarget = resolveCurrentlySelectedTarget() as? CanvasInteractiveTarget.BaseVideoTarget
+                    if (baseTarget != null) {
+                        val t = if (baseTarget.layer.clip.id == activeTransformClipId || baseTarget.layer.clip.id == selectedLayer?.clip?.id) {
+                            liveTransform
+                        } else baseTarget.layer.clip.transform
+                        val isZoomed = abs(t.scaleX - 1f) > 0.02f || abs(t.scaleY - 1f) > 0.02f || abs(t.translateX) > 0.01f || abs(t.translateY) > 0.01f
+                        if (isZoomed) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(200f)
+                                    .border(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
                             )
                         }
-
-                        is CanvasInteractiveTarget.DepthTitleTarget -> {
-                            val activeDepth = liveDepthSpec
-                            if (activeDepth.enabled && activeDepth.headline.isNotBlank()) {
-                                val cx = activeDepth.horizontalBias.coerceIn(0.05f, 0.95f) * canvasWidthPx
-                                val cy = activeDepth.verticalBias.coerceIn(0.05f, 0.95f) * canvasHeightPx
-                                val measured = measuredNodeSizesPx["__DEPTH_TITLE__"]
-                                val bw = (measured?.width?.toFloat() ?: (canvasWidthPx * 0.62f)).coerceAtLeast(110f)
-                                val bh = (measured?.height?.toFloat() ?: (canvasHeightPx * 0.16f)).coerceAtLeast(64f)
-                                SelectedLayerCornerHandles(
-                                    centerXPx = cx,
-                                    centerYPx = cy,
-                                    boxWidthPx = bw,
-                                    boxHeightPx = bh,
-                                    rotationDegrees = activeDepth.rotationDegrees,
-                                    accentColor = Color(activeDepth.accentColorHex),
-                                    hapticsEnabled = hapticsEnabled,
-                                    onDelete = {
-                                        if (latestOnRemoveDepth != null) {
-                                            latestOnRemoveDepth?.invoke(activeDepth.id)
-                                            onSelectDepthText?.invoke(null)
-                                        } else {
-                                            latestOnUpdateDepth?.invoke(activeDepth.copy(enabled = false))
+                        if (!isTransforming && !isTransformingSpecial && !showLayerHierarchyMenu && slipPreview == null && slidePreview == null) {
+                            val needsBottomRowClearance = canvasLayerHierarchy.size > 1 ||
+                                (onToggleFullscreen != null && animatedCanvasW < 340.dp)
+                            val quickPillBottomPadding = if (needsBottomRowClearance) 52.dp else 8.dp
+                            CanvasQuickActionPill(
+                                actions = listOf(
+                                    CanvasQuickAction(
+                                        id = "video_fit_toggle",
+                                        icon = if (isZoomed) com.kimo.core.ui.icons.AppIcons.Reset else com.kimo.core.ui.icons.EditorIcons.Fullscreen,
+                                        contentDescription = if (isZoomed) "Reset video framing" else "Zoom crop video",
+                                        onClick = {
+                                            onBeginTransformEdit()
+                                            val next = if (isZoomed) TransformSpec() else t.copy(scaleX = 1.35f, scaleY = 1.35f, translateX = 0f, translateY = 0f)
+                                            liveTransform = next
+                                            rawTransform = next
+                                            pendingClipTransformOverride = baseTarget.layer.clip.id to next
+                                            onUpdateTransform(next, true)
                                         }
-                                        specialCanvasSelection = null
-                                    },
-                                    onRotateStart = {
-                                        handleBaseRot = activeDepth.rotationDegrees
-                                        isTransformingSpecial = true
-                                        activeGestureTargetBadge = "DEPTH TEXT"
-                                    },
-                                    onRotateDelta = { delta, snapped ->
-                                        val nextRot = (handleBaseRot + delta).coerceIn(-45f, 45f)
-                                        val finalRot = if (snapped && abs(nextRot) < 3f) 0f else nextRot
-                                        liveDepthSpec = activeDepth.copy(rotationDegrees = finalRot)
-                                    },
-                                    onRotateEnd = {
-                                        latestOnUpdateDepth?.invoke(liveDepthSpec)
-                                        isTransformingSpecial = false
-                                        activeGestureTargetBadge = null
-                                    },
-                                    onScaleStart = {
-                                        handleBaseScale = activeDepth.scaleFactor
-                                        isTransformingSpecial = true
-                                        activeGestureTargetBadge = "DEPTH TEXT"
-                                    },
-                                    onScaleRatio = { ratio ->
-                                        liveDepthSpec = activeDepth.copy(
-                                            scaleFactor = (handleBaseScale * ratio).coerceIn(0.55f, 1.85f)
-                                        )
-                                    },
-                                    onScaleEnd = {
-                                        latestOnUpdateDepth?.invoke(liveDepthSpec)
-                                        isTransformingSpecial = false
-                                        activeGestureTargetBadge = null
-                                    },
-                                    modifier = Modifier.zIndex(208f)
-                                )
-                            }
-                        }
-
-                        is CanvasInteractiveTarget.SubtitleTarget -> {
-                            val subStyle = liveSubtitleStyle
-                            val cx = subStyle.horizontalPosition.coerceIn(0.05f, 0.95f) * canvasWidthPx
-                            val cy = subStyle.verticalPosition.coerceIn(0.05f, 0.95f) * canvasHeightPx
-                            val measured = measuredNodeSizesPx["__SUBTITLE__"]
-                            val bw = (measured?.width?.toFloat() ?: (canvasWidthPx * 0.72f)).coerceAtLeast(110f)
-                            val bh = (measured?.height?.toFloat() ?: (canvasHeightPx * 0.11f)).coerceAtLeast(52f)
-                            SelectedLayerCornerHandles(
-                                centerXPx = cx,
-                                centerYPx = cy,
-                                boxWidthPx = bw,
-                                boxHeightPx = bh,
-                                rotationDegrees = subStyle.rotationDegrees,
-                                accentColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                    CanvasQuickAction(
+                                        id = "video_flip",
+                                        icon = com.kimo.core.ui.icons.EditorIcons.Flip,
+                                        contentDescription = "Flip video horizontally",
+                                        onClick = {
+                                            onBeginTransformEdit()
+                                            val flipped = t.copy(flipHorizontal = !t.flipHorizontal)
+                                            liveTransform = flipped
+                                            rawTransform = flipped
+                                            pendingClipTransformOverride = baseTarget.layer.clip.id to flipped
+                                            onUpdateTransform(flipped, true)
+                                        }
+                                    ),
+                                    CanvasQuickAction(
+                                        id = "video_replace",
+                                        icon = com.kimo.core.ui.icons.EditorIcons.Replace,
+                                        contentDescription = "Replace video clip",
+                                        onClick = onFloatingReplace
+                                    ),
+                                    CanvasQuickAction(
+                                        id = "video_duplicate",
+                                        icon = com.kimo.core.ui.icons.AppIcons.Copy,
+                                        contentDescription = "Duplicate video clip",
+                                        onClick = onFloatingDuplicate
+                                    )
+                                ),
                                 hapticsEnabled = hapticsEnabled,
-                                onDelete = if (matchingSubtitleClip != null) {
-                                    {
-                                        latestOnDeleteAsset(
-                                            subtitleTrackForCanvas?.id ?: "track_subtitle",
-                                            matchingSubtitleClip.id
-                                        )
-                                        specialCanvasSelection = null
-                                    }
-                                } else null,
-                                onRotateStart = {
-                                    handleBaseRot = subStyle.rotationDegrees
-                                    isTransformingSpecial = true
-                                    activeGestureTargetBadge = "CAPTION"
-                                },
-                                onRotateDelta = { delta, snapped ->
-                                    val nextRot = (handleBaseRot + delta).coerceIn(-45f, 45f)
-                                    liveSubtitleStyle = subStyle.copy(
-                                        rotationDegrees = if (snapped && abs(nextRot) < 3f) 0f else nextRot
-                                    )
-                                },
-                                onRotateEnd = {
-                                    latestOnUpdateSubtitleStyle?.invoke(liveSubtitleStyle)
-                                    isTransformingSpecial = false
-                                    activeGestureTargetBadge = null
-                                },
-                                onScaleStart = {
-                                    handleBaseScale = subStyle.fontSizeSp
-                                    isTransformingSpecial = true
-                                    activeGestureTargetBadge = "CAPTION"
-                                },
-                                onScaleRatio = { ratio ->
-                                    liveSubtitleStyle = subStyle.copy(
-                                        fontSizeSp = (handleBaseScale * ratio).coerceIn(12f, 52f)
-                                    )
-                                },
-                                onScaleEnd = {
-                                    latestOnUpdateSubtitleStyle?.invoke(liveSubtitleStyle)
-                                    isTransformingSpecial = false
-                                    activeGestureTargetBadge = null
-                                },
-                                modifier = Modifier.zIndex(208f)
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .zIndex(204f)
+                                    .padding(bottom = quickPillBottomPadding),
+                                testTag = "canvas_video_quick_action_pill"
                             )
                         }
-
-                        is CanvasInteractiveTarget.TextTarget,
-                        is CanvasInteractiveTarget.OverlayTarget -> {
-                            val layer = when (handleTarget) {
-                                is CanvasInteractiveTarget.TextTarget -> handleTarget.layer
-                                is CanvasInteractiveTarget.OverlayTarget -> handleTarget.layer
-                                else -> null
-                            }
-                            if (layer != null && layer.trackType != TrackType.VIDEO) {
-                                val t = if (layer.clip.id == activeTransformClipId || layer.clip.id == selectedLayer?.clip?.id) {
-                                    liveTransform
-                                } else layer.clip.transform
-                                val cx = (0.5f + t.translateX * 0.5f) * canvasWidthPx
-                                val cy = (0.5f + t.translateY * 0.5f) * canvasHeightPx
-                                val measured = measuredNodeSizesPx[layer.clip.id]
-                                val baseW = measured?.width?.toFloat() ?: (canvasWidthPx * 0.42f)
-                                val baseH = measured?.height?.toFloat() ?: (canvasHeightPx * 0.22f)
-                                val bw = (baseW * abs(t.scaleX)).coerceAtLeast(80f)
-                                val bh = (baseH * abs(t.scaleY)).coerceAtLeast(56f)
-                                SelectedLayerCornerHandles(
-                                    centerXPx = cx,
-                                    centerYPx = cy,
-                                    boxWidthPx = bw,
-                                    boxHeightPx = bh,
-                                    rotationDegrees = t.rotationDegrees,
-                                    accentColor = MaterialTheme.colorScheme.primary,
-                                    hapticsEnabled = hapticsEnabled,
-                                    onDelete = {
-                                        latestOnDeleteAsset(layer.trackId, layer.clip.id)
-                                    },
-                                    onRotateStart = {
-                                        onBeginTransformEdit()
-                                        handleBaseRot = t.rotationDegrees
-                                        isTransforming = true
-                                        activeTransformClipId = layer.clip.id
-                                        activeGestureTargetBadge = layer.trackType.name
-                                    },
-                                    onRotateDelta = { delta, snapped ->
-                                        val nextRot = handleBaseRot + delta
-                                        val finalRot = if (snapped) (Math.round(nextRot / 90f) * 90f) else nextRot
-                                        val updated = t.copy(rotationDegrees = finalRot)
-                                        liveTransform = updated
-                                        rawTransform = updated
-                                        latestOnUpdateTransform(updated, false)
-                                    },
-                                    onRotateEnd = {
-                                        pendingClipTransformOverride = layer.clip.id to liveTransform
-                                        latestOnUpdateTransform(liveTransform, true)
-                                        isTransforming = false
-                                        activeGestureTargetBadge = null
-                                    },
-                                    onScaleStart = {
-                                        onBeginTransformEdit()
-                                        handleBaseScale = t.scaleX
-                                        isTransforming = true
-                                        activeTransformClipId = layer.clip.id
-                                        activeGestureTargetBadge = layer.trackType.name
-                                    },
-                                    onScaleRatio = { ratio ->
-                                        val nextScale = (handleBaseScale * ratio).coerceIn(0.20f, 3.5f)
-                                        val updated = t.copy(scaleX = nextScale, scaleY = nextScale)
-                                        liveTransform = updated
-                                        rawTransform = updated
-                                        latestOnUpdateTransform(updated, false)
-                                    },
-                                    onScaleEnd = {
-                                        pendingClipTransformOverride = layer.clip.id to liveTransform
-                                        latestOnUpdateTransform(liveTransform, true)
-                                        isTransforming = false
-                                        activeGestureTargetBadge = null
-                                    },
-                                    modifier = Modifier.zIndex(208f)
-                                )
-                            }
-                        }
-
-                        else -> Unit
                     }
                 }
 
@@ -4132,18 +4112,10 @@ fun StudioInteractiveCanvas(
                             }
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = if (showLayerHierarchyMenu) MaterialTheme.colorScheme.primary else Color(0xCC111318),
-                            border = if (!LocalStudioBorderless.current) {
-                                BorderStroke(
-                                    0.8.dp,
-                                    if (showLayerHierarchyMenu) Color.White else Color.White.copy(alpha = 0.28f)
-                                )
-                            } else {
-                                null
-                            },
+                        Box(
+                            contentAlignment = Alignment.BottomStart,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(CircleShape)
                                 .clickable {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -4151,25 +4123,38 @@ fun StudioInteractiveCanvas(
                                 }
                                 .testTag("canvas_layers_hierarchy_pill")
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                            Surface(
+                                shape = CircleShape,
+                                color = if (showLayerHierarchyMenu) MaterialTheme.colorScheme.primary else Color(0xCC111318),
+                                border = if (!LocalStudioBorderless.current) {
+                                    BorderStroke(
+                                        0.8.dp,
+                                        if (showLayerHierarchyMenu) Color.White else Color.White.copy(alpha = 0.28f)
+                                    )
+                                } else {
+                                    null
+                                }
                             ) {
-                                Icon(
-                                    imageVector = com.kimo.core.ui.icons.EditorIcons.Layers,
-                                    contentDescription = "Select canvas layer",
-                                    tint = if (showLayerHierarchyMenu) MaterialTheme.colorScheme.onPrimary else Color.White,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = activeSelectedTarget?.badgeText?.let { "$it · ${canvasLayerHierarchy.size}" }
-                                        ?: "Layers (${canvasLayerHierarchy.size})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (showLayerHierarchyMenu) MaterialTheme.colorScheme.onPrimary else Color.White,
-                                    maxLines = 1
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = com.kimo.core.ui.icons.EditorIcons.Layers,
+                                        contentDescription = "Select canvas layer",
+                                        tint = if (showLayerHierarchyMenu) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = activeSelectedTarget?.badgeText?.let { "$it · ${canvasLayerHierarchy.size}" }
+                                            ?: "Layers (${canvasLayerHierarchy.size})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (showLayerHierarchyMenu) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -4470,8 +4455,8 @@ fun StudioInteractiveCanvas(
                 if (wipeCompareEnabled && baseClipHasLook && !isTransforming) {
                     val rawImageModel = remember(baseIsImage, baseVideoLayer?.asset?.localPath, baseVideoLayer?.asset?.uri, baseClip?.assetId, thumbnailsByAssetId) {
                         if (baseIsImage) {
-                            baseVideoLayer?.asset?.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
-                                ?: baseVideoLayer?.asset?.uri?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                            baseVideoLayer.asset.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }
+                                ?: baseVideoLayer.asset.uri.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
                         } else {
                             baseClip?.assetId?.let { aid ->
                                 thumbnailsByAssetId[aid]?.firstOrNull()?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
@@ -4499,7 +4484,17 @@ fun StudioInteractiveCanvas(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (baseClipHasLook) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .clickable {
+                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                    wipeCompareEnabled = !wipeCompareEnabled
+                                }
+                                .testTag("studio_split_wipe_toggle_pill")
+                        ) {
                             Surface(
                                 shape = CircleShape,
                                 color = if (wipeCompareEnabled) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
@@ -4510,14 +4505,7 @@ fun StudioInteractiveCanvas(
                                     )
                                 } else {
                                     null
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clickable {
-                                        KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        wipeCompareEnabled = !wipeCompareEnabled
-                                    }
-                                    .testTag("studio_split_wipe_toggle_pill")
+                                }
                             ) {
                                 Text(
                                     text = if (wipeCompareEnabled) "WIPE ON" else "WIPE",
@@ -4528,7 +4516,25 @@ fun StudioInteractiveCanvas(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                 )
                             }
-                            if (onHoldCompareOriginalChanged != null) {
+                        }
+                        if (onHoldCompareOriginalChanged != null) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .pointerInput(onHoldCompareOriginalChanged) {
+                                        detectTapGestures(
+                                            onPress = {
+                                                KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                                onHoldCompareOriginalChanged(true)
+                                                tryAwaitRelease()
+                                                onHoldCompareOriginalChanged(false)
+                                            }
+                                        )
+                                    }
+                                    .testTag("studio_hold_compare_original_pill")
+                            ) {
                                 Surface(
                                     shape = CircleShape,
                                     color = if (colorCompareBefore) MaterialTheme.colorScheme.primary.copy(alpha = 0.92f) else Color(0xBF111318),
@@ -4539,20 +4545,7 @@ fun StudioInteractiveCanvas(
                                         )
                                     } else {
                                         null
-                                    },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .pointerInput(onHoldCompareOriginalChanged) {
-                                            detectTapGestures(
-                                                onPress = {
-                                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                                    onHoldCompareOriginalChanged(true)
-                                                    tryAwaitRelease()
-                                                    onHoldCompareOriginalChanged(false)
-                                                }
-                                            )
-                                        }
-                                        .testTag("studio_hold_compare_original_pill")
+                                    }
                                 ) {
                                     Text(
                                         text = if (colorCompareBefore) "ORIGINAL" else "HOLD RAW",
@@ -4565,6 +4558,457 @@ fun StudioInteractiveCanvas(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Unclipped foreground layer selection handles + floating quick-action bar aligned 1:1 to canvas dimensions
+        if (!isFullscreen &&
+            !isDoodleDrawMode &&
+            !isMaskEditMode &&
+            !isMotionTrackMode &&
+            !isPrivacyBlurEditMode &&
+            !isManualCutoutBrushMode &&
+            !isChromaEyedropperActive &&
+            !isHslCanvasTouchActive
+        ) {
+            val outerCanvasWidthPx = with(density) { animatedCanvasW.toPx() }.coerceAtLeast(1f)
+            val outerCanvasHeightPx = with(density) { animatedCanvasH.toPx() }.coerceAtLeast(1f)
+            val handleTarget = resolveCurrentlySelectedTarget()
+            val latestOnDeleteAsset by rememberUpdatedState(onDeleteAsset)
+            val latestOnUpdateTransform by rememberUpdatedState(onUpdateTransform)
+            val latestOnUpdateSubtitleStyle by rememberUpdatedState(onUpdateSubtitleStyle)
+            val latestOnUpdateDepth by rememberUpdatedState(onUpdateDepthTypography)
+            val latestOnRemoveDepth by rememberUpdatedState(onRemoveDepthTypography)
+            val latestOnUpdateVisuals by rememberUpdatedState(onUpdateVisualElements)
+            val latestAllVisuals by rememberUpdatedState(project.visualElements)
+
+            var handleBaseScaleX by remember { mutableFloatStateOf(1f) }
+            var handleBaseScaleY by remember { mutableFloatStateOf(1f) }
+            var handleBaseRot by remember { mutableFloatStateOf(0f) }
+
+            Box(
+                modifier = Modifier
+                    .width(animatedCanvasW)
+                    .height(animatedCanvasH)
+                    .zIndex(208f)
+            ) {
+                when (handleTarget) {
+                    is CanvasInteractiveTarget.VisualElementTarget -> {
+                        val activeEl = liveVisualElementOverride?.takeIf { it.id == handleTarget.element.id }
+                            ?: handleTarget.element
+                        val cx = activeEl.x.coerceIn(0.05f, 0.95f) * outerCanvasWidthPx
+                        val cy = activeEl.y.coerceIn(0.05f, 0.95f) * outerCanvasHeightPx
+                        val bw = (activeEl.width.coerceIn(0.08f, 1.0f) * outerCanvasWidthPx * abs(activeEl.scale)).coerceAtLeast(72f)
+                        val bh = (activeEl.height.coerceIn(0.04f, 1.0f) * outerCanvasHeightPx * abs(activeEl.scale)).coerceAtLeast(56f)
+                        SelectedLayerCornerHandles(
+                            centerXPx = cx,
+                            centerYPx = cy,
+                            boxWidthPx = bw,
+                            boxHeightPx = bh,
+                            rotationDegrees = activeEl.rotation,
+                            accentColor = Color(activeEl.accentColor),
+                            hapticsEnabled = hapticsEnabled,
+                            canvasWidthPx = outerCanvasWidthPx,
+                            canvasHeightPx = outerCanvasHeightPx,
+                            quickActions = listOf(
+                                CanvasQuickAction(
+                                    id = "reset_prop",
+                                    icon = com.kimo.core.ui.icons.AppIcons.Reset,
+                                    contentDescription = "Reset prop position and scale",
+                                    onClick = {
+                                        val resetEl = activeEl.copy(x = 0.5f, y = 0.5f, scale = 1f, rotation = 0f)
+                                        liveVisualElementOverride = null
+                                        val next = latestAllVisuals.map { if (it.id == resetEl.id) resetEl else it }
+                                        latestOnUpdateVisuals?.invoke(next, "Reset prop")
+                                    }
+                                ),
+                                CanvasQuickAction(
+                                    id = "duplicate_prop",
+                                    icon = com.kimo.core.ui.icons.AppIcons.Copy,
+                                    contentDescription = "Duplicate prop",
+                                    onClick = {
+                                        val copyEl = activeEl.copy(
+                                            id = "${activeEl.id}_copy_${System.currentTimeMillis() % 10000}",
+                                            x = (activeEl.x + 0.05f).coerceIn(0.1f, 0.9f),
+                                            y = (activeEl.y + 0.05f).coerceIn(0.1f, 0.9f)
+                                        )
+                                        latestOnUpdateVisuals?.invoke(latestAllVisuals + copyEl, "Duplicated prop")
+                                        onSelectVisualElement?.invoke(copyEl.id)
+                                    }
+                                )
+                            ),
+                            onDelete = {
+                                val next = latestAllVisuals.filterNot { it.id == activeEl.id }
+                                latestOnUpdateVisuals?.invoke(next, "Deleted prop")
+                                onSelectVisualElement?.invoke(null)
+                                liveVisualElementOverride = null
+                            },
+                            onRotateStart = {
+                                handleBaseRot = activeEl.rotation
+                                isTransformingSpecial = true
+                                activeGestureTargetBadge = activeEl.type.label.uppercase()
+                            },
+                            onRotateDelta = { delta, snapped ->
+                                val nextRot = handleBaseRot + delta
+                                val finalRot = if (snapped) (Math.round(nextRot / 90f) * 90f) else nextRot
+                                liveVisualElementOverride = activeEl.copy(rotation = finalRot)
+                            },
+                            onRotateEnd = {
+                                val final = liveVisualElementOverride
+                                if (final != null) {
+                                    val next = latestAllVisuals.map { if (it.id == final.id) final else it }
+                                    latestOnUpdateVisuals?.invoke(next, "Rotated prop")
+                                }
+                                isTransformingSpecial = false
+                                liveVisualElementOverride = null
+                                activeGestureTargetBadge = null
+                            },
+                            onScaleStart = {
+                                handleBaseScaleX = activeEl.scale
+                                isTransformingSpecial = true
+                                activeGestureTargetBadge = activeEl.type.label.uppercase()
+                            },
+                            onScaleRatio = { ratio ->
+                                liveVisualElementOverride = activeEl.copy(
+                                    scale = (handleBaseScaleX * ratio).coerceIn(0.25f, 3.5f)
+                                )
+                            },
+                            onScaleEnd = {
+                                val final = liveVisualElementOverride
+                                if (final != null) {
+                                    val next = latestAllVisuals.map { if (it.id == final.id) final else it }
+                                    latestOnUpdateVisuals?.invoke(next, "Resized prop")
+                                }
+                                isTransformingSpecial = false
+                                liveVisualElementOverride = null
+                                activeGestureTargetBadge = null
+                            }
+                        )
+                    }
+
+                    is CanvasInteractiveTarget.DepthTitleTarget -> {
+                        val activeDepth = liveDepthSpec
+                        if (activeDepth.enabled && activeDepth.headline.isNotBlank()) {
+                            val cx = activeDepth.horizontalBias.coerceIn(0.05f, 0.95f) * outerCanvasWidthPx
+                            val cy = activeDepth.verticalBias.coerceIn(0.05f, 0.95f) * outerCanvasHeightPx
+                            val measured = measuredNodeSizesPx["__DEPTH_TITLE__"]
+                            val bw = (measured?.width?.toFloat() ?: (outerCanvasWidthPx * 0.62f)).coerceAtLeast(110f)
+                            val bh = (measured?.height?.toFloat() ?: (outerCanvasHeightPx * 0.16f)).coerceAtLeast(64f)
+                            SelectedLayerCornerHandles(
+                                centerXPx = cx,
+                                centerYPx = cy,
+                                boxWidthPx = bw,
+                                boxHeightPx = bh,
+                                rotationDegrees = activeDepth.rotationDegrees,
+                                accentColor = Color(activeDepth.accentColorHex),
+                                hapticsEnabled = hapticsEnabled,
+                                canvasWidthPx = outerCanvasWidthPx,
+                                canvasHeightPx = outerCanvasHeightPx,
+                                quickActions = listOf(
+                                    CanvasQuickAction(
+                                        id = "edit_depth",
+                                        icon = com.kimo.core.ui.icons.AppIcons.Edit,
+                                        contentDescription = "Edit depth title",
+                                        onClick = onFloatingEditText
+                                    ),
+                                    CanvasQuickAction(
+                                        id = "reset_depth",
+                                        icon = com.kimo.core.ui.icons.AppIcons.Reset,
+                                        contentDescription = "Center depth title",
+                                        onClick = {
+                                            val resetDepth = activeDepth.copy(horizontalBias = 0.5f, verticalBias = 0.28f, scaleFactor = 1f, rotationDegrees = 0f)
+                                            liveDepthSpec = resetDepth
+                                            latestOnUpdateDepth?.invoke(resetDepth)
+                                        }
+                                    )
+                                ),
+                                onDelete = {
+                                    if (latestOnRemoveDepth != null) {
+                                        latestOnRemoveDepth?.invoke(activeDepth.id)
+                                        onSelectDepthText?.invoke(null)
+                                    } else {
+                                        latestOnUpdateDepth?.invoke(activeDepth.copy(enabled = false))
+                                    }
+                                    specialCanvasSelection = null
+                                },
+                                onRotateStart = {
+                                    handleBaseRot = activeDepth.rotationDegrees
+                                    isTransformingSpecial = true
+                                    activeGestureTargetBadge = "DEPTH TEXT"
+                                },
+                                onRotateDelta = { delta, snapped ->
+                                    val nextRot = (handleBaseRot + delta).coerceIn(-45f, 45f)
+                                    val finalRot = if (snapped && abs(nextRot) < 3f) 0f else nextRot
+                                    liveDepthSpec = activeDepth.copy(rotationDegrees = finalRot)
+                                },
+                                onRotateEnd = {
+                                    latestOnUpdateDepth?.invoke(liveDepthSpec)
+                                    isTransformingSpecial = false
+                                    activeGestureTargetBadge = null
+                                },
+                                onScaleStart = {
+                                    handleBaseScaleX = activeDepth.scaleFactor
+                                    isTransformingSpecial = true
+                                    activeGestureTargetBadge = "DEPTH TEXT"
+                                },
+                                onScaleRatio = { ratio ->
+                                    liveDepthSpec = activeDepth.copy(
+                                        scaleFactor = (handleBaseScaleX * ratio).coerceIn(0.55f, 1.85f)
+                                    )
+                                },
+                                onScaleEnd = {
+                                    latestOnUpdateDepth?.invoke(liveDepthSpec)
+                                    isTransformingSpecial = false
+                                    activeGestureTargetBadge = null
+                                }
+                            )
+                        }
+                    }
+
+                    is CanvasInteractiveTarget.SubtitleTarget -> {
+                        val subStyle = liveSubtitleStyle
+                        val cx = subStyle.horizontalPosition.coerceIn(0.05f, 0.95f) * outerCanvasWidthPx
+                        val cy = subStyle.verticalPosition.coerceIn(0.05f, 0.95f) * outerCanvasHeightPx
+                        val measured = measuredNodeSizesPx["__SUBTITLE__"]
+                        val bw = (measured?.width?.toFloat() ?: (outerCanvasWidthPx * 0.72f)).coerceAtLeast(110f)
+                        val bh = (measured?.height?.toFloat() ?: (outerCanvasHeightPx * 0.11f)).coerceAtLeast(52f)
+                        SelectedLayerCornerHandles(
+                            centerXPx = cx,
+                            centerYPx = cy,
+                            boxWidthPx = bw,
+                            boxHeightPx = bh,
+                            rotationDegrees = subStyle.rotationDegrees,
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            hapticsEnabled = hapticsEnabled,
+                            canvasWidthPx = outerCanvasWidthPx,
+                            canvasHeightPx = outerCanvasHeightPx,
+                            quickActions = listOf(
+                                CanvasQuickAction(
+                                    id = "edit_caption",
+                                    icon = com.kimo.core.ui.icons.AppIcons.Edit,
+                                    contentDescription = "Edit captions",
+                                    onClick = onFloatingEditText
+                                ),
+                                CanvasQuickAction(
+                                    id = "reset_caption",
+                                    icon = com.kimo.core.ui.icons.AppIcons.Reset,
+                                    contentDescription = "Reset caption position",
+                                    onClick = {
+                                        val resetSub = subStyle.copy(horizontalPosition = 0.5f, verticalPosition = 0.80f, rotationDegrees = 0f)
+                                        liveSubtitleStyle = resetSub
+                                        latestOnUpdateSubtitleStyle?.invoke(resetSub)
+                                    }
+                                )
+                            ),
+                            onDelete = if (matchingSubtitleClip != null) {
+                                {
+                                    latestOnDeleteAsset(
+                                        subtitleTrackForCanvas?.id ?: "track_subtitle",
+                                        matchingSubtitleClip.id
+                                    )
+                                    specialCanvasSelection = null
+                                }
+                            } else null,
+                            onRotateStart = {
+                                handleBaseRot = subStyle.rotationDegrees
+                                isTransformingSpecial = true
+                                activeGestureTargetBadge = "CAPTION"
+                            },
+                            onRotateDelta = { delta, snapped ->
+                                val nextRot = (handleBaseRot + delta).coerceIn(-45f, 45f)
+                                liveSubtitleStyle = subStyle.copy(
+                                    rotationDegrees = if (snapped && abs(nextRot) < 3f) 0f else nextRot
+                                )
+                            },
+                            onRotateEnd = {
+                                latestOnUpdateSubtitleStyle?.invoke(liveSubtitleStyle)
+                                isTransformingSpecial = false
+                                activeGestureTargetBadge = null
+                            },
+                            onScaleStart = {
+                                handleBaseScaleX = subStyle.fontSizeSp
+                                isTransformingSpecial = true
+                                activeGestureTargetBadge = "CAPTION"
+                            },
+                            onScaleRatio = { ratio ->
+                                liveSubtitleStyle = subStyle.copy(
+                                    fontSizeSp = (handleBaseScaleX * ratio).coerceIn(12f, 52f)
+                                )
+                            },
+                            onScaleEnd = {
+                                latestOnUpdateSubtitleStyle?.invoke(liveSubtitleStyle)
+                                isTransformingSpecial = false
+                                activeGestureTargetBadge = null
+                            }
+                        )
+                    }
+
+                    is CanvasInteractiveTarget.TextTarget,
+                    is CanvasInteractiveTarget.OverlayTarget -> {
+                        val layer = if (handleTarget is CanvasInteractiveTarget.TextTarget) {
+                            handleTarget.layer
+                        } else {
+                            (handleTarget as CanvasInteractiveTarget.OverlayTarget).layer
+                        }
+                        if (layer.trackType != TrackType.VIDEO) {
+                            val t = if (layer.clip.id == activeTransformClipId || layer.clip.id == selectedLayer?.clip?.id) {
+                                liveTransform
+                            } else layer.clip.transform
+                            val cx = (0.5f + t.translateX) * outerCanvasWidthPx
+                            val cy = (0.5f + t.translateY) * outerCanvasHeightPx
+                            val measured = measuredNodeSizesPx[layer.clip.id]
+                            val baseW = measured?.width?.toFloat() ?: (outerCanvasWidthPx * 0.42f)
+                            val baseH = measured?.height?.toFloat() ?: (outerCanvasHeightPx * 0.22f)
+                            val bw = (baseW * abs(t.scaleX)).coerceAtLeast(80f)
+                            val bh = (baseH * abs(t.scaleY)).coerceAtLeast(56f)
+                            val isText = handleTarget is CanvasInteractiveTarget.TextTarget
+                            SelectedLayerCornerHandles(
+                                centerXPx = cx,
+                                centerYPx = cy,
+                                boxWidthPx = bw,
+                                boxHeightPx = bh,
+                                rotationDegrees = t.rotationDegrees,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                hapticsEnabled = hapticsEnabled,
+                                canvasWidthPx = outerCanvasWidthPx,
+                                canvasHeightPx = outerCanvasHeightPx,
+                                quickActions = listOf(
+                                    CanvasQuickAction(
+                                        id = if (isText) "edit_text" else "replace_overlay",
+                                        icon = if (isText) com.kimo.core.ui.icons.AppIcons.Edit else com.kimo.core.ui.icons.EditorIcons.Replace,
+                                        contentDescription = if (isText) "Edit text" else "Replace media",
+                                        onClick = if (isText) onFloatingEditText else onFloatingReplace
+                                    ),
+                                    CanvasQuickAction(
+                                        id = "flip_layer",
+                                        icon = com.kimo.core.ui.icons.EditorIcons.Flip,
+                                        contentDescription = "Flip horizontally",
+                                        onClick = {
+                                            onBeginTransformEdit()
+                                            val flipped = t.copy(flipHorizontal = !t.flipHorizontal)
+                                            liveTransform = flipped
+                                            rawTransform = flipped
+                                            pendingClipTransformOverride = layer.clip.id to flipped
+                                            latestOnUpdateTransform(flipped, true)
+                                        }
+                                    ),
+                                    CanvasQuickAction(
+                                        id = "duplicate_layer",
+                                        icon = com.kimo.core.ui.icons.AppIcons.Copy,
+                                        contentDescription = "Duplicate layer",
+                                        onClick = onFloatingDuplicate
+                                    ),
+                                    CanvasQuickAction(
+                                        id = "reset_layer",
+                                        icon = com.kimo.core.ui.icons.AppIcons.Reset,
+                                        contentDescription = "Reset transform",
+                                        onClick = onResetTransform
+                                    )
+                                ),
+                                onDelete = {
+                                    latestOnDeleteAsset(layer.trackId, layer.clip.id)
+                                },
+                                onRotateStart = {
+                                    onBeginTransformEdit()
+                                    handleBaseRot = t.rotationDegrees
+                                    isTransforming = true
+                                    activeTransformClipId = layer.clip.id
+                                    activeGestureTargetBadge = layer.trackType.name
+                                },
+                                onRotateDelta = { delta, snapped ->
+                                    val nextRot = handleBaseRot + delta
+                                    val finalRot = if (snapped) (Math.round(nextRot / 90f) * 90f) else nextRot
+                                    val updated = t.copy(rotationDegrees = finalRot)
+                                    liveTransform = updated
+                                    rawTransform = updated
+                                    latestOnUpdateTransform(updated, false)
+                                },
+                                onRotateEnd = {
+                                    pendingClipTransformOverride = layer.clip.id to liveTransform
+                                    latestOnUpdateTransform(liveTransform, true)
+                                    isTransforming = false
+                                    activeGestureTargetBadge = null
+                                },
+                                onScaleStart = {
+                                    onBeginTransformEdit()
+                                    handleBaseScaleX = t.scaleX
+                                    handleBaseScaleY = t.scaleY
+                                    isTransforming = true
+                                    activeTransformClipId = layer.clip.id
+                                    activeGestureTargetBadge = layer.trackType.name
+                                },
+                                onScaleRatio = { ratio ->
+                                    val nextScaleX = (handleBaseScaleX * ratio).coerceIn(0.20f, 3.5f)
+                                    val nextScaleY = (handleBaseScaleY * ratio).coerceIn(0.20f, 3.5f)
+                                    val updated = t.copy(scaleX = nextScaleX, scaleY = nextScaleY)
+                                    liveTransform = updated
+                                    rawTransform = updated
+                                    latestOnUpdateTransform(updated, false)
+                                },
+                                onScaleEnd = {
+                                    pendingClipTransformOverride = layer.clip.id to liveTransform
+                                    latestOnUpdateTransform(liveTransform, true)
+                                    isTransforming = false
+                                    activeGestureTargetBadge = null
+                                }
+                            )
+                        }
+                    }
+
+                    is CanvasInteractiveTarget.BaseVideoTarget, null -> Unit
+                }
+            }
+        }
+
+        // Far-right bottom corner fullscreen preview trigger on the outer canvas container edge
+        if (!isFullscreen &&
+            onToggleFullscreen != null &&
+            !isTransforming &&
+            !isTransformingSpecial &&
+            !isDoodleDrawMode &&
+            !isMaskEditMode &&
+            !isManualCutoutBrushMode &&
+            !isMotionTrackMode &&
+            !isPrivacyBlurEditMode &&
+            !isChromaEyedropperActive &&
+            !isHslCanvasTouchActive
+        ) {
+            Box(
+                contentAlignment = Alignment.BottomEnd,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .zIndex(210f)
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        onToggleFullscreen()
+                    }
+                    .semantics { contentDescription = "Open fullscreen video preview" }
+                    .testTag("canvas_fullscreen_preview_button")
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = KimoPalette.StudioSurfaceElevated.copy(alpha = 0.88f),
+                    border = if (!LocalStudioBorderless.current) {
+                        BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f))
+                    } else {
+                        null
+                    },
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .padding(end = 2.dp, bottom = 2.dp)
+                        .size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = com.kimo.core.ui.icons.EditorIcons.Fullscreen,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.94f),
+                            modifier = Modifier.size(17.dp)
+                        )
                     }
                 }
             }

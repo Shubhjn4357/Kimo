@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,11 +24,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -76,7 +79,7 @@ internal fun StudioTimelinePrecisionRulerOverlay(
     val coroutineScope = rememberCoroutineScope()
     val primaryColor = MaterialTheme.colorScheme.primary
     val latestZoom by rememberUpdatedState(state.timelineZoom)
-    val latestPlayheadUs by rememberUpdatedState(state.playheadUs)
+    val latestPlayheadUsProvider by rememberUpdatedState(state.playheadUsProvider)
     val latestTotalDurationUs by rememberUpdatedState(state.totalDurationUs)
     val latestPxPerSecPx by rememberUpdatedState(metrics.pxPerSecPx)
     val latestHalfViewportPx by rememberUpdatedState(metrics.halfViewportPx)
@@ -104,9 +107,8 @@ internal fun StudioTimelinePrecisionRulerOverlay(
 
     Box(
         modifier = modifier
-            .padding(top = metrics.verticalCenterPadDp)
             .fillMaxWidth()
-            .height(22.dp)
+            .height(32.dp)
             .zIndex(30f)
             .pointerInput(metrics.frameRate) {
                 val touchSlop = viewConfiguration.touchSlop
@@ -176,6 +178,7 @@ internal fun StudioTimelinePrecisionRulerOverlay(
                         }
                         actions.setGestureOwner(TimelineGestureOwner.RULER_DRAG)
                         actions.setRulerZooming(true)
+                        val zoomAnchorUs = latestPlayheadUsProvider()
                         var lastX = firstMove.position.x
                         var lastTickQuarter = (latestZoom * 4f).roundToInt()
                         firstMove.consume()
@@ -195,6 +198,7 @@ internal fun StudioTimelinePrecisionRulerOverlay(
                                         lastTickQuarter = quarter
                                         KimoHaptics.performSnapTick(view, state.hapticsEnabled)
                                     }
+                                    actions.onZoomAnchorRequested(zoomAnchorUs)
                                     latestOnZoomChange(nextZoom)
                                 }
                             }
@@ -209,7 +213,7 @@ internal fun StudioTimelinePrecisionRulerOverlay(
                         actions.setHoldPrecisionExpanded(true)
                         actions.setPlayheadScrubbing(true)
                         latestOnScrubStart()
-                        val precisionAnchorUs = snapUsToFrame(latestPlayheadUs, metrics.frameRate, maxUs)
+                        val precisionAnchorUs = snapUsToFrame(latestPlayheadUsProvider(), metrics.frameRate, maxUs)
                         actions.setScrubbingPlayheadUs(precisionAnchorUs)
                         var lastPrecisionUs = precisionAnchorUs
                         var precisionAccumulatedX = 0f
@@ -287,16 +291,17 @@ internal fun StudioTimelinePrecisionRulerOverlay(
                 )
                 val pxPerUs = metrics.pxPerSecPx / 1_000_000f
                 if (pxPerUs > 0f) {
+                    val displayedUs = metrics.displayedPlayheadUsProvider()
                     val halfWindowUs = ((centerX / pxPerUs) + metrics.frameDurationUs * 2L).toLong()
                     val maxUs = state.totalDurationUs.coerceAtLeast(0L)
-                    val startFrame = ((metrics.displayedPlayheadUs - halfWindowUs).coerceAtLeast(0L) / metrics.frameDurationUs)
-                    val endFrame = ((metrics.displayedPlayheadUs + halfWindowUs).coerceAtMost(maxUs) / metrics.frameDurationUs) + 1L
-                    val currentFrameIdx = kotlin.math.round(metrics.displayedPlayheadUs.toDouble() / metrics.frameDurationUs.toDouble()).toLong()
+                    val startFrame = ((displayedUs - halfWindowUs).coerceAtLeast(0L) / metrics.frameDurationUs)
+                    val endFrame = ((displayedUs + halfWindowUs).coerceAtMost(maxUs) / metrics.frameDurationUs) + 1L
+                    val currentFrameIdx = kotlin.math.round(displayedUs.toDouble() / metrics.frameDurationUs.toDouble()).toLong()
 
                     for (f in startFrame..endFrame) {
                         val fUs = f * metrics.frameDurationUs
                         if (fUs > maxUs + metrics.frameDurationUs / 2L) break
-                        val x = centerX + (fUs - metrics.displayedPlayheadUs) * pxPerUs
+                        val x = centerX + (fUs - displayedUs) * pxPerUs
                         if (x < -12f || x > w + 12f) continue
                         val frameInSec = (f % metrics.frameRate.toLong()).toInt()
                         val isWholeSec = frameInSec == 0
@@ -344,7 +349,7 @@ internal fun StudioTimelinePrecisionRulerOverlay(
                     val diamondR = 3.2.dp.toPx()
                     val diamondY = h - 4.5.dp.toPx()
                     for (kfUs in metrics.visibleKeyframeTimestampsUs) {
-                        val x = centerX + (kfUs - metrics.displayedPlayheadUs) * pxPerUs
+                        val x = centerX + (kfUs - displayedUs) * pxPerUs
                         if (x < -8f || x > w + 8f) continue
                         val diamondPath = Path().apply {
                             moveTo(x, diamondY - diamondR)
@@ -373,29 +378,44 @@ internal fun StudioTimelineMarkerFlagsOverlay(
 ) {
     val view = LocalView.current
     val density = LocalDensity.current
+    val scrollState = metrics.timelineScrollState
     Box(
         modifier = modifier
-            .padding(top = metrics.verticalCenterPadDp)
             .fillMaxWidth()
-            .height(24.dp)
-            .zIndex(34f)
+            .height(48.dp)
+            .zIndex(35.5f)
     ) {
         val viewportWidthPx = with(density) { metrics.viewportWidthDp.toPx() }
-        val flagHalfPx = with(density) { 8.dp.toPx() }
+        val flagHalfPx = with(density) { 24.dp.toPx() }
         markers.forEach { marker ->
             key(marker.id) {
-                val xPx = metrics.halfViewportPx +
-                    (marker.timeUs / 1_000_000f) * metrics.pxPerSecPx -
-                    metrics.timelineScrollState.value
-                if (xPx in -60f..(viewportWidthPx + 60f)) {
+                val isVisible by androidx.compose.runtime.remember(
+                    marker.timeUs,
+                    metrics.halfViewportPx,
+                    metrics.pxPerSecPx,
+                    viewportWidthPx
+                ) {
+                    androidx.compose.runtime.derivedStateOf {
+                        val xPx = metrics.halfViewportPx +
+                            (marker.timeUs / 1_000_000f) * metrics.pxPerSecPx -
+                            scrollState.value
+                        xPx in -60f..(viewportWidthPx + 60f)
+                    }
+                }
+                if (isVisible) {
                     val flagColor = Color(marker.colorHex)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    Box(
+                        contentAlignment = Alignment.TopStart,
                         modifier = Modifier
-                            .offset { IntOffset((xPx - flagHalfPx).roundToInt(), 0) }
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xD90E1117))
+                            .offset {
+                                val xPx = metrics.halfViewportPx +
+                                    (marker.timeUs / 1_000_000f) * metrics.pxPerSecPx -
+                                    scrollState.value
+                                IntOffset((xPx - flagHalfPx).roundToInt(), 0)
+                            }
+                            .minimumInteractiveComponentSize()
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .combinedClickable(
                                 onClick = {
                                     KimoHaptics.performSnapTick(view, hapticsEnabled)
@@ -406,26 +426,37 @@ internal fun StudioTimelineMarkerFlagsOverlay(
                                     onEditMarker(marker)
                                 }
                             )
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
                             .testTag("timeline_marker_flag_${marker.id}")
                     ) {
-                        Box(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                             modifier = Modifier
-                                .size(8.dp)
-                                .rotate(45f)
-                                .clip(RoundedCornerShape(1.5.dp))
-                                .background(flagColor)
-                        )
-                        if (marker.label.isNotBlank()) {
-                            Text(
-                                text = marker.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = flagColor,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                                .padding(start = 16.dp, top = 8.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xD90E1117))
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .rotate(45f)
+                                    .clip(RoundedCornerShape(1.5.dp))
+                                    .background(flagColor)
+                                    .testTag("timeline_marker_flag_diamond_${marker.id}")
                             )
+                            if (marker.label.isNotBlank()) {
+                                Text(
+                                    text = marker.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = flagColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 112.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -447,7 +478,8 @@ internal fun StudioTimelinePlayheadOverlay(
     val coroutineScope = rememberCoroutineScope()
     val latestProject by rememberUpdatedState(state.project)
     val latestSnapEnabled by rememberUpdatedState(state.snapEnabled)
-    val latestPlayheadUs by rememberUpdatedState(state.playheadUs)
+    val latestBeatSnapEnabled by rememberUpdatedState(state.beatSnapEnabled)
+    val latestPlayheadUsProvider by rememberUpdatedState(state.playheadUsProvider)
     val latestTotalDurationUs by rememberUpdatedState(state.totalDurationUs)
     val latestPxPerSecPx by rememberUpdatedState(metrics.pxPerSecPx)
     val latestGestureOwner by rememberUpdatedState(metrics.gestureOwner)
@@ -475,19 +507,58 @@ internal fun StudioTimelinePlayheadOverlay(
         Color.White
     }
 
-    Column(
+    Box(
         modifier = modifier
             .width(48.dp)
-            .zIndex(35f)
+            .fillMaxHeight()
+            .zIndex(if (metrics.isPlayheadScrubbing || metrics.isHoldPrecisionExpanded) 37f else 33.5f)
             .graphicsLayer {
                 alpha = if (metrics.gestureOwner == TimelineGestureOwner.RULER_DRAG) 0.42f else 1f
-            },
-        horizontalAlignment = Alignment.CenterHorizontally
+            }
     ) {
         Box(
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.TopCenter,
             modifier = Modifier
-                .size(width = 48.dp, height = 20.dp)
+                .align(Alignment.TopCenter)
+                .padding(top = 18.dp)
+                .width(12.dp)
+                .fillMaxHeight()
+        ) {
+            val seamGlowAlpha = maxOf(
+                metrics.snapFlashAlpha.value * 0.78f,
+                metrics.splitFlashAlpha.value,
+                if (metrics.isHoldPrecisionExpanded) 0.35f else 0f
+            )
+            if (seamGlowAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .width(if (metrics.splitFlashAlpha.value > 0.05f) 7.dp else 5.dp)
+                        .fillMaxHeight()
+                        .graphicsLayer { alpha = seamGlowAlpha }
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    if (metrics.splitFlashAlpha.value > 0.05f) Color.White else MaterialTheme.colorScheme.primary,
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(if (metrics.isPlayheadScrubbing || metrics.isFramePrecisionExpanded) 2.5.dp else 2.dp)
+                    .fillMaxHeight()
+                    .background(playheadAccent)
+            )
+        }
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .size(48.dp)
+                .padding(top = 10.dp)
                 .pointerInput(metrics.frameRate) {
                     val touchSlop = viewConfiguration.touchSlop
                     val frameStepPx = with(density) { 14.dp.toPx() }.coerceAtLeast(8f)
@@ -525,9 +596,24 @@ internal fun StudioTimelinePlayheadOverlay(
 
                         var lastX = firstMove?.position?.x ?: currentX
                         var lastSnappedBoundaryUs = Long.MIN_VALUE
-                        val precisionAnchorUs = snapUsToFrame(latestPlayheadUs, metrics.frameRate, maxUs)
+                        val initialPlayheadUs = latestPlayheadUsProvider()
+                        var rawScrubUs = initialPlayheadUs
+                        val precisionAnchorUs = snapUsToFrame(initialPlayheadUs, metrics.frameRate, maxUs)
                         var lastPrecisionUs = precisionAnchorUs
                         var precisionAccumulatedX = 0f
+                        val cachedSnapTargets = when {
+                            precisionMode -> emptyList()
+                            latestSnapEnabled -> collectTimelineSnapTargetsUs(
+                                project = latestProject,
+                                playheadUs = 0L,
+                                includePlayhead = false
+                            )
+                            latestBeatSnapEnabled -> collectProjectBeatMarkers(latestProject)
+                                .map { it.globalTimeUs }
+                                .distinct()
+                                .sorted()
+                            else -> emptyList()
+                        }
 
                         if (precisionMode) {
                             actions.setHoldPrecisionExpanded(true)
@@ -535,7 +621,7 @@ internal fun StudioTimelinePlayheadOverlay(
                             KimoHaptics.performConfirm(view, state.hapticsEnabled)
                             latestOnScrubToUs(precisionAnchorUs)
                         } else {
-                            actions.setScrubbingPlayheadUs(latestPlayheadUs)
+                            actions.setScrubbingPlayheadUs(initialPlayheadUs)
                             KimoHaptics.performSnapTick(view, state.hapticsEnabled)
                             firstMove.consume()
                         }
@@ -576,20 +662,15 @@ internal fun StudioTimelinePlayheadOverlay(
                                         }
                                     } else {
                                         val deltaUs = ((dx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
-                                        val rawUs = (actions.getScrubbingPlayheadUs() + deltaUs).coerceIn(0L, currentMaxUs)
-                                        val snapTargets = collectTimelineSnapTargetsUs(
-                                            project = latestProject,
-                                            playheadUs = rawUs,
-                                            includePlayhead = false
-                                        )
+                                        rawScrubUs = (rawScrubUs + deltaUs).coerceIn(0L, currentMaxUs)
                                         val snapThresholdUs = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                        val snapResult = if (latestSnapEnabled) {
-                                            snapEdgeMagneticallyUs(rawUs, snapTargets, snapThresholdUs)
+                                        val snapResult = if ((latestSnapEnabled || latestBeatSnapEnabled) && cachedSnapTargets.isNotEmpty()) {
+                                            snapEdgeMagneticallyUs(rawScrubUs, cachedSnapTargets, snapThresholdUs)
                                         } else {
-                                            MagneticSnapResult(rawUs, null, false)
+                                            MagneticSnapResult(rawScrubUs, null, false)
                                         }
                                         val snappedUs = if (snapResult.didSnap) snapResult.snappedUs else null
-                                        val resolvedUs = (snappedUs ?: rawUs).coerceIn(0L, currentMaxUs)
+                                        val resolvedUs = (snappedUs ?: rawScrubUs).coerceIn(0L, currentMaxUs)
                                         if (snappedUs != null && snappedUs != lastSnappedBoundaryUs) {
                                             lastSnappedBoundaryUs = snappedUs
                                             KimoHaptics.performSnapTick(view, state.hapticsEnabled)
@@ -600,15 +681,15 @@ internal fun StudioTimelinePlayheadOverlay(
                                         } else if (snappedUs == null) {
                                             lastSnappedBoundaryUs = Long.MIN_VALUE
                                         }
-                                        actions.setScrubbingPlayheadUs(rawUs)
+                                        actions.setScrubbingPlayheadUs(resolvedUs)
                                         latestOnScrubToUs(resolvedUs)
                                         val targetScroll = playheadUsToScrollPx(resolvedUs, latestPxPerSecPx)
-                                        coroutineScope.launch {
+                                            .coerceIn(0, metrics.timelineScrollState.maxValue.coerceAtLeast(0))
+                                        val scrollDelta = (targetScroll - metrics.timelineScrollState.value).toFloat()
+                                        if (abs(scrollDelta) >= 1f) {
                                             actions.onResetProgrammaticScroll(1)
                                             try {
-                                                metrics.timelineScrollState.scrollTo(
-                                                    targetScroll.coerceIn(0, metrics.timelineScrollState.maxValue.coerceAtLeast(0))
-                                                )
+                                                metrics.timelineScrollState.dispatchRawDelta(scrollDelta)
                                             } finally {
                                                 actions.onResetProgrammaticScroll(-1)
                                             }
@@ -660,57 +741,23 @@ internal fun StudioTimelinePlayheadOverlay(
                     .background(playheadAccent)
             )
         }
-        Box(
-            contentAlignment = Alignment.TopCenter,
-            modifier = Modifier
-                .width(12.dp)
-                .height((metrics.fullViewportTrackHeightDp - 20.dp).coerceAtLeast(120.dp))
-        ) {
-            val seamGlowAlpha = maxOf(
-                metrics.snapFlashAlpha.value * 0.78f,
-                metrics.splitFlashAlpha.value,
-                if (metrics.isHoldPrecisionExpanded) 0.35f else 0f
-            )
-            if (seamGlowAlpha > 0.01f) {
-                Box(
-                    modifier = Modifier
-                        .width(if (metrics.splitFlashAlpha.value > 0.05f) 7.dp else 5.dp)
-                        .fillMaxHeight()
-                        .graphicsLayer { alpha = seamGlowAlpha }
-                        .background(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    if (metrics.splitFlashAlpha.value > 0.05f) Color.White else MaterialTheme.colorScheme.primary,
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .width(if (metrics.isPlayheadScrubbing || metrics.isFramePrecisionExpanded) 2.5.dp else 2.dp)
-                    .fillMaxHeight()
-                    .background(playheadAccent)
-            )
-        }
     }
 }
 
 @Composable
 internal fun StudioTimelineScrubOdometerBadge(
-    displayedPlayheadUs: Long,
+    displayedPlayheadUsProvider: () -> Long,
     frameRate: Int,
     isFramePrecisionExpanded: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val displayedPlayheadUs = displayedPlayheadUsProvider()
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.primary,
         shadowElevation = 4.dp,
         modifier = modifier
-            .padding(top = 24.dp)
+            .padding(top = 34.dp)
             .zIndex(40f)
             .testTag("timeline_playhead_scrub_badge")
     ) {

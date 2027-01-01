@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import com.kimo.design.components.LocalStudioBorderless
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,9 +68,11 @@ fun StudioStoryboardReorderBar(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
-    val primaryTrack = project.tracks.firstOrNull { it.type == TrackType.VIDEO && it.clips.isNotEmpty() }
-        ?: project.tracks.firstOrNull { it.clips.isNotEmpty() }
-    val assetById = project.assets.associateBy { it.id }
+    val primaryTrack = remember(project.tracks) {
+        project.tracks.firstOrNull { it.type == TrackType.VIDEO && it.clips.isNotEmpty() }
+            ?: project.tracks.firstOrNull { it.clips.isNotEmpty() }
+    }
+    val assetById = remember(project.assets) { project.assets.associateBy { it.id } }
 
     Column(
         modifier = modifier
@@ -109,11 +113,10 @@ fun StudioStoryboardReorderBar(
                     )
                 }
             }
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .clickable {
                         KimoHaptics.performSegmentSelect(view, hapticsEnabled)
@@ -121,13 +124,19 @@ fun StudioStoryboardReorderBar(
                     }
                     .testTag("studio_storyboard_done_btn")
             ) {
-                Text(
-                    text = "Done",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    border = if (!LocalStudioBorderless.current) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null
+                ) {
+                    Text(
+                        text = "Done",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
 
@@ -145,7 +154,9 @@ fun StudioStoryboardReorderBar(
                 )
             }
         } else {
-            val orderedClips = primaryTrack.clips.sortedBy { it.timelineStartUs }
+            val orderedClips = remember(primaryTrack.clips) {
+                primaryTrack.clips.sortedBy { it.timelineStartUs }
+            }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -154,7 +165,9 @@ fun StudioStoryboardReorderBar(
                 itemsIndexed(orderedClips, key = { _, c -> c.id }) { index, clip ->
                     val isSelected = selectedTrackId == primaryTrack.id && selectedClipId == clip.id
                     val asset = clip.assetId?.let { assetById[it] }
-                    val thumbModel = resolveStoryboardThumb(clip, asset, thumbnailsByAssetId)
+                    val thumbModel = remember(clip.id, clip.assetId, asset?.localPath, asset?.uri, thumbnailsByAssetId) {
+                        resolveStoryboardThumb(clip, asset, thumbnailsByAssetId)
+                    }
                     val clipDurUs = com.kimo.core.timeline.TimelineEngine.clipDurationUs(clip)
                     val secText = String.format(Locale.US, "%.1fs", clipDurUs.coerceAtLeast(0L) / 1_000_000f)
 
@@ -170,7 +183,7 @@ fun StudioStoryboardReorderBar(
                         },
                         modifier = Modifier
                             .width(126.dp)
-                            .height(114.dp)
+                            .height(128.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 KimoHaptics.performSegmentSelect(view, hapticsEnabled)
@@ -258,7 +271,7 @@ fun StudioStoryboardReorderBar(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(32.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                                     .background(Color(0xFF12151B))
                                     .padding(horizontal = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -269,6 +282,7 @@ fun StudioStoryboardReorderBar(
                                 Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                         .clickable(enabled = canMoveLeft) {
                                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                                             onReorderClipInTrack(primaryTrack.id, index, index - 1)
@@ -301,6 +315,7 @@ fun StudioStoryboardReorderBar(
                                 Box(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                         .clickable(enabled = canMoveRight) {
                                             KimoHaptics.performSnapTick(view, hapticsEnabled)
                                             onReorderClipInTrack(primaryTrack.id, index, index + 1)
@@ -339,17 +354,15 @@ private fun resolveStoryboardThumb(
     asset: MediaAsset?,
     thumbnailsByAssetId: Map<String, List<String>>
 ): Any? {
-    val assetId = clip.assetId
-    if (assetId != null) {
-        val thumbPath = thumbnailsByAssetId[assetId]?.firstOrNull()
-        if (!thumbPath.isNullOrBlank()) {
-            val f = File(thumbPath)
-            if (f.exists()) return f
-        }
+    val thumbPath = clip.assetId?.let { assetId ->
+        thumbnailsByAssetId[assetId]?.firstOrNull { it.isNotBlank() }
     }
-    if (!asset?.localPath.isNullOrBlank()) {
-        val f = File(asset!!.localPath!!)
-        if (f.exists()) return f
+    if (!thumbPath.isNullOrBlank()) {
+        return File(thumbPath)
+    }
+    val localPath = asset?.localPath?.takeIf { it.isNotBlank() }
+    if (localPath != null) {
+        return File(localPath)
     }
     return asset?.uri?.takeIf { it.isNotBlank() }
 }

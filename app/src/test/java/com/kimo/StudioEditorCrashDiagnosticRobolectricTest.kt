@@ -518,4 +518,75 @@ class StudioEditorCrashDiagnosticRobolectricTest {
         composeRule.onNodeWithTag("studio_error_back").assertIsDisplayed().performClick()
         assertTrue(backClicked)
     }
+
+    @Test
+    fun canvasFullscreenPreviewButton_triggersCallback_andFullscreenLocksTransformGestures() {
+        val videoAsset = MediaAsset(
+            id = "ast_fs_1",
+            uri = "content://kimo/fs.mp4",
+            displayName = "Fullscreen.mp4",
+            mediaType = MediaType.VIDEO,
+            durationUs = 4_000_000L,
+            width = 1080,
+            height = 1920
+        )
+        val clip = EditorClip(
+            id = "c_fs_vid",
+            assetId = videoAsset.id,
+            label = "Fullscreen.mp4",
+            timelineStartUs = 0L,
+            sourceStartUs = 0L,
+            sourceEndUs = 4_000_000L
+        )
+        val project = EditorProject(
+            id = "proj_fs",
+            name = "Fullscreen Check",
+            creationMode = CreationMode.BRAND_TEMPLATE,
+            aspectRatio = AspectRatioPreset.PORTRAIT_9_16,
+            targetResolution = ExportResolution.FHD_1080P,
+            durationUs = 4_000_000L,
+            assets = listOf(videoAsset),
+            tracks = listOf(
+                EditorTrack(
+                    id = "t_fs_vid",
+                    name = "Video",
+                    type = TrackType.VIDEO,
+                    clips = listOf(clip)
+                )
+            )
+        )
+        var toggledCount = 0
+        var transformUpdates = 0
+
+        composeRule.setContent {
+            KimoTheme {
+                StudioInteractiveCanvas(
+                    project = project,
+                    player = null,
+                    hasPlayableComposition = false,
+                    playheadUs = 0L,
+                    activeAsset = videoAsset,
+                    selectedTrackId = null,
+                    selectedClipId = null,
+                    activeSubtitleCue = null,
+                    subtitleDisplayMode = SubtitleDisplayMode.ORIGINAL,
+                    thumbnailsByAssetId = emptyMap(),
+                    hapticsEnabled = false,
+                    onSelectClip = { _, _ -> },
+                    onBeginTransformEdit = {},
+                    onUpdateTransform = { _, _ -> transformUpdates++ },
+                    onResetTransform = {},
+                    onDeleteAsset = { _, _ -> },
+                    isFullscreen = false,
+                    onToggleFullscreen = { toggledCount++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("canvas_fullscreen_preview_button")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, toggledCount)
+        assertEquals(0, transformUpdates)
+    }
 }

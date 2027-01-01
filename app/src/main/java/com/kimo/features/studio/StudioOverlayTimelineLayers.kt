@@ -1,8 +1,10 @@
 package com.kimo.features.studio
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,12 +17,16 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -44,15 +50,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.kimo.core.model.DepthTypographySpec
 import com.kimo.core.ui.icons.AppIcons
 import com.kimo.core.ui.icons.EditorIcons
 import com.kimo.core.visualelements.VisualElement
 import com.kimo.design.components.LocalStudioBorderless
 import com.kimo.design.tokens.KimoHaptics
+import com.kimo.design.tokens.KimoPalette
 import kotlin.math.roundToInt
 
-internal val OVERLAY_LAYER_TRACK_HEIGHT: Dp = 36.dp
+internal val OVERLAY_LAYER_TRACK_HEIGHT: Dp = 48.dp
 private const val MIN_DEPTH_DURATION_US: Long = 300_000L
 private const val MIN_PROP_DURATION_MS: Long = 300L
 
@@ -106,15 +114,18 @@ internal fun packVisualElementLanes(elements: List<VisualElement>): List<List<Vi
     return lanes
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DepthTextTimelineLayerHeader(
     isSelected: Boolean,
     hapticsEnabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    laneIndex: Int = 0
+    laneIndex: Int = 0,
+    onToggleDisableLane: (() -> Unit)? = null
 ) {
     val view = LocalView.current
+    var showMenu by remember { mutableStateOf(false) }
     val tag = if (laneIndex == 0) "timeline_header_depth_text" else "timeline_header_depth_text_$laneIndex"
     Box(
         modifier = modifier
@@ -123,10 +134,18 @@ internal fun DepthTextTimelineLayerHeader(
             .padding(horizontal = 4.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (isSelected) Color(0xFF312E81) else Color(0xFF1A1C24))
-            .clickable {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onClick()
-            }
+            .combinedClickable(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onClick()
+                },
+                onLongClick = if (onToggleDisableLane != null) {
+                    {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        showMenu = true
+                    }
+                } else null
+            )
             .semantics { contentDescription = "Depth text layer ${laneIndex + 1}" }
             .testTag(tag),
         contentAlignment = Alignment.Center
@@ -137,18 +156,38 @@ internal fun DepthTextTimelineLayerHeader(
             tint = if (isSelected) Color(0xFFA5B4FC) else Color(0xFF818CF8),
             modifier = Modifier.size(16.dp)
         )
+        if (onToggleDisableLane != null) {
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false },
+                modifier = Modifier.background(KimoPalette.CameraTraySurface)
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Hide depth text", color = Color.White) },
+                    leadingIcon = { Icon(EditorIcons.Hidden, contentDescription = null, tint = Color.White.copy(alpha = 0.85f)) },
+                    onClick = {
+                        showMenu = false
+                        onToggleDisableLane()
+                    }
+                )
+            }
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun VisualElementsTimelineLayerHeader(
     laneIndex: Int,
     isSelected: Boolean,
     hapticsEnabled: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isAnyHidden: Boolean = false,
+    onToggleLaneVisibility: (() -> Unit)? = null
 ) {
     val view = LocalView.current
+    var showMenu by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -156,20 +195,50 @@ internal fun VisualElementsTimelineLayerHeader(
             .padding(horizontal = 4.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (isSelected) Color(0xFF0C4A6E) else Color(0xFF1A1C24))
-            .clickable {
-                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                onClick()
-            }
+            .combinedClickable(
+                onClick = {
+                    KimoHaptics.performSnapTick(view, hapticsEnabled)
+                    onClick()
+                },
+                onLongClick = if (onToggleLaneVisibility != null) {
+                    {
+                        KimoHaptics.performSnapTick(view, hapticsEnabled)
+                        showMenu = true
+                    }
+                } else null
+            )
             .semantics { contentDescription = "Props layer ${laneIndex + 1}" }
             .testTag("timeline_header_props_$laneIndex"),
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = EditorIcons.Layers,
+            imageVector = if (isAnyHidden) EditorIcons.Hidden else EditorIcons.Layers,
             contentDescription = "Props layer ${laneIndex + 1}",
-            tint = if (isSelected) Color(0xFF7DD3FC) else Color(0xFF38BDF8),
+            tint = if (isAnyHidden) Color.White.copy(alpha = 0.38f) else if (isSelected) Color(0xFF7DD3FC) else Color(0xFF38BDF8),
             modifier = Modifier.size(16.dp)
         )
+        if (onToggleLaneVisibility != null) {
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false },
+                modifier = Modifier.background(KimoPalette.CameraTraySurface)
+            ) {
+                DropdownMenuItem(
+                    text = { Text(if (isAnyHidden) "Show props layer" else "Hide props layer", color = Color.White) },
+                    leadingIcon = {
+                        Icon(
+                            if (isAnyHidden) EditorIcons.Visible else EditorIcons.Hidden,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.85f)
+                        )
+                    },
+                    onClick = {
+                        showMenu = false
+                        onToggleLaneVisibility()
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -185,8 +254,9 @@ internal fun DepthTextTimelineLayerRow(
     isSelected: Boolean,
     hapticsEnabled: Boolean,
     snapEnabled: Boolean = true,
-    snapTargetsUs: List<Long> = emptyList(),
+    snapTargetsProvider: () -> List<Long> = { emptyList() },
     onMagneticSnapChanged: (Long?) -> Unit = {},
+    onDragActiveChanged: (Boolean) -> Unit = {},
     onSelect: (DepthTypographySpec) -> Unit,
     onUpdateDepthTypography: (DepthTypographySpec) -> Unit,
     modifier: Modifier = Modifier
@@ -197,9 +267,10 @@ internal fun DepthTextTimelineLayerRow(
     val safeMaxUs = totalDurationUs.coerceAtLeast(MIN_DEPTH_DURATION_US)
     val latestOnUpdate by rememberUpdatedState(onUpdateDepthTypography)
     val latestPxPerSecPx by rememberUpdatedState(pxPerSecPx)
-    val latestSnapTargets by rememberUpdatedState(snapTargetsUs)
+    val latestSnapTargetsProvider by rememberUpdatedState(snapTargetsProvider)
     val latestSnapEnabled by rememberUpdatedState(snapEnabled)
     val latestOnSnapChanged by rememberUpdatedState(onMagneticSnapChanged)
+    val latestOnDragActiveChanged by rememberUpdatedState(onDragActiveChanged)
     val snapThresholdUs = computeMagneticSnapThresholdUs(pxPerSecPx, density.density)
 
     Box(
@@ -219,19 +290,20 @@ internal fun DepthTextTimelineLayerRow(
                 var trimStartDragPx by remember(depthTypography.id, startUs, endUs) { mutableFloatStateOf(0f) }
                 var trimEndDragPx by remember(depthTypography.id, startUs, endUs) { mutableFloatStateOf(0f) }
                 var lastSnappedLineUs by remember(depthTypography.id) { mutableStateOf<Long?>(null) }
+                var activeSnapTargets by remember(depthTypography.id) { mutableStateOf<List<Long>>(emptyList()) }
 
                 val latestSpec by rememberUpdatedState(depthTypography)
 
                 val rawMoveStartUs = (startUs + (moveDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
                     .coerceIn(0L, maxOf(0L, safeMaxUs - durationUs))
-                val snappedMoveStartUs = if (moveDragPx != 0f && snapEnabled) {
-                    snapSpanMoveMagneticallyUs(rawMoveStartUs, durationUs, snapTargetsUs, snapThresholdUs).snappedUs
+                val snappedMoveStartUs = if (moveDragPx != 0f && snapEnabled && activeSnapTargets.isNotEmpty()) {
+                    snapSpanMoveMagneticallyUs(rawMoveStartUs, durationUs, activeSnapTargets, snapThresholdUs).snappedUs
                 } else rawMoveStartUs
                 val effectiveStartUs = when {
                     trimStartDragPx != 0f -> {
                         val raw = (startUs + (trimStartDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
                             .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
-                        if (snapEnabled) snapEdgeMagneticallyUs(raw, snapTargetsUs, snapThresholdUs).snappedUs
+                        if (snapEnabled && activeSnapTargets.isNotEmpty()) snapEdgeMagneticallyUs(raw, activeSnapTargets, snapThresholdUs).snappedUs
                             .coerceIn(0L, (endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L)) else raw
                     }
                     moveDragPx != 0f -> snappedMoveStartUs
@@ -241,7 +313,7 @@ internal fun DepthTextTimelineLayerRow(
                     trimEndDragPx != 0f -> {
                         val raw = (endUs + (trimEndDragPx / pxPerSecPx.coerceAtLeast(1f) * 1_000_000f).toLong())
                             .coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs))
-                        if (snapEnabled) snapEdgeMagneticallyUs(raw, snapTargetsUs, snapThresholdUs).snappedUs
+                        if (snapEnabled && activeSnapTargets.isNotEmpty()) snapEdgeMagneticallyUs(raw, activeSnapTargets, snapThresholdUs).snappedUs
                             .coerceIn(startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, startUs + durationUs)) else raw
                     }
                     moveDragPx != 0f -> snappedMoveStartUs + durationUs
@@ -249,41 +321,39 @@ internal fun DepthTextTimelineLayerRow(
                 }
                 val effectiveDurUs = (effectiveEndUs - effectiveStartUs).coerceAtLeast(MIN_DEPTH_DURATION_US)
 
+                val baseLeftDp = leadOffsetDp + pxPerSecDp * (startUs / 1_000_000f)
+                val baseWidthDp = (pxPerSecDp * (durationUs / 1_000_000f)).coerceAtLeast(56.dp)
+                val baseLeftPx = with(density) { baseLeftDp.roundToPx() }
+                val trimHitWidth = if (baseWidthDp >= 96.dp) 48.dp else (baseWidthDp * 0.42f).coerceIn(22.dp, 48.dp)
+
                 val leftDp = leadOffsetDp + pxPerSecDp * (effectiveStartUs / 1_000_000f)
                 val rawWidthDp = pxPerSecDp * (effectiveDurUs / 1_000_000f)
                 val widthDp = rawWidthDp.coerceAtLeast(56.dp)
                 val leftPx = with(density) { leftDp.roundToPx() }
+                val visualShiftX = leftPx - baseLeftPx
+                val isInteracting = moveDragPx != 0f || trimStartDragPx != 0f || trimEndDragPx != 0f
                 val clipTag = if (idx == 0) "timeline_depth_text_clip" else "timeline_depth_text_clip_${depthTypography.id}"
+                val trimStartTag = if (idx == 0) "timeline_depth_text_trim_start" else "timeline_depth_text_trim_start_${depthTypography.id}"
+                val trimEndTag = if (idx == 0) "timeline_depth_text_trim_end" else "timeline_depth_text_trim_end_${depthTypography.id}"
 
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = if (itemSelected) Color(0xFF4338CA) else Color(0xFF312E81),
-                    border = when {
-                        itemSelected -> BorderStroke(1.8.dp, Color(0xFFC7D2FE))
-                        !borderless -> BorderStroke(0.9.dp, Color(0xFF818CF8).copy(alpha = 0.55f))
-                        else -> null
-                    },
+                Box(
                     modifier = Modifier
-                        .offset { IntOffset(leftPx, 0) }
-                        .width(widthDp)
+                        .offset { IntOffset(baseLeftPx, 0) }
+                        .width(baseWidthDp)
                         .fillMaxHeight()
-                        .padding(vertical = 2.dp)
-                        .testTag(clipTag)
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        // Draggable & tappable body
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 12.dp)
-                                .clickable {
-                                    KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                    onSelect(depthTypography)
-                                }
-                        .pointerInput(depthTypography.startUs, depthTypography.endUs, safeMaxUs) {
+                        .zIndex(if (isInteracting) 20f else if (itemSelected) 10f else 1f)
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelect(latestSpec)
+                        }
+                        .pointerInput(depthTypography.id, safeMaxUs) {
+                            var cachedTargets = emptyList<Long>()
                             detectHorizontalDragGestures(
+                                onDragStart = {
+                                    cachedTargets = latestSnapTargetsProvider()
+                                    activeSnapTargets = cachedTargets
+                                    latestOnDragActiveChanged(true)
+                                },
                                 onDragEnd = {
                                     val deltaUs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
                                     val cur = latestSpec
@@ -292,11 +362,13 @@ internal fun DepthTextTimelineLayerRow(
                                     val rawStart = (cur.startUs + deltaUs).coerceIn(0L, maxStart)
                                     val finalStart = if (latestSnapEnabled) {
                                         val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                        snapSpanMoveMagneticallyUs(rawStart, dur, latestSnapTargets, thr).snappedUs.coerceIn(0L, maxStart)
+                                        snapSpanMoveMagneticallyUs(rawStart, dur, cachedTargets, thr).snappedUs.coerceIn(0L, maxStart)
                                     } else rawStart
                                     moveDragPx = 0f
                                     lastSnappedLineUs = null
+                                    activeSnapTargets = emptyList()
                                     latestOnSnapChanged(null)
+                                    latestOnDragActiveChanged(false)
                                     if (finalStart != cur.startUs) {
                                         latestOnUpdate(cur.copy(startUs = finalStart, endUs = finalStart + dur))
                                     }
@@ -304,7 +376,9 @@ internal fun DepthTextTimelineLayerRow(
                                 onDragCancel = {
                                     moveDragPx = 0f
                                     lastSnappedLineUs = null
+                                    activeSnapTargets = emptyList()
                                     latestOnSnapChanged(null)
+                                    latestOnDragActiveChanged(false)
                                 },
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
@@ -315,7 +389,7 @@ internal fun DepthTextTimelineLayerRow(
                                         val deltaUs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
                                         val rawStart = (cur.startUs + deltaUs).coerceIn(0L, maxOf(0L, safeMaxUs - dur))
                                         val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                        val snap = snapSpanMoveMagneticallyUs(rawStart, dur, latestSnapTargets, thr)
+                                        val snap = snapSpanMoveMagneticallyUs(rawStart, dur, cachedTargets, thr)
                                         if (snap.snapLineUs != lastSnappedLineUs) {
                                             lastSnappedLineUs = snap.snapLineUs
                                             latestOnSnapChanged(snap.snapLineUs)
@@ -325,144 +399,198 @@ internal fun DepthTextTimelineLayerRow(
                                 }
                             )
                         }
+                        .testTag(clipTag)
                 ) {
-                    Icon(
-                        imageVector = AppIcons.Sparkle,
-                        contentDescription = null,
-                        tint = Color(0xFFE0E7FF),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = depthTypography.headline.ifBlank { "Depth Text" },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (itemSelected) Color(0xFF4338CA) else Color(0xFF312E81),
+                            border = when {
+                                itemSelected -> BorderStroke(1.8.dp, Color(0xFFC7D2FE))
+                                !borderless -> BorderStroke(0.9.dp, Color(0xFF818CF8).copy(alpha = 0.55f))
+                                else -> null
+                            },
+                            modifier = Modifier
+                                .offset { IntOffset(visualShiftX, 0) }
+                                .width(widthDp)
+                                .fillMaxHeight()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Sparkle,
+                                        contentDescription = null,
+                                        tint = Color(0xFFE0E7FF),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = depthTypography.headline.ifBlank { "Depth Text" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
 
-                // Left trim edge handle
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .width(12.dp)
-                        .fillMaxHeight()
-                        .pointerInput(depthTypography.startUs, depthTypography.endUs, safeMaxUs) {
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    val deltaUs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
-                                    val cur = latestSpec
-                                    val rawStart = (cur.startUs + deltaUs)
-                                        .coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
-                                    val finalStart = if (latestSnapEnabled) {
-                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                        snapEdgeMagneticallyUs(rawStart, latestSnapTargets, thr).snappedUs
-                                            .coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
-                                    } else rawStart
-                                    trimStartDragPx = 0f
-                                    lastSnappedLineUs = null
-                                    latestOnSnapChanged(null)
-                                    if (finalStart != cur.startUs) {
-                                        latestOnUpdate(cur.copy(startUs = finalStart))
-                                    }
-                                },
-                                onDragCancel = {
-                                    trimStartDragPx = 0f
-                                    lastSnappedLineUs = null
-                                    latestOnSnapChanged(null)
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    trimStartDragPx += dragAmount
-                                    if (latestSnapEnabled) {
-                                        val cur = latestSpec
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .padding(start = 4.dp)
+                                        .width(2.5.dp)
+                                        .height(14.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = if (itemSelected) 0.92f else 0.45f))
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .padding(end = 4.dp)
+                                        .width(2.5.dp)
+                                        .height(14.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = if (itemSelected) 0.92f else 0.45f))
+                                )
+                            }
+                        }
+                    }
+
+                    // Stationary Left trim edge hit handle
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(trimHitWidth)
+                            .fillMaxHeight()
+                            .zIndex(25f)
+                            .pointerInput("${depthTypography.id}_trim_start", safeMaxUs) {
+                                var cachedTargets = emptyList<Long>()
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        cachedTargets = latestSnapTargetsProvider()
+                                        activeSnapTargets = cachedTargets
+                                        latestOnDragActiveChanged(true)
+                                    },
+                                    onDragEnd = {
                                         val deltaUs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
-                                        val rawStart = (cur.startUs + deltaUs).coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
-                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                        val snap = snapEdgeMagneticallyUs(rawStart, latestSnapTargets, thr)
-                                        if (snap.snapLineUs != lastSnappedLineUs) {
-                                            lastSnappedLineUs = snap.snapLineUs
-                                            latestOnSnapChanged(snap.snapLineUs)
-                                            if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                        .testTag("timeline_depth_text_trim_start"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(2.5.dp)
-                            .height(14.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
-                    )
-                }
-
-                // Right trim edge handle
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .width(12.dp)
-                        .fillMaxHeight()
-                        .pointerInput(depthTypography.startUs, depthTypography.endUs, safeMaxUs) {
-                            detectHorizontalDragGestures(
-                                onDragEnd = {
-                                    val deltaUs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
-                                    val cur = latestSpec
-                                    val rawEnd = (cur.endUs + deltaUs)
-                                        .coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
-                                    val finalEnd = if (latestSnapEnabled) {
-                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                        snapEdgeMagneticallyUs(rawEnd, latestSnapTargets, thr).snappedUs
-                                            .coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
-                                    } else rawEnd
-                                    trimEndDragPx = 0f
-                                    lastSnappedLineUs = null
-                                    latestOnSnapChanged(null)
-                                    if (finalEnd != cur.endUs) {
-                                        latestOnUpdate(cur.copy(endUs = finalEnd))
-                                    }
-                                },
-                                onDragCancel = {
-                                    trimEndDragPx = 0f
-                                    lastSnappedLineUs = null
-                                    latestOnSnapChanged(null)
-                                },
-                                onHorizontalDrag = { change, dragAmount ->
-                                    change.consume()
-                                    trimEndDragPx += dragAmount
-                                    if (latestSnapEnabled) {
                                         val cur = latestSpec
-                                        val deltaUs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
-                                        val rawEnd = (cur.endUs + deltaUs).coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
-                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                        val snap = snapEdgeMagneticallyUs(rawEnd, latestSnapTargets, thr)
-                                        if (snap.snapLineUs != lastSnappedLineUs) {
-                                            lastSnappedLineUs = snap.snapLineUs
-                                            latestOnSnapChanged(snap.snapLineUs)
-                                            if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        val rawStart = (cur.startUs + deltaUs)
+                                            .coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+                                        val finalStart = if (latestSnapEnabled) {
+                                            val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                            snapEdgeMagneticallyUs(rawStart, cachedTargets, thr).snappedUs
+                                                .coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+                                        } else rawStart
+                                        trimStartDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        activeSnapTargets = emptyList()
+                                        latestOnSnapChanged(null)
+                                        latestOnDragActiveChanged(false)
+                                        if (finalStart != cur.startUs) {
+                                            latestOnUpdate(cur.copy(startUs = finalStart))
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        trimStartDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        activeSnapTargets = emptyList()
+                                        latestOnSnapChanged(null)
+                                        latestOnDragActiveChanged(false)
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        trimStartDragPx += dragAmount
+                                        if (latestSnapEnabled) {
+                                            val cur = latestSpec
+                                            val deltaUs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                            val rawStart = (cur.startUs + deltaUs).coerceIn(0L, (cur.endUs - MIN_DEPTH_DURATION_US).coerceAtLeast(0L))
+                                            val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                            val snap = snapEdgeMagneticallyUs(rawStart, cachedTargets, thr)
+                                            if (snap.snapLineUs != lastSnappedLineUs) {
+                                                lastSnappedLineUs = snap.snapLineUs
+                                                latestOnSnapChanged(snap.snapLineUs)
+                                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            }
                                         }
                                     }
-                                }
-                            )
-                        }
-                        .testTag("timeline_depth_text_trim_end"),
-                    contentAlignment = Alignment.Center
-                ) {
+                                )
+                            }
+                            .testTag(trimStartTag)
+                    )
+
+                    // Stationary Right trim edge hit handle
                     Box(
                         modifier = Modifier
-                            .width(2.5.dp)
-                            .height(14.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (itemSelected) 0.92f else 0.45f))
+                            .align(Alignment.CenterEnd)
+                            .width(trimHitWidth)
+                            .fillMaxHeight()
+                            .zIndex(25f)
+                            .pointerInput("${depthTypography.id}_trim_end", safeMaxUs) {
+                                var cachedTargets = emptyList<Long>()
+                                detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        cachedTargets = latestSnapTargetsProvider()
+                                        activeSnapTargets = cachedTargets
+                                        latestOnDragActiveChanged(true)
+                                    },
+                                    onDragEnd = {
+                                        val deltaUs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                        val cur = latestSpec
+                                        val rawEnd = (cur.endUs + deltaUs)
+                                            .coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
+                                        val finalEnd = if (latestSnapEnabled) {
+                                            val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                            snapEdgeMagneticallyUs(rawEnd, cachedTargets, thr).snappedUs
+                                                .coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
+                                        } else rawEnd
+                                        trimEndDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        activeSnapTargets = emptyList()
+                                        latestOnSnapChanged(null)
+                                        latestOnDragActiveChanged(false)
+                                        if (finalEnd != cur.endUs) {
+                                            latestOnUpdate(cur.copy(endUs = finalEnd))
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        trimEndDragPx = 0f
+                                        lastSnappedLineUs = null
+                                        activeSnapTargets = emptyList()
+                                        latestOnSnapChanged(null)
+                                        latestOnDragActiveChanged(false)
+                                    },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        trimEndDragPx += dragAmount
+                                        if (latestSnapEnabled) {
+                                            val cur = latestSpec
+                                            val deltaUs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1_000_000f).toLong()
+                                            val rawEnd = (cur.endUs + deltaUs).coerceIn(cur.startUs + MIN_DEPTH_DURATION_US, maxOf(safeMaxUs, cur.endUs))
+                                            val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                            val snap = snapEdgeMagneticallyUs(rawEnd, cachedTargets, thr)
+                                            if (snap.snapLineUs != lastSnappedLineUs) {
+                                                lastSnappedLineUs = snap.snapLineUs
+                                                latestOnSnapChanged(snap.snapLineUs)
+                                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            .testTag(trimEndTag)
                     )
                 }
-            }
-        }
             }
         }
     }
@@ -482,6 +610,7 @@ internal fun VisualElementTimelineLayerRow(
     snapEnabled: Boolean = true,
     snapTargetsProvider: (excludeElementId: String) -> List<Long> = { emptyList() },
     onMagneticSnapChanged: (Long?) -> Unit = {},
+    onDragActiveChanged: (Boolean) -> Unit = {},
     onSelectElement: (VisualElement) -> Unit,
     onUpdateElements: (List<VisualElement>, String) -> Unit,
     modifier: Modifier = Modifier
@@ -496,6 +625,7 @@ internal fun VisualElementTimelineLayerRow(
     val latestSnapTargetsProvider by rememberUpdatedState(snapTargetsProvider)
     val latestSnapEnabled by rememberUpdatedState(snapEnabled)
     val latestOnSnapChanged by rememberUpdatedState(onMagneticSnapChanged)
+    val latestOnDragActiveChanged by rememberUpdatedState(onDragActiveChanged)
     val snapThresholdUs = computeMagneticSnapThresholdUs(pxPerSecPx, density.density)
 
     Box(
@@ -506,166 +636,225 @@ internal fun VisualElementTimelineLayerRow(
     ) {
         laneElements.forEach { el ->
             key(el.id) {
-            val isSelected = el.id == selectedElementId
-            val startMs = el.startTimeMs.coerceIn(0L, maxOf(0L, safeMaxMs - MIN_PROP_DURATION_MS))
-            val durMs = el.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
-            val endMs = startMs + durMs
-            val elSnapTargets = remember(el.id, snapTargetsProvider, allElements, totalDurationUs) {
-                snapTargetsProvider(el.id)
-            }
+                val isSelected = el.id == selectedElementId
+                val startMs = el.startTimeMs.coerceIn(0L, maxOf(0L, safeMaxMs - MIN_PROP_DURATION_MS))
+                val durMs = el.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+                val endMs = startMs + durMs
+                var moveDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
+                var trimStartDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
+                var trimEndDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
+                var lastSnappedLineUs by remember(el.id) { mutableStateOf<Long?>(null) }
+                var activeSnapTargets by remember(el.id) { mutableStateOf<List<Long>>(emptyList()) }
 
-            var moveDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
-            var trimStartDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
-            var trimEndDragPx by remember(el.id, startMs, durMs) { mutableFloatStateOf(0f) }
-            var lastSnappedLineUs by remember(el.id) { mutableStateOf<Long?>(null) }
-
-            val rawMoveStartMs = (startMs + (moveDragPx / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
-                .coerceIn(0L, maxOf(0L, safeMaxMs - durMs))
-            val snappedMoveStartMs = if (moveDragPx != 0f && snapEnabled) {
-                (snapSpanMoveMagneticallyUs(rawMoveStartMs * 1_000L, durMs * 1_000L, elSnapTargets, snapThresholdUs).snappedUs / 1_000L)
+                val rawMoveStartMs = (startMs + (moveDragPx / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
                     .coerceIn(0L, maxOf(0L, safeMaxMs - durMs))
-            } else rawMoveStartMs
-            val effStartMs = when {
-                trimStartDragPx != 0f -> {
-                    val raw = (startMs + (trimStartDragPx / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
-                        .coerceIn(0L, (endMs - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
-                    if (snapEnabled) (snapEdgeMagneticallyUs(raw * 1_000L, elSnapTargets, snapThresholdUs).snappedUs / 1_000L)
-                        .coerceIn(0L, (endMs - MIN_PROP_DURATION_MS).coerceAtLeast(0L)) else raw
+                val snappedMoveStartMs = if (moveDragPx != 0f && snapEnabled && activeSnapTargets.isNotEmpty()) {
+                    (snapSpanMoveMagneticallyUs(rawMoveStartMs * 1_000L, durMs * 1_000L, activeSnapTargets, snapThresholdUs).snappedUs / 1_000L)
+                        .coerceIn(0L, maxOf(0L, safeMaxMs - durMs))
+                } else rawMoveStartMs
+                val effStartMs = when {
+                    trimStartDragPx != 0f -> {
+                        val raw = (startMs + (trimStartDragPx / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
+                            .coerceIn(0L, (endMs - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
+                        if (snapEnabled && activeSnapTargets.isNotEmpty()) (snapEdgeMagneticallyUs(raw * 1_000L, activeSnapTargets, snapThresholdUs).snappedUs / 1_000L)
+                            .coerceIn(0L, (endMs - MIN_PROP_DURATION_MS).coerceAtLeast(0L)) else raw
+                    }
+                    moveDragPx != 0f -> snappedMoveStartMs
+                    else -> startMs
                 }
-                moveDragPx != 0f -> snappedMoveStartMs
-                else -> startMs
-            }
-            val effEndMs = when {
-                trimEndDragPx != 0f -> {
-                    val raw = (endMs + (trimEndDragPx / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
-                        .coerceIn(startMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, endMs))
-                    if (snapEnabled) (snapEdgeMagneticallyUs(raw * 1_000L, elSnapTargets, snapThresholdUs).snappedUs / 1_000L)
-                        .coerceIn(startMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, endMs)) else raw
+                val effEndMs = when {
+                    trimEndDragPx != 0f -> {
+                        val raw = (endMs + (trimEndDragPx / pxPerSecPx.coerceAtLeast(1f) * 1000f).toLong())
+                            .coerceIn(startMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, endMs))
+                        if (snapEnabled && activeSnapTargets.isNotEmpty()) (snapEdgeMagneticallyUs(raw * 1_000L, activeSnapTargets, snapThresholdUs).snappedUs / 1_000L)
+                            .coerceIn(startMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, endMs)) else raw
+                    }
+                    moveDragPx != 0f -> snappedMoveStartMs + durMs
+                    else -> endMs
                 }
-                moveDragPx != 0f -> snappedMoveStartMs + durMs
-                else -> endMs
-            }
-            val effDurMs = (effEndMs - effStartMs).coerceAtLeast(MIN_PROP_DURATION_MS)
+                val effDurMs = (effEndMs - effStartMs).coerceAtLeast(MIN_PROP_DURATION_MS)
 
-            val leftDp = leadOffsetDp + pxPerSecDp * (effStartMs / 1000f)
-            val widthDp = (pxPerSecDp * (effDurMs / 1000f)).coerceAtLeast(56.dp)
-            val leftPx = with(density) { leftDp.roundToPx() }
-            val accentColor = Color(el.accentColor)
-            val bgColor = if (isSelected) Color(0xFF0369A1) else Color(0xFF1E293B)
+                val latestEl by rememberUpdatedState(el)
+                val baseLeftDp = leadOffsetDp + pxPerSecDp * (startMs / 1000f)
+                val baseWidthDp = (pxPerSecDp * (durMs / 1000f)).coerceAtLeast(56.dp)
+                val baseLeftPx = with(density) { baseLeftDp.roundToPx() }
+                val trimHitWidth = if (baseWidthDp >= 96.dp) 48.dp else (baseWidthDp * 0.42f).coerceIn(22.dp, 48.dp)
 
-            Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = if (el.visible) bgColor else bgColor.copy(alpha = 0.50f),
-                border = when {
-                    isSelected -> BorderStroke(1.8.dp, Color(0xFFBAE6FD))
-                    !borderless -> BorderStroke(0.9.dp, accentColor.copy(alpha = 0.65f))
-                    else -> null
-                },
-                modifier = Modifier
-                    .offset { IntOffset(leftPx, 0) }
-                    .width(widthDp)
-                    .fillMaxHeight()
-                    .padding(vertical = 2.dp)
-                    .testTag("timeline_prop_clip_${el.id}")
-            ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp)
-                            .clickable {
-                                KimoHaptics.performSnapTick(view, hapticsEnabled)
-                                onSelectElement(el)
-                            }
-                            .pointerInput(el.id, startMs, durMs, safeMaxMs) {
-                                detectHorizontalDragGestures(
-                                    onDragEnd = {
-                                        val deltaMs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
-                                        val cur = latestAll.firstOrNull { it.id == el.id }
-                                        moveDragPx = 0f
-                                        lastSnappedLineUs = null
-                                        latestOnSnapChanged(null)
-                                        if (cur != null) {
-                                            val curDurMs = cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
-                                            val maxStart = (safeMaxMs - curDurMs).coerceAtLeast(0L)
-                                            val rawStart = (cur.startTimeMs + deltaMs).coerceIn(0L, maxStart)
-                                            val nextStart = if (latestSnapEnabled) {
-                                                val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                                (snapSpanMoveMagneticallyUs(rawStart * 1_000L, curDurMs * 1_000L, latestSnapTargetsProvider(el.id), thr).snappedUs / 1_000L)
-                                                    .coerceIn(0L, maxStart)
-                                            } else rawStart
-                                            if (nextStart != cur.startTimeMs) {
-                                                val updated = latestAll.map { item ->
-                                                    if (item.id == el.id) item.copy(startTimeMs = nextStart) else item
-                                                }
-                                                latestOnUpdate(updated, "Move Prop")
-                                            }
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        moveDragPx = 0f
-                                        lastSnappedLineUs = null
-                                        latestOnSnapChanged(null)
-                                    },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        moveDragPx += dragAmount
-                                        if (latestSnapEnabled) {
-                                            val cur = latestAll.firstOrNull { it.id == el.id } ?: return@detectHorizontalDragGestures
-                                            val curDurMs = cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
-                                            val deltaMs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
-                                            val rawStart = (cur.startTimeMs + deltaMs).coerceIn(0L, maxOf(0L, safeMaxMs - curDurMs))
+                val leftDp = leadOffsetDp + pxPerSecDp * (effStartMs / 1000f)
+                val widthDp = (pxPerSecDp * (effDurMs / 1000f)).coerceAtLeast(56.dp)
+                val leftPx = with(density) { leftDp.roundToPx() }
+                val visualShiftX = leftPx - baseLeftPx
+                val isInteracting = moveDragPx != 0f || trimStartDragPx != 0f || trimEndDragPx != 0f
+                val accentColor = Color(el.accentColor)
+                val bgColor = if (isSelected) Color(0xFF0369A1) else Color(0xFF1E293B)
+
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(baseLeftPx, 0) }
+                        .width(baseWidthDp)
+                        .fillMaxHeight()
+                        .zIndex(if (isInteracting) 20f else if (isSelected) 10f else 1f)
+                        .clickable {
+                            KimoHaptics.performSnapTick(view, hapticsEnabled)
+                            onSelectElement(latestEl)
+                        }
+                        .pointerInput(el.id, safeMaxMs) {
+                            var cachedTargets = emptyList<Long>()
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    cachedTargets = latestSnapTargetsProvider(el.id)
+                                    activeSnapTargets = cachedTargets
+                                    latestOnDragActiveChanged(true)
+                                },
+                                onDragEnd = {
+                                    val deltaMs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
+                                    val cur = latestAll.firstOrNull { it.id == el.id }
+                                    moveDragPx = 0f
+                                    lastSnappedLineUs = null
+                                    activeSnapTargets = emptyList()
+                                    latestOnSnapChanged(null)
+                                    latestOnDragActiveChanged(false)
+                                    if (cur != null) {
+                                        val curDurMs = cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+                                        val maxStart = (safeMaxMs - curDurMs).coerceAtLeast(0L)
+                                        val rawStart = (cur.startTimeMs + deltaMs).coerceIn(0L, maxStart)
+                                        val nextStart = if (latestSnapEnabled) {
                                             val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                            val snap = snapSpanMoveMagneticallyUs(rawStart * 1_000L, curDurMs * 1_000L, latestSnapTargetsProvider(el.id), thr)
-                                            if (snap.snapLineUs != lastSnappedLineUs) {
-                                                lastSnappedLineUs = snap.snapLineUs
-                                                latestOnSnapChanged(snap.snapLineUs)
-                                                if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                            (snapSpanMoveMagneticallyUs(rawStart * 1_000L, curDurMs * 1_000L, cachedTargets, thr).snappedUs / 1_000L)
+                                                .coerceIn(0L, maxStart)
+                                        } else rawStart
+                                        if (nextStart != cur.startTimeMs) {
+                                            val updated = latestAll.map { item ->
+                                                if (item.id == el.id) item.copy(startTimeMs = nextStart) else item
                                             }
+                                            latestOnUpdate(updated, "Move Prop")
                                         }
                                     }
+                                },
+                                onDragCancel = {
+                                    moveDragPx = 0f
+                                    lastSnappedLineUs = null
+                                    activeSnapTargets = emptyList()
+                                    latestOnSnapChanged(null)
+                                    latestOnDragActiveChanged(false)
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    moveDragPx += dragAmount
+                                    if (latestSnapEnabled) {
+                                        val cur = latestAll.firstOrNull { it.id == el.id } ?: return@detectHorizontalDragGestures
+                                        val curDurMs = cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
+                                        val deltaMs = ((moveDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
+                                        val rawStart = (cur.startTimeMs + deltaMs).coerceIn(0L, maxOf(0L, safeMaxMs - curDurMs))
+                                        val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
+                                        val snap = snapSpanMoveMagneticallyUs(rawStart * 1_000L, curDurMs * 1_000L, cachedTargets, thr)
+                                        if (snap.snapLineUs != lastSnappedLineUs) {
+                                            lastSnappedLineUs = snap.snapLineUs
+                                            latestOnSnapChanged(snap.snapLineUs)
+                                            if (snap.didSnap) KimoHaptics.performSnapTick(view, hapticsEnabled)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                        .testTag("timeline_prop_clip_${el.id}")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (el.visible) bgColor else bgColor.copy(alpha = 0.50f),
+                            border = when {
+                                isSelected -> BorderStroke(1.8.dp, Color(0xFFBAE6FD))
+                                !borderless -> BorderStroke(0.9.dp, accentColor.copy(alpha = 0.65f))
+                                else -> null
+                            },
+                            modifier = Modifier
+                                .offset { IntOffset(visualShiftX, 0) }
+                                .width(widthDp)
+                                .fillMaxHeight()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(accentColor)
+                                    )
+                                    Text(
+                                        text = el.text.ifBlank { el.type.label },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (el.visible) Color.White else Color.White.copy(alpha = 0.6f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .padding(start = 4.dp)
+                                        .width(2.5.dp)
+                                        .height(14.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterEnd)
+                                        .padding(end = 4.dp)
+                                        .width(2.5.dp)
+                                        .height(14.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
                                 )
                             }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(accentColor)
-                        )
-                        Text(
-                            text = el.text.ifBlank { el.type.label },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (el.visible) Color.White else Color.White.copy(alpha = 0.6f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        }
                     }
 
-                    // Left trim edge handle
+                    // Stationary Left trim edge hit handle
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .width(12.dp)
+                            .width(trimHitWidth)
                             .fillMaxHeight()
-                            .pointerInput(el.id, startMs, durMs, safeMaxMs) {
+                            .zIndex(25f)
+                            .pointerInput("${el.id}_trim_start", safeMaxMs) {
+                                var cachedTargets = emptyList<Long>()
                                 detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        cachedTargets = latestSnapTargetsProvider(el.id)
+                                        activeSnapTargets = cachedTargets
+                                        latestOnDragActiveChanged(true)
+                                    },
                                     onDragEnd = {
                                         val deltaMs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
                                         val cur = latestAll.firstOrNull { it.id == el.id }
                                         trimStartDragPx = 0f
                                         lastSnappedLineUs = null
+                                        activeSnapTargets = emptyList()
                                         latestOnSnapChanged(null)
+                                        latestOnDragActiveChanged(false)
                                         if (cur != null) {
                                             val curEnd = cur.startTimeMs + cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
                                             val rawStart = (cur.startTimeMs + deltaMs)
                                                 .coerceIn(0L, (curEnd - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
                                             val nextStart = if (latestSnapEnabled) {
                                                 val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                                (snapEdgeMagneticallyUs(rawStart * 1_000L, latestSnapTargetsProvider(el.id), thr).snappedUs / 1_000L)
+                                                (snapEdgeMagneticallyUs(rawStart * 1_000L, cachedTargets, thr).snappedUs / 1_000L)
                                                     .coerceIn(0L, (curEnd - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
                                             } else rawStart
                                             val nextDur = (curEnd - nextStart).coerceAtLeast(MIN_PROP_DURATION_MS)
@@ -682,7 +871,9 @@ internal fun VisualElementTimelineLayerRow(
                                     onDragCancel = {
                                         trimStartDragPx = 0f
                                         lastSnappedLineUs = null
+                                        activeSnapTargets = emptyList()
                                         latestOnSnapChanged(null)
+                                        latestOnDragActiveChanged(false)
                                     },
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
@@ -693,7 +884,7 @@ internal fun VisualElementTimelineLayerRow(
                                             val deltaMs = ((trimStartDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
                                             val rawStart = (cur.startTimeMs + deltaMs).coerceIn(0L, (curEnd - MIN_PROP_DURATION_MS).coerceAtLeast(0L))
                                             val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                            val snap = snapEdgeMagneticallyUs(rawStart * 1_000L, latestSnapTargetsProvider(el.id), thr)
+                                            val snap = snapEdgeMagneticallyUs(rawStart * 1_000L, cachedTargets, thr)
                                             if (snap.snapLineUs != lastSnappedLineUs) {
                                                 lastSnappedLineUs = snap.snapLineUs
                                                 latestOnSnapChanged(snap.snapLineUs)
@@ -703,39 +894,39 @@ internal fun VisualElementTimelineLayerRow(
                                     }
                                 )
                             }
-                            .testTag("timeline_prop_trim_start_${el.id}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(2.5.dp)
-                                .height(14.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
-                        )
-                    }
+                            .testTag("timeline_prop_trim_start_${el.id}")
+                    )
 
-                    // Right trim edge handle
+                    // Stationary Right trim edge hit handle
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
-                            .width(12.dp)
+                            .width(trimHitWidth)
                             .fillMaxHeight()
-                            .pointerInput(el.id, startMs, durMs, safeMaxMs) {
+                            .zIndex(25f)
+                            .pointerInput("${el.id}_trim_end", safeMaxMs) {
+                                var cachedTargets = emptyList<Long>()
                                 detectHorizontalDragGestures(
+                                    onDragStart = {
+                                        cachedTargets = latestSnapTargetsProvider(el.id)
+                                        activeSnapTargets = cachedTargets
+                                        latestOnDragActiveChanged(true)
+                                    },
                                     onDragEnd = {
                                         val deltaMs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
                                         val cur = latestAll.firstOrNull { it.id == el.id }
                                         trimEndDragPx = 0f
                                         lastSnappedLineUs = null
+                                        activeSnapTargets = emptyList()
                                         latestOnSnapChanged(null)
+                                        latestOnDragActiveChanged(false)
                                         if (cur != null) {
                                             val curEnd = cur.startTimeMs + cur.durationMs.coerceAtLeast(MIN_PROP_DURATION_MS)
                                             val rawEnd = (curEnd + deltaMs)
                                                 .coerceIn(cur.startTimeMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, curEnd))
                                             val nextEnd = if (latestSnapEnabled) {
                                                 val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                                (snapEdgeMagneticallyUs(rawEnd * 1_000L, latestSnapTargetsProvider(el.id), thr).snappedUs / 1_000L)
+                                                (snapEdgeMagneticallyUs(rawEnd * 1_000L, cachedTargets, thr).snappedUs / 1_000L)
                                                     .coerceIn(cur.startTimeMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, curEnd))
                                             } else rawEnd
                                             val nextDur = (nextEnd - cur.startTimeMs).coerceAtLeast(MIN_PROP_DURATION_MS)
@@ -750,7 +941,9 @@ internal fun VisualElementTimelineLayerRow(
                                     onDragCancel = {
                                         trimEndDragPx = 0f
                                         lastSnappedLineUs = null
+                                        activeSnapTargets = emptyList()
                                         latestOnSnapChanged(null)
+                                        latestOnDragActiveChanged(false)
                                     },
                                     onHorizontalDrag = { change, dragAmount ->
                                         change.consume()
@@ -761,7 +954,7 @@ internal fun VisualElementTimelineLayerRow(
                                             val deltaMs = ((trimEndDragPx / latestPxPerSecPx.coerceAtLeast(1f)) * 1000f).toLong()
                                             val rawEnd = (curEnd + deltaMs).coerceIn(cur.startTimeMs + MIN_PROP_DURATION_MS, maxOf(safeMaxMs, curEnd))
                                             val thr = computeMagneticSnapThresholdUs(latestPxPerSecPx, density.density)
-                                            val snap = snapEdgeMagneticallyUs(rawEnd * 1_000L, latestSnapTargetsProvider(el.id), thr)
+                                            val snap = snapEdgeMagneticallyUs(rawEnd * 1_000L, cachedTargets, thr)
                                             if (snap.snapLineUs != lastSnappedLineUs) {
                                                 lastSnappedLineUs = snap.snapLineUs
                                                 latestOnSnapChanged(snap.snapLineUs)
@@ -771,20 +964,11 @@ internal fun VisualElementTimelineLayerRow(
                                     }
                                 )
                             }
-                            .testTag("timeline_prop_trim_end_${el.id}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(2.5.dp)
-                                .height(14.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = if (isSelected) 0.92f else 0.45f))
-                        )
-                    }
+                            .testTag("timeline_prop_trim_end_${el.id}")
+                    )
                 }
-            }
             }
         }
     }
 }
+
